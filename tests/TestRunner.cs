@@ -39,6 +39,7 @@ public partial class TestRunner : Node
         Run("PassiveTreeDefinition.CenterAndPrereqs", PassiveTreeDefinition_CenterAndPrereqs);
         Run("PassiveTreeDefinition.WingsAndGrandFinal", PassiveTreeDefinition_WingsAndGrandFinal);
         Run("PassiveTreeDefinition.IntersectionExtensions", PassiveTreeDefinition_IntersectionExtensions);
+        Run("PassiveTreeIcons.AllBigNodesMapped", PassiveTreeIcons_AllBigNodesMapped);
 
         // 5. PassiveTreeState / PassiveTreeRules
         Run("PassiveTreeState.NoPointsBlocksEverything", PassiveTreeState_NoPointsBlocksEverything);
@@ -134,6 +135,7 @@ public partial class TestRunner : Node
         Run("Crafting.WalletAndWardrobe", Crafting_WalletAndWardrobe);
         Run("Crafting.BonusesAndBuild", Crafting_BonusesAndBuild);
         Run("Crafting.RegionScoping", Crafting_RegionScoping);
+    Run("Crafting.SetBonuses", Crafting_SetBonuses);
 
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
@@ -723,6 +725,7 @@ public partial class TestRunner : Node
 
     private static void PassiveTreeDefinition_BranchGeometry()
     {
+        const float LayoutScale = 1.15f;
         var signatures = new List<(StatType stat, List<(float x, float y)> key)>();
         foreach (StatType stat in StatInfo.Order)
         {
@@ -731,7 +734,7 @@ public partial class TestRunner : Node
             foreach (var node in nodes)
             {
                 AssertTrue(float.IsFinite(node.X) && float.IsFinite(node.Y), $"{node.Id}: координаты конечны");
-                AssertTrue(MathF.Abs(node.X) <= 1.6f && MathF.Abs(node.Y) <= 1.6f,
+                AssertTrue(MathF.Abs(node.X) <= 1.6f * LayoutScale + 0.01f && MathF.Abs(node.Y) <= 1.6f * LayoutScale + 0.01f,
                     $"{node.Id}: координаты в разумных пределах (X={node.X}, Y={node.Y})");
             }
 
@@ -801,7 +804,12 @@ public partial class TestRunner : Node
             TreeNodeKind.IntersectionMedium,
             TreeNodeKind.IntersectionFinal,
         };
-        var expectedRadii = new[] { 0.90f, 1.02f, 1.14f, 1.28f, 1.42f, 1.60f };
+        const float LayoutScale = 1.15f;
+        var expectedRadii = new[]
+        {
+            0.90f * LayoutScale, 1.02f * LayoutScale, 1.14f * LayoutScale,
+            1.28f * LayoutScale, 1.42f * LayoutScale, 1.60f * LayoutScale,
+        };
 
         for (int i = 0; i < 6; i++)
         {
@@ -922,6 +930,7 @@ public partial class TestRunner : Node
 
     private static void PassiveTreeDefinition_WingsAndGrandFinal()
     {
+        const float LayoutScale = 1.15f;
         var grandNames = new Dictionary<StatType, string>
         {
             [StatType.Endurance] = "Вечный голод",
@@ -997,8 +1006,8 @@ public partial class TestRunner : Node
             void CheckOffset(string suffix, float du, float dv, int expectedPosition)
             {
                 var node = PassiveTreeDefinition.Get(S(suffix));
-                float dx = cos * du - sin * dv;
-                float dy = sin * du + cos * dv;
+                float dx = (cos * du - sin * dv) * LayoutScale;
+                float dy = (sin * du + cos * dv) * LayoutScale;
                 AssertNear(node.X, final.X + dx, $"{node.Id}: X по смещению", 1e-4);
                 AssertNear(node.Y, final.Y + dy, $"{node.Id}: Y по смещению", 1e-4);
                 AssertEqual(node.Position, expectedPosition, $"{node.Id}: Position");
@@ -1109,6 +1118,104 @@ public partial class TestRunner : Node
             AssertEqual(n6.Branch, a, $"inter_{i}_6 Branch");
             AssertEqual(n6.SecondaryBranch, b, $"inter_{i}_6 SecondaryBranch");
             AssertEqual(string.Join(",", n6.PrereqAll), $"inter_{i}_5", $"inter_{i}_6 PrereqAll");
+        }
+    }
+
+    private static void PassiveTreeIcons_AllBigNodesMapped()
+    {
+        var bigKinds = new HashSet<TreeNodeKind>
+        {
+            TreeNodeKind.Medium,
+            TreeNodeKind.IntersectionMedium,
+            TreeNodeKind.Final,
+            TreeNodeKind.GrandFinal,
+            TreeNodeKind.IntersectionFinal,
+        };
+        var used = new HashSet<TreeIconKind>();
+        int bigCount = 0;
+        foreach (TreeNodeDef def in PassiveTreeDefinition.All)
+        {
+            TreeIconKind kind = TreeIcons.KindFor(def);
+            if (bigKinds.Contains(def.Kind))
+            {
+                bigCount++;
+                AssertTrue(kind != TreeIconKind.None, $"{def.Id}: у большой/средней ноды должна быть иконка");
+                AssertFalse(string.IsNullOrWhiteSpace(TreeIcons.TitleRu(kind)), $"{def.Id}: у иконки {kind} должно быть название");
+                used.Add(kind);
+            }
+            else
+            {
+                AssertTrue(def.Kind == TreeNodeKind.Small || def.Kind == TreeNodeKind.IntersectionSmall || def.Kind == TreeNodeKind.Center,
+                    $"{def.Id}: неожиданный вид ноды {def.Kind}");
+                AssertEqual(kind, TreeIconKind.None, $"{def.Id}: у малой ноды/центра иконки нет");
+            }
+        }
+        AssertEqual(bigCount, 72, "72 средних/больших ноды");
+        AssertTrue(used.Count >= 8, $"используется не менее 8 видов иконок (сейчас {used.Count})");
+
+        // Финалы веток: иконка соответствует активной способности.
+        var finalByAbility = new Dictionary<string, TreeIconKind>
+        {
+            ["devour"] = TreeIconKind.Jaw,
+            ["shockwave"] = TreeIconKind.Wave,
+            ["feral_leap"] = TreeIconKind.Leap,
+            ["flurry"] = TreeIconKind.Vortex,
+            ["fire_rune"] = TreeIconKind.Flame,
+            ["spirit_guardian"] = TreeIconKind.Wolf,
+        };
+        var finals = PassiveTreeDefinition.All.Where(n => n.Kind == TreeNodeKind.Final).ToList();
+        AssertEqual(finals.Count, 6, "6 финалов");
+        foreach (TreeNodeDef def in finals)
+        {
+            AssertTrue(finalByAbility.ContainsKey(def.AbilityId), $"{def.Id}: известная способность {def.AbilityId}");
+            AssertEqual(TreeIcons.KindFor(def), finalByAbility[def.AbilityId], $"{def.Id}: иконка финала по способности");
+        }
+
+        // Великие финалы: иконка соответствует усиливаемой способности (по EffectId).
+        var grandByEffect = new Dictionary<string, TreeIconKind>
+        {
+            ["grand_end"] = TreeIconKind.Jaw,
+            ["grand_str"] = TreeIconKind.Wave,
+            ["grand_agi"] = TreeIconKind.Leap,
+            ["grand_dex"] = TreeIconKind.Vortex,
+            ["grand_int"] = TreeIconKind.Flame,
+            ["grand_wis"] = TreeIconKind.Wolf,
+        };
+        var grands = PassiveTreeDefinition.All.Where(n => n.Kind == TreeNodeKind.GrandFinal).ToList();
+        AssertEqual(grands.Count, 6, "6 великих финалов");
+        foreach (TreeNodeDef def in grands)
+        {
+            AssertTrue(grandByEffect.ContainsKey(def.EffectId), $"{def.Id}: известный EffectId {def.EffectId}");
+            AssertEqual(TreeIcons.KindFor(def), grandByEffect[def.EffectId], $"{def.Id}: иконка великого финала");
+        }
+
+        // Финалы пересечений: осмысленные и разные иконки.
+        var interFinalByEffect = new Dictionary<string, TreeIconKind>
+        {
+            ["inter0_f2"] = TreeIconKind.Shield,
+            ["inter1_f2"] = TreeIconKind.Vortex,
+            ["inter2_f2"] = TreeIconKind.Wing,
+            ["inter3_f2"] = TreeIconKind.Sigil,
+            ["inter4_f2"] = TreeIconKind.Focus,
+            ["inter5_f2"] = TreeIconKind.Heart,
+        };
+        var interFinals = PassiveTreeDefinition.All.Where(n => n.Kind == TreeNodeKind.IntersectionFinal).ToList();
+        AssertEqual(interFinals.Count, 6, "6 финалов пересечений");
+        foreach (TreeNodeDef def in interFinals)
+        {
+            AssertTrue(interFinalByEffect.ContainsKey(def.EffectId), $"{def.Id}: известный EffectId {def.EffectId}");
+            AssertEqual(TreeIcons.KindFor(def), interFinalByEffect[def.EffectId], $"{def.Id}: иконка финала пересечения");
+        }
+
+        // Все виды иконок имеют непустое русское название.
+        foreach (TreeIconKind kind in Enum.GetValues<TreeIconKind>())
+        {
+            if (kind == TreeIconKind.None)
+            {
+                AssertEqual(TreeIcons.TitleRu(kind), "", "None без названия");
+                continue;
+            }
+            AssertFalse(string.IsNullOrWhiteSpace(TreeIcons.TitleRu(kind)), $"иконка {kind}: есть название");
         }
     }
 
@@ -4331,5 +4438,124 @@ public partial class TestRunner : Node
         AssertTrue(eq.Owns(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Вещь в гардеробе");
         AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Knight, EquipmentSlot.Weapon, swamp), "Топяной тесак", "Имя вещи по региону");
         AssertTrue(CraftingRules.CostText(swamp, EquipmentSlot.Weapon).Contains(swamp.CampResources[0].NameRu), "CostText использует болотные названия");
+    }
+
+    private static bool SetFlag(Modifiers m, CaptainArchetype arch, int pieces) => (arch, pieces) switch
+    {
+        (CaptainArchetype.Knight, 2) => m.SetKnight2,
+        (CaptainArchetype.Knight, 4) => m.SetKnight4,
+        (CaptainArchetype.Knight, 6) => m.SetKnight6,
+        (CaptainArchetype.Duelist, 2) => m.SetDuelist2,
+        (CaptainArchetype.Duelist, 4) => m.SetDuelist4,
+        (CaptainArchetype.Duelist, 6) => m.SetDuelist6,
+        (CaptainArchetype.Ranger, 2) => m.SetRanger2,
+        (CaptainArchetype.Ranger, 4) => m.SetRanger4,
+        (CaptainArchetype.Ranger, 6) => m.SetRanger6,
+        (CaptainArchetype.Mage, 2) => m.SetMage2,
+        (CaptainArchetype.Mage, 4) => m.SetMage4,
+        (CaptainArchetype.Mage, 6) => m.SetMage6,
+        (CaptainArchetype.Priest, 2) => m.SetPriest2,
+        (CaptainArchetype.Priest, 4) => m.SetPriest4,
+        (CaptainArchetype.Priest, 6) => m.SetPriest6,
+        _ => false,
+    };
+
+    private static void Crafting_SetBonuses()
+    {
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        CaptainArchetype[] archs =
+        {
+            CaptainArchetype.Knight, CaptainArchetype.Duelist, CaptainArchetype.Ranger,
+            CaptainArchetype.Mage, CaptainArchetype.Priest,
+        };
+
+        // Определения: 5 архетипов × 3 порога (2/4/6), уникальные пары, непустые тексты.
+        AssertEqual(CraftingDefs.SetBonuses.Count, 15, "Сетовых бонусов ровно 15");
+        AssertTrue(CraftingDefs.SetBonusThresholds.SequenceEqual(new[] { 2, 4, 6 }), "Пороги сета: 2, 4, 6");
+        var seenPairs = new HashSet<string>();
+        var seenNames = new HashSet<string>();
+        foreach (SetBonusDef def in CraftingDefs.SetBonuses)
+        {
+            AssertTrue(seenPairs.Add($"{(int)def.Archetype}:{def.Pieces}"), $"Уникальная пара {def.Archetype}/{def.Pieces}");
+            AssertTrue(def.Pieces == 2 || def.Pieces == 4 || def.Pieces == 6, "Порог сета 2/4/6");
+            AssertFalse(string.IsNullOrWhiteSpace(def.NameRu), "Название сетового бонуса не пустое");
+            AssertFalse(string.IsNullOrWhiteSpace(def.DescriptionRu), "Описание сетового бонуса не пустое");
+            AssertTrue(seenNames.Add(def.NameRu), $"Уникальное имя бонуса: {def.NameRu}");
+            AssertTrue(ReferenceEquals(CraftingDefs.SetBonus(def.Archetype, def.Pieces), def), "SetBonus находит определение");
+        }
+
+        // Пороги: n надетых вещей одного архетипа → активны ровно пороги ≤ n; флаги в Modifiers и TreeBuild.
+        TreeBuild emptyBuild = PassiveTreeRules.Build(new PassiveTreeState());
+        foreach (CaptainArchetype arch in archs)
+        {
+            var eq = EquipmentState.Empty();
+            for (int n = 0; n <= 6; n++)
+            {
+                if (n > 0) eq.AddToWardrobe((EquipmentSlot)(n - 1), arch);
+                AssertEqual(CraftingRules.EquippedCountOfArchetype(eq, arch), n, $"{arch}: надето {n}");
+                int expectedActive = n >= 6 ? 3 : n >= 4 ? 2 : n >= 2 ? 1 : 0;
+                List<SetBonusDef> active = CraftingRules.ActiveSetBonuses(eq);
+                AssertEqual(active.Count, expectedActive, $"{arch}: активно бонусов при {n} частях");
+                EquipmentBonuses b = CraftingRules.ComputeBonuses(eq, forest);
+                var mods = new Modifiers();
+                CraftingRules.ApplyBonuses(b, mods, StatBlock.Base());
+                int flagCount = 0;
+                foreach (int pieces in CraftingDefs.SetBonusThresholds)
+                {
+                    bool expected = n >= pieces;
+                    AssertTrue(SetFlag(mods, arch, pieces) == expected,
+                        $"{arch}/{pieces}: флаг Modifiers при {n} частях == {expected}");
+                    if (expected) flagCount++;
+                }
+                AssertEqual(flagCount, expectedActive, $"{arch}: число флагов совпадает с ActiveSetBonuses");
+            }
+
+            // Полный сет (6 частей): 6-й порог активен, стат-бонус по-прежнему только +1 от нагрудника (сеты не дают статов).
+            var full = EquipmentState.Empty();
+            for (int s = 0; s < EquipmentSlots.Count; s++) full.AddToWardrobe((EquipmentSlot)s, arch);
+            EquipmentBonuses bf = CraftingRules.ComputeBonuses(full, forest);
+            AssertEqual(StatBonusSum(bf), 1, $"{arch}: полный сет не добавляет статов (только +1 нагрудник)");
+            TreeBuild built = CraftingRules.ApplyToBuild(emptyBuild, full, forest);
+            AssertTrue(SetFlag(built.Mods, arch, 2) && SetFlag(built.Mods, arch, 4) && SetFlag(built.Mods, arch, 6),
+                $"{arch}: ApplyToBuild выставляет все три флага сета");
+            foreach (CaptainArchetype other in archs)
+            {
+                if (other == arch) continue;
+                AssertFalse(SetFlag(built.Mods, other, 2) || SetFlag(built.Mods, other, 4) || SetFlag(built.Mods, other, 6),
+                    $"{arch}: чужие сеты ({other}) не активированы");
+            }
+
+            // Снятие одной вещи (6 → 5) выключает только верхний порог.
+            AssertTrue(full.Unequip(EquipmentSlot.Weapon), $"{arch}: снятие оружия");
+            EquipmentBonuses b5 = CraftingRules.ComputeBonuses(full, forest);
+            var m5 = new Modifiers();
+            CraftingRules.ApplyBonuses(b5, m5, StatBlock.Base());
+            AssertTrue(SetFlag(m5, arch, 2) && SetFlag(m5, arch, 4) && !SetFlag(m5, arch, 6),
+                $"{arch}: при 5 частях активны 2 и 4, но не 6");
+        }
+
+        // Смешанный набор: 3 Рыцаря + 3 Дуэлянта → только первые пороги обоих, без 4/6.
+        var mix = EquipmentState.Empty();
+        mix.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Knight);
+        mix.AddToWardrobe(EquipmentSlot.Helmet, CaptainArchetype.Knight);
+        mix.AddToWardrobe(EquipmentSlot.Chest, CaptainArchetype.Knight);
+        mix.AddToWardrobe(EquipmentSlot.Bracers, CaptainArchetype.Duelist);
+        mix.AddToWardrobe(EquipmentSlot.Greaves, CaptainArchetype.Duelist);
+        mix.AddToWardrobe(EquipmentSlot.Cloak, CaptainArchetype.Duelist);
+        AssertEqual(CraftingRules.EquippedCountOfArchetype(mix, CaptainArchetype.Knight), 3, "Микс: 3 рыцарских");
+        AssertEqual(CraftingRules.EquippedCountOfArchetype(mix, CaptainArchetype.Duelist), 3, "Микс: 3 дуэлянтских");
+        List<SetBonusDef> mixActive = CraftingRules.ActiveSetBonuses(mix);
+        AssertEqual(mixActive.Count, 2, "Микс: ровно два активных бонуса");
+        AssertTrue(mixActive.Any(d => d.Archetype == CaptainArchetype.Knight && d.Pieces == 2), "Микс: Рыцарь 2");
+        AssertTrue(mixActive.Any(d => d.Archetype == CaptainArchetype.Duelist && d.Pieces == 2), "Микс: Дуэлянт 2");
+        AssertFalse(mixActive.Any(d => d.Pieces >= 4), "Микс: порогов 4/6 нет");
+
+        // Владеть, но не надеть: снятые вещи не считаются в сет.
+        var wardrobeOnly = EquipmentState.Empty();
+        for (int s = 0; s < EquipmentSlots.Count; s++) wardrobeOnly.AddToWardrobe((EquipmentSlot)s, CaptainArchetype.Mage, equip: false);
+        AssertEqual(CraftingRules.EquippedCountOfArchetype(wardrobeOnly, CaptainArchetype.Mage), 0, "Снятые вещи не считаются в сет");
+        AssertEqual(CraftingRules.ActiveSetBonuses(wardrobeOnly).Count, 0, "Снятые вещи не дают сетовых бонусов");
+        TreeBuild wb = CraftingRules.ApplyToBuild(emptyBuild, wardrobeOnly, forest);
+        AssertFalse(SetFlag(wb.Mods, CaptainArchetype.Mage, 2), "ApplyToBuild: снятый сет не активен");
     }
 }

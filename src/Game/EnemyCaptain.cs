@@ -38,6 +38,8 @@ public partial class Enemy
         public double Damage;
         public Color Color;
         public string Label = "";
+        public bool HitsPlayer = true;
+        public int Faction;
     }
 
     private CaptainState _captain;
@@ -69,7 +71,6 @@ public partial class Enemy
     private float _shieldTimer;
     private float _shieldMsgCd;
     private Enemy _foeTarget;
-    private bool _foeRanged;
     private readonly List<DelayedAoe> _aoes = new();
 
     public void SetupCaptain(GameRoot game, CaptainState state, string campId, Vector3 home, int seed)
@@ -164,6 +165,9 @@ public partial class Enemy
         }
         if (_shieldMsgCd > 0f) _shieldMsgCd -= dt;
         if (_runeCd > 0f) _runeCd -= dt;
+        _tacticCd1 = Mathf.Max(0f, _tacticCd1 - dt);
+        _tacticCd2 = Mathf.Max(0f, _tacticCd2 - dt);
+        _tacticCd3 = Mathf.Max(0f, _tacticCd3 - dt);
         if (CaptainRules.HasRegen(_captain) && _captainFightTime - _lastHitTime > 3f)
         {
             Health = Math.Min(_captainMaxHealth, Health + 2.0 * dt);
@@ -216,10 +220,19 @@ public partial class Enemy
             return;
         }
 
-        _tacticCd1 = Mathf.Max(0f, _tacticCd1 - dt);
-        _tacticCd2 = Mathf.Max(0f, _tacticCd2 - dt);
-        _tacticCd3 = Mathf.Max(0f, _tacticCd3 - dt);
-        _attackCd = Mathf.Max(0f, _attackCd - dt);
+        TickCaptainEngage(new CombatTarget { Player = player }, false, dt);
+    }
+
+    private void TickCaptainEngage(CombatTarget t, bool foeMode, float dt)
+    {
+        if (!t.Valid)
+        {
+            _state = EnemyState.Chase;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
+        SetTargetContext(t);
+        GetTargetMetrics(t, out float dist, out Vector3 dir, out float dy, out bool sameLevel);
 
         if (_state == EnemyState.Stagger)
         {
@@ -230,236 +243,292 @@ public partial class Enemy
         }
         if (_state == EnemyState.Windup)
         {
-            TickCaptainWindup(player, dist, dirToPlayer, dt);
+            TickCaptainWindup(t, dist, dir, dt);
             return;
         }
         if (_state == EnemyState.Recover)
         {
-            FaceDirection(dirToPlayer, dt, 4f);
+            FaceDirection(dir, dt, 4f);
             _recoverTimer -= dt;
             GravityAndSlide(Vector3.Zero, dt, true);
-            if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+            if (_recoverTimer <= 0f)
+            {
+                _state = EnemyState.Chase;
+                if (_recoverWasAttack)
+                {
+                    ArmSpacingAfterAttack(_recoverMissed, _recoverWasRanged);
+                    _recoverWasAttack = false;
+                    _recoverMissed = false;
+                    _recoverWasRanged = false;
+                }
+            }
             return;
         }
         if (_state == EnemyState.Blocking)
         {
-            FaceDirection(dirToPlayer, dt, 4f);
-            _blockTimer -= dt;
-            _blockSwitchTimer -= dt;
-            if (_blockSwitchTimer <= 0f)
-            {
-                _blockSwitchTimer = 0.42f + _rng.Randf() * 0.3f;
-                _blockDir = PickDirection();
-            }
-            GravityAndSlide(Vector3.Zero, dt, true);
-            if (_blockTimer <= 0f)
-            {
-                _state = EnemyState.Chase;
-                _blockCycleTimer = 0.55f;
-            }
+            TickBlockCore(t, dt);
             return;
         }
 
-        FaceDirection(dirToPlayer, dt, 7f);
+        FaceDirection(dir, dt, 7f);
         _state = EnemyState.Chase;
         _captainActionRu = "";
-        bool lowHp = Health / _captainMaxHealth < 0.40;
+        bool lowHp = _captainMaxHealth > 0 && Health / _captainMaxHealth < 0.40;
         float speed = (float)Def.MoveSpeed * (_hasteTimer > 0f ? 1.25f : 1f) * (_slowTimer > 0f ? _slowMult : 1f);
         if (lowHp && (_captain.Archetype == CaptainArchetype.Duelist || _captain.Archetype == CaptainArchetype.Ranger)) speed *= 1.18f;
-        float cdScale = (_hasteTimer > 0f ? 0.85f : 1f) * (lowHp && _captain.Archetype != CaptainArchetype.Knight ? 0.82f : 1f);
+        bool enraged = foeMode && PressureAggro;
+        if (enraged) speed *= 1.12f;
+        float cdScale = (_hasteTimer > 0f ? 0.85f : 1f)
+                        * (lowHp && _captain.Archetype != CaptainArchetype.Knight ? 0.82f : 1f)
+                        * (enraged ? 0.70f : 1f);
+
+        if (_evadeTimer > 0f)
+        {
+            TickEvadeMove(t, foeMode, speed, dt);
+            return;
+        }
+        if (TryReactiveDefense(t, foeMode, dt, dist, dir, allowEvade: !enraged))
+        {
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
+        if (_evadeTimer > 0f)
+        {
+            TickEvadeMove(t, foeMode, speed, dt);
+            return;
+        }
+        if (_spacingTimer > 0f && !enraged)
+        {
+            _spacingTimer -= dt;
+            Vector3 mv = (-dir * _spacingBack + FlatPerp(dir) * _strafeDir * _spacingSide);
+            if (mv.LengthSquared() < 0.0001f) mv = -dir;
+            mv = mv.Normalized() * speed * 0.9f;
+            if (!foeMode) mv = ClampMoveToHome(mv, 27f);
+            if (sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+            mv = AddSeparation(mv);
+            GravityAndSlide(mv, dt, true);
+            return;
+        }
 
         switch (_captain.Archetype)
         {
-            case CaptainArchetype.Knight: NeutralKnight(player, dist, dirToPlayer, dt, speed, lowHp, cdScale); break;
-            case CaptainArchetype.Duelist: NeutralDuelist(player, dist, dirToPlayer, dt, speed, lowHp, cdScale); break;
-            case CaptainArchetype.Ranger: NeutralRanger(player, dist, dirToPlayer, dt, speed, lowHp, cdScale); break;
-            case CaptainArchetype.Mage: NeutralMage(player, dist, dirToPlayer, dt, speed, lowHp, cdScale); break;
-            case CaptainArchetype.Priest: NeutralPriest(player, dist, dirToPlayer, dt, speed, lowHp, cdScale); break;
+            case CaptainArchetype.Knight: NeutralKnight(t, dist, dir, dy, sameLevel, speed, lowHp, cdScale, foeMode, enraged, dt); break;
+            case CaptainArchetype.Duelist: NeutralDuelist(t, dist, dir, dy, sameLevel, speed, lowHp, cdScale, foeMode, enraged, dt); break;
+            case CaptainArchetype.Ranger: NeutralRanger(t, dist, dir, dy, sameLevel, speed, lowHp, cdScale, foeMode, enraged, dt); break;
+            case CaptainArchetype.Mage: NeutralMage(t, dist, dir, dy, sameLevel, speed, lowHp, cdScale, foeMode, enraged, dt); break;
+            case CaptainArchetype.Priest: NeutralPriest(t, dist, dir, dy, sameLevel, speed, lowHp, cdScale, foeMode, enraged, dt); break;
         }
     }
 
-    private bool TryEnterBlock(PlayerController player, float dist, float chance, float dt)
+    private bool TryEnterBlock(CombatTarget t, float dist, float chance, bool enraged, float dt)
     {
-        if (dist > 4.2f) return false;
+        if (!t.Valid || dist > 4.2f || enraged) return false;
         _blockCycleTimer -= dt;
         if (_blockCycleTimer > 0f) return false;
         _blockCycleTimer = 1.2f + _rng.Randf() * 0.5f;
-        if (_attackCd > 0.15f && _rng.Randf() < chance)
-        {
-            _state = EnemyState.Blocking;
-            _blockTimer = 0.9f + _rng.Randf() * 0.3f;
-            _blockSwitchTimer = 0.4f + _rng.Randf() * 0.25f;
-            _blockDir = PickDirection();
-            return true;
-        }
-        return false;
+        if (_attackCd <= 0.15f || Stamina <= 12) return false;
+        if (_rng.Randf() >= chance) return false;
+        _state = EnemyState.Blocking;
+        _blockTimer = 0.75f + _rng.Randf() * 0.35f;
+        _blockSwitchTimer = 0.4f + _rng.Randf() * 0.25f;
+        _blockDir = PickDirection();
+        _blockFromReaction = false;
+        _blockTargetIsPlayer = t.IsPlayer;
+        return true;
     }
 
-    private void NeutralKnight(PlayerController player, float dist, Vector3 dir, float dt, float speed, bool lowHp, float cdScale)
+    private void NeutralKnight(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, float speed, bool lowHp, float cdScale, bool foeMode, bool enraged, float dt)
     {
         float blockChance = 0.55f + (float)CaptainRules.BlockChanceBonus(_captain) + (lowHp ? 0.35f : 0f);
-        if (TryEnterBlock(player, dist, blockChance, dt)) return;
-        if (_tacticCd1 <= 0f && dist <= 3.4f)
+        if (TryEnterBlock(t, dist, blockChance, enraged, dt))
+        {
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
+        bool canReach = sameLevel && Mathf.Abs(dy) < 1.9f;
+        if (_tacticCd1 <= 0f && canReach && dist <= 3.4f)
         {
             _tacticCd1 = (lowHp ? 4.2f : 6.4f) * cdScale;
             BeginCaptainAction(TacticBash, AttackDirection.Overhead, 0.55f, false, false, "Таран щитом");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd2 <= 0f && dist <= 3.0f)
+        if (_tacticCd2 <= 0f && canReach && dist <= 3.0f)
         {
             _tacticCd2 = (lowHp ? 4.6f : 7.2f) * cdScale;
-            _comboLeft = lowHp ? 2 : 1;
+            _comboLeft = lowHp || enraged ? 2 : 1;
             BeginCaptainAction(TacticKnightCombo, AttackDirection.Left, 0.62f, false, false, "Серия ударов");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f)
+        if (_attackCd <= 0f && canReach && dist <= (float)Def.AttackRange * 0.95f)
         {
             _attackCd = (float)Def.AttackCooldown * cdScale;
             BeginCaptainAction(TacticMelee, PickDirection(), (float)Def.Windup, false, false, "Замах");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        Vector3 move = dist > (float)Def.AttackRange * 0.8f ? dir * speed : Vector3.Zero;
+        Vector3 move = MoveMeleeToward(t, dist, dir, sameLevel, (float)Def.AttackRange * 0.82f, speed, dt, foeMode, enraged, true, 0.45f, 1.2f);
+        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
 
-    private void NeutralDuelist(PlayerController player, float dist, Vector3 dir, float dt, float speed, bool lowHp, float cdScale)
+    private void NeutralDuelist(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, float speed, bool lowHp, float cdScale, bool foeMode, bool enraged, float dt)
     {
-        if (_tacticCd3 <= 0f && dist <= 3.9f && player.State == PlayerState.Attack)
+        bool canReach = sameLevel && Mathf.Abs(dy) < 1.9f;
+        if (_tacticCd3 <= 0f && canReach && dist <= 3.9f && t.IsAttackingMelee)
         {
             _tacticCd3 = (lowHp ? 2.2f : 3.4f) * cdScale;
-            _comboLeft = lowHp ? 2 : 0;
+            _comboLeft = lowHp || enraged ? 2 : 0;
             BeginCaptainAction(TacticDuelistThrust, AttackDirection.Thrust, 0.26f, false, false, "Контратака");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd2 <= 0f && dist > 3.2f && dist <= 6.2f)
+        if (_tacticCd2 <= 0f && sameLevel && dist > 3.2f && dist <= 6.2f)
         {
             _tacticCd2 = (lowHp ? 4.0f : 6.0f) * cdScale;
             BeginCaptainAction(TacticLunge, AttackDirection.Thrust, 0.42f, false, false, "Выпад");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd1 <= 0f && dist <= 3.5f)
+        if (_tacticCd1 <= 0f && canReach && dist <= 3.5f)
         {
             _tacticCd1 = (lowHp ? 2.8f : 4.4f) * cdScale;
             _comboLeft = lowHp ? 2 : 1;
             BeginCaptainAction(TacticDuelistThrust, AttackDirection.Thrust, 0.38f, false, false, "Двойной укол");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f)
+        if (_attackCd <= 0f && canReach && dist <= (float)Def.AttackRange * 0.95f)
         {
             _attackCd = (float)Def.AttackCooldown * cdScale;
             BeginCaptainAction(TacticMelee, AttackDirection.Thrust, (float)Def.Windup, false, false, "Укол");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        Vector3 move;
-        if (dist > 3.0f) move = dir * speed;
-        else if (dist < 2.0f) move = -dir * speed * 0.9f;
-        else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.55f;
-        GravityAndSlide(move, dt, true);
+        Vector3 move = MoveMeleeToward(t, dist, dir, sameLevel, 2.5f, speed, dt, foeMode, enraged, true, 0.85f, 1.9f);
+        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        move = AddSeparation(move);
+        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
 
-    private void NeutralRanger(PlayerController player, float dist, Vector3 dir, float dt, float speed, bool lowHp, float cdScale)
+    private void NeutralRanger(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, float speed, bool lowHp, float cdScale, bool foeMode, bool enraged, float dt)
     {
-        if (_tacticCd3 <= 0f && dist < 4.8f)
+        bool rangedOk = sameLevel || Mathf.Abs(dy) < 4.5f;
+        if (!enraged && sameLevel && _tacticCd3 <= 0f && dist < 4.8f)
         {
             _tacticCd3 = (lowHp ? 3.8f : 5.2f) * cdScale;
             BeginCaptainAction(TacticRangerJump, PickDirection(), 0.24f, false, false, "Отскок");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd2 <= 0f && dist >= 4f && dist <= 11f)
+        if (_tacticCd2 <= 0f && rangedOk && dist >= 4f && dist <= 11f)
         {
             _tacticCd2 = (lowHp ? 6.0f : 8.6f) * cdScale;
             BeginCaptainAction(TacticNet, AttackDirection.Thrust, 0.6f, false, true, "Сеть-ловушка");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd1 <= 0f && dist >= 3.5f && dist <= 17f)
+        if (_tacticCd1 <= 0f && rangedOk && dist >= 3.5f && dist <= 17f)
         {
             _tacticCd1 = (lowHp ? 4.0f : 6.0f) * cdScale;
             BeginCaptainAction(TacticVolley, AttackDirection.Thrust, 0.7f, true, false, "Тройной залп");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 2.5f)
+        if (_attackCd <= 0f && rangedOk && dist <= (float)Def.AttackRange && dist >= 2.5f)
         {
             _attackCd = (float)Def.AttackCooldown * cdScale;
             BeginCaptainAction(TacticRangerShot, AttackDirection.Thrust, (float)Def.Windup, true, false, "Выстрел");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        Vector3 move;
-        if (dist < 5.5f) move = -dir * speed * 1.05f;
-        else if (dist > 12f) move = dir * speed;
-        else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.5f;
-        GravityAndSlide(move, dt, true);
+        Vector3 move = ComputeRangedMove(t, foeMode, 8f, 13f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
+        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        move = AddSeparation(move);
+        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
 
-    private void NeutralMage(PlayerController player, float dist, Vector3 dir, float dt, float speed, bool lowHp, float cdScale)
+    private void NeutralMage(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, float speed, bool lowHp, float cdScale, bool foeMode, bool enraged, float dt)
     {
-        if (dist < 4.8f && _tacticCd3 <= 0f)
+        bool rangedOk = sameLevel || Mathf.Abs(dy) < 4.5f;
+        if (!enraged && sameLevel && dist < 4.8f && _tacticCd3 <= 0f)
         {
             _tacticCd3 = 6.2f * cdScale;
             BeginCaptainAction(TacticBlink, AttackDirection.Thrust, 0.2f, false, false, "Прыжок сквозь пространство");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
         if (_tacticCd2 <= 0f && Health < _captainMaxHealth * 0.75 && _shieldHp <= 0f)
         {
             _tacticCd2 = (lowHp ? 9f : 12f) * cdScale;
             BeginCaptainAction(TacticMageShield, AttackDirection.Thrust, 0.35f, false, false, "Зеркальный щит");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_runeCd <= 0f && dist >= 2.5f && dist <= 12f)
+        if (_runeCd <= 0f && rangedOk && dist >= 2.5f && dist <= 12f)
         {
             _runeCd = (lowHp ? 6.5f : 9.0f) * cdScale;
             BeginCaptainAction(TacticRuneCircle, AttackDirection.Thrust, 0.9f, false, false, "Рунный круг");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd1 <= 0f && dist <= 15f && dist >= 2.5f)
+        if (_tacticCd1 <= 0f && rangedOk && dist <= 15f && dist >= 2.5f)
         {
             _tacticCd1 = (lowHp ? 4.2f : 5.6f) * cdScale;
             BeginCaptainAction(TacticMageBolt, AttackDirection.Thrust, 0.8f, true, false, "Тяжёлый снаряд");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_attackCd <= 0f && dist <= 14f && dist >= 2.5f)
+        if (_attackCd <= 0f && rangedOk && dist <= 14f && dist >= 2.5f)
         {
             _attackCd = 2.2f * cdScale;
             BeginCaptainAction(TacticMageBolt, AttackDirection.Thrust, (float)Def.Windup, true, false, "Тяжёлый снаряд");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        Vector3 move;
-        if (dist < 7f) move = -dir * speed;
-        else if (dist > 12f) move = dir * speed;
-        else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.45f;
-        GravityAndSlide(move, dt, true);
+        Vector3 move = ComputeRangedMove(t, foeMode, 8f, 12f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
+        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        move = AddSeparation(move);
+        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
 
-    private void NeutralPriest(PlayerController player, float dist, Vector3 dir, float dt, float speed, bool lowHp, float cdScale)
+    private void NeutralPriest(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, float speed, bool lowHp, float cdScale, bool foeMode, bool enraged, float dt)
     {
-        if (_tacticCd3 <= 0f && dist < 4.4f)
+        bool rangedOk = sameLevel || Mathf.Abs(dy) < 4.5f;
+        if (_tacticCd3 <= 0f && sameLevel && dist < 4.4f)
         {
             _tacticCd3 = 7.2f * cdScale;
             BeginCaptainAction(TacticExorcism, AttackDirection.Thrust, 0.5f, false, false, "Экзорцизм");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
         if (_tacticCd1 <= 0f && NeedsHeal())
         {
             _tacticCd1 = (lowHp ? 6.0f : 9.0f) * cdScale;
             BeginCaptainAction(TacticHeal, AttackDirection.Thrust, 0.8f, false, false, "Исцеление");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_tacticCd2 <= 0f && dist <= 13f && !AnyAllyBuffed())
+        if (_tacticCd2 <= 0f && rangedOk && dist <= 13f && !AnyAllyBuffed())
         {
             _tacticCd2 = (lowHp ? 8.5f : 12.5f) * cdScale;
             BeginCaptainAction(TacticBless, AttackDirection.Thrust, 0.7f, false, false, "Благословение");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        if (_attackCd <= 0f && dist <= 13f && dist >= 2.5f)
+        if (_attackCd <= 0f && rangedOk && dist <= 13f && dist >= 2.5f)
         {
             _attackCd = 2.0f * cdScale;
             BeginCaptainAction(TacticSmite, AttackDirection.Thrust, (float)Def.Windup, true, false, "Карающая магия");
+            GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
-        Vector3 move;
-        if (dist < 7f) move = -dir * speed;
-        else if (dist > 12f) move = dir * speed;
-        else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.4f;
-        GravityAndSlide(move, dt, true);
+        Vector3 move = ComputeRangedMove(t, foeMode, 8f, 12f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
+        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        move = AddSeparation(move);
+        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
 
     private void BeginCaptainAction(int tactic, AttackDirection dir, float windup, bool ranged, bool net, string actionRu)
@@ -473,7 +542,9 @@ public partial class Enemy
     {
         double baseDmg = CaptainRules.DamageMult(_captain);
         if (_damageBuffTimer > 0f) baseDmg *= 1.2;
-        return (float)Def.Damage * baseDmg * mult;
+        double dmg = (float)Def.Damage * baseDmg * mult;
+        if (_windupTargetsFoe) dmg *= 1.1 * (1.0 + 0.25 * PressureBonus);
+        return dmg;
     }
 
     private bool NeedsHeal()
@@ -505,6 +576,7 @@ public partial class Enemy
     private bool IsAlly(Enemy other)
     {
         if (other == this) return false;
+        if ((InEventBattle || other.InEventBattle) && Faction != 0 && other.Faction != 0 && Faction != other.Faction) return false;
         if (other.Leader == this || other.IsBodyguard && other.Leader == this) return true;
         if (_leader != null && other == _leader) return true;
         if (_captain != null && other.IsBodyguard) return false;
@@ -546,37 +618,49 @@ public partial class Enemy
 
     // ===== Исполнение тактик =====
 
-    private void TickCaptainWindup(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
+    private void TickCaptainWindup(CombatTarget tFallback, float distFallback, Vector3 dirFallback, float dt)
     {
         _windupTimer += dt;
-        if (_windupTimer < _windup * 0.55f) FaceDirection(dirToPlayer, dt, 4f);
+        if (_windupTimer < _windup * 0.55f) FaceDirection(dirFallback, dt, 4f);
         GravityAndSlide(Vector3.Zero, dt, true);
         if (_windupTimer < _windup) return;
 
+        CombatTarget t = ResolveWindupTarget();
+        if (!t.Valid)
+        {
+            _comboLeft = 0;
+            _recoverTimer = 0.25f;
+            _recoverWasAttack = false;
+            _recoverMissed = false;
+            _recoverWasRanged = false;
+            _state = EnemyState.Recover;
+            return;
+        }
+        GetTargetMetrics(t, out float dist, out Vector3 dir, out float dy, out _);
         int tactic = _pendingTactic;
         switch (tactic)
         {
-            case TacticMelee: DoCaptainMelee(player, dist, dirToPlayer, 1.0, 0f, 0f); break;
-            case TacticBash: DoCaptainBash(player, dist, dirToPlayer); break;
-            case TacticKnightCombo: DoCaptainMelee(player, dist, dirToPlayer, 1.12, 0.2f, 0.1f); break;
-            case TacticDuelistThrust: DoCaptainMelee(player, dist, dirToPlayer, 0.85, 0.1f, 0.5f); break;
-            case TacticLunge: DoLunge(player, dist, dirToPlayer); break;
-            case TacticRangerShot: DoRangerShot(player, 1.0, 0f); break;
-            case TacticVolley: DoRangerVolley(player); break;
-            case TacticNet: DoCaptainNet(player, dirToPlayer); break;
-            case TacticRangerJump: DoRangerJump(player, dirToPlayer); break;
-            case TacticMageBolt: DoMageBolt(player, dirToPlayer, 1.4); break;
-            case TacticRuneCircle: DoRuneCircle(player); break;
-            case TacticBlink: DoBlink(player, dirToPlayer); break;
+            case TacticMelee: DoCaptainMelee(t, dist, dir, dy, 1.0, 0f, 0f, 1.0); break;
+            case TacticBash: DoCaptainBash(t, dist, dir, dy); break;
+            case TacticKnightCombo: DoCaptainMelee(t, dist, dir, dy, 1.12, 0.2f, 0.1f, 1.15); break;
+            case TacticDuelistThrust: DoCaptainMelee(t, dist, dir, dy, 0.85, 0.1f, 0.5f, 1.1); break;
+            case TacticLunge: DoLunge(t, dist, dir, dy); break;
+            case TacticRangerShot: DoRangerShot(t, 1.0, 0f); break;
+            case TacticVolley: DoRangerVolley(t); break;
+            case TacticNet: DoCaptainNet(t, dir); break;
+            case TacticRangerJump: DoRangerJump(t, dir); break;
+            case TacticMageBolt: DoMageBolt(t, dir, 1.4); break;
+            case TacticRuneCircle: DoRuneCircle(t); break;
+            case TacticBlink: DoBlink(t, dir); break;
             case TacticMageShield: DoMageShield(); break;
-            case TacticSmite: DoSmite(player, dirToPlayer); break;
+            case TacticSmite: DoSmite(t, dir); break;
             case TacticHeal: DoHeal(); break;
             case TacticBless: DoBless(); break;
-            case TacticExorcism: DoExorcism(player); break;
+            case TacticExorcism: DoExorcism(t); break;
         }
         if (_state == EnemyState.Dead || _retreating || _captainFightOver || _state == EnemyState.Stagger) return;
 
-        if (_comboLeft > 0 && player.State != PlayerState.Dead)
+        if (_comboLeft > 0 && t.Valid)
         {
             _comboLeft--;
             int nextTactic = tactic is TacticKnightCombo or TacticDuelistThrust or TacticMelee ? tactic : TacticMelee;
@@ -585,6 +669,7 @@ public partial class Enemy
                 : (_pendingDir == AttackDirection.Left ? AttackDirection.Right : AttackDirection.Left);
             float nextWindup = nextTactic == TacticDuelistThrust ? 0.30f : 0.5f;
             if (nextTactic == TacticKnightCombo && _comboLeft == 1) nextDir = AttackDirection.Overhead;
+            SetTargetContext(t);
             BeginCaptainAction(nextTactic, nextDir, nextWindup, false, false, nextTactic == TacticDuelistThrust ? "Серия уколов" : "Серия ударов");
             return;
         }
@@ -606,143 +691,152 @@ public partial class Enemy
             TacticNet => 0.45f,
             _ => 0.42f,
         };
+        _recoverWasAttack = true;
+        _recoverMissed = false;
+        _recoverWasRanged = tactic is TacticRangerShot or TacticVolley or TacticNet or TacticMageBolt or TacticSmite;
         _state = EnemyState.Recover;
     }
 
-    private bool InMeleeReach(PlayerController player, float dist, float extraRange)
+    private bool InMeleeReach(CombatTarget t, float dist, float dy, float extraRange)
     {
-        if (player.State == PlayerState.Dead) return false;
+        if (!t.Valid) return false;
         if (dist > (float)Def.AttackRange + 0.8f + extraRange) return false;
-        if (Mathf.Abs(player.GlobalPosition.Y - GlobalPosition.Y) > 1.9f) return false;
+        if (Mathf.Abs(dy) > 1.9f) return false;
         return true;
     }
 
-    private void DoCaptainMelee(PlayerController player, float dist, Vector3 dirToPlayer, double dmgMult, float extraStagger, float rangeBonus)
+    private void DoCaptainMelee(CombatTarget t, float dist, Vector3 dirToTarget, float dy, double dmgMult, float extraStagger, float rangeBonus, double guardBreak)
     {
-        if (!InMeleeReach(player, dist, rangeBonus)) return;
+        if (!InMeleeReach(t, dist, dy, rangeBonus)) return;
         Vector3 fwd = Forward();
-        if (fwd.Dot(dirToPlayer) < 0.15f) return;
+        if (fwd.Dot(dirToTarget) < 0.15f) return;
         double dmg = CaptainDamage(dmgMult);
-        MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, dmg, this);
-        if (res.Outcome == MeleeOutcome.Parried)
+        if (t.IsPlayer)
         {
-            ApplyStaggerHit((float)Balance.ParryStagger, "parry");
-            return;
+            PlayerController player = t.Player;
+            MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, dmg, this);
+            if (res.Outcome == MeleeOutcome.Parried)
+            {
+                ApplyStaggerHit((float)Balance.ParryStagger, "parry");
+                return;
+            }
+            if (extraStagger > 0f && player.State != PlayerState.Dead && player.State != PlayerState.Dodge && player.State != PlayerState.Leap)
+            {
+                float half = res.Outcome == MeleeOutcome.Blocked || res.Outcome == MeleeOutcome.Parried ? extraStagger * 0.4f : extraStagger;
+                if (half > 0f) player.ReceiveStagger(half);
+            }
         }
-        if (extraStagger > 0f && player.State != PlayerState.Dead && player.State != PlayerState.Dodge && player.State != PlayerState.Leap)
+        else
         {
-            float half = res.Outcome == MeleeOutcome.Blocked || res.Outcome == MeleeOutcome.Parried ? extraStagger * 0.4f : extraStagger;
-            if (half > 0f) player.ReceiveStagger(half);
+            Enemy foe = t.Foe;
+            foe._incomingAttackerEnemy = this;
+            foe.ReceiveMeleeAttack(_pendingDir, dmg, 1.0 + extraStagger * 0.8, guardBreak, "melee", false);
+            foe._incomingAttackerEnemy = null;
         }
     }
 
-    private void DoCaptainBash(PlayerController player, float dist, Vector3 dirToPlayer)
+    private void DoCaptainBash(CombatTarget t, float dist, Vector3 dirToTarget, float dy)
     {
-        if (!InMeleeReach(player, dist, 0.5f)) return;
+        if (!InMeleeReach(t, dist, dy, 0.5f)) return;
         double dmg = CaptainDamage(1.55);
-        MeleeResolution res = player.ReceiveMeleeAttack(AttackDirection.Overhead, dmg, this);
         _game.Hud.PushMessage($"{_captain.Name}: таран щитом!", Palette.Hex("#9fb6d8"), 1.2f);
-        Vector3 center = GlobalPosition + dirToPlayer * 1.3f;
+        Vector3 center = GlobalPosition + dirToTarget * 1.3f;
         FxRing.Spawn(_game.WorldRoot, center, 2.2f, Palette.Hex("#9fb6d8"), 0.3f);
-        if (res.Outcome == MeleeOutcome.Parried)
+        if (t.IsPlayer)
         {
-            ApplyStaggerHit((float)Balance.ParryStagger, "parry");
-            return;
+            PlayerController player = t.Player;
+            MeleeResolution res = player.ReceiveMeleeAttack(AttackDirection.Overhead, dmg, this);
+            if (res.Outcome == MeleeOutcome.Parried)
+            {
+                ApplyStaggerHit((float)Balance.ParryStagger, "parry");
+                return;
+            }
+            if (player.State != PlayerState.Dead && player.State != PlayerState.Dodge && player.State != PlayerState.Leap)
+            {
+                player.ReceiveStagger(res.Outcome == MeleeOutcome.Blocked ? 0.5f : 0.95f);
+            }
         }
-        if (player.State != PlayerState.Dead && player.State != PlayerState.Dodge && player.State != PlayerState.Leap)
+        else
         {
-            player.ReceiveStagger(res.Outcome == MeleeOutcome.Blocked ? 0.5f : 0.95f);
+            Enemy foe = t.Foe;
+            foe._incomingAttackerEnemy = this;
+            MeleeResolution res = foe.ReceiveMeleeAttack(AttackDirection.Overhead, dmg, 1.6, 1.45, "melee", false);
+            foe._incomingAttackerEnemy = null;
+            if (IsInstanceValid(foe) && foe.IsAlive && res.Outcome != MeleeOutcome.Parried) foe.PushBack(dirToTarget, 0.9f);
         }
     }
 
-    private void DoLunge(PlayerController player, float dist, Vector3 dirToPlayer)
+    private void DoLunge(CombatTarget t, float dist, Vector3 dirToTarget, float dy)
     {
-        if (dist > 0.4f)
+        if (!t.Valid) return;
+        float step = Mathf.Clamp(dist - (float)Def.AttackRange * 0.55f, 0f, 3.8f);
+        if (step > 0.05f)
         {
-            float step = Mathf.Min(Mathf.Max(0f, dist - 1.7f), 3.8f);
             Vector3 from = GlobalPosition;
-            SafeTeleportToCardinal(GlobalPosition + dirToPlayer * step);
+            DashShift(dirToTarget, step);
             FxRing.Spawn(_game.WorldRoot, from, 0.9f, Palette.Hex("#d8c07a"), 0.2f);
         }
-        DoCaptainMelee(player, Mathf.Max(0f, dist - 3.0f), dirToPlayer, 1.5, 0.35f, 1.6f);
+        GetTargetMetrics(t, out float nd, out Vector3 ndir, out float ndy, out _);
+        DoCaptainMelee(t, nd, ndir, ndy, 1.5, 0.35f, 1.6f, 1.2);
     }
 
-    private void DoRangerShot(PlayerController player, double dmgMult, float spreadDeg)
+    private void DoRangerShot(CombatTarget t, double dmgMult, float spreadDeg)
     {
-        if (player.State == PlayerState.Dead) return;
-        Vector3 origin = GlobalPosition + new Vector3(0, 1.5f, 0) + Forward() * 0.6f;
-        Vector3 target = player.GlobalPosition + new Vector3(0, 1.15f, 0);
-        Vector3 dir = (target - origin).Normalized();
-        if (Mathf.Abs(spreadDeg) > 0.01f) dir = dir.Rotated(Vector3.Up, Mathf.DegToRad(spreadDeg));
-        var spec = ProjectileSpec.Enemy("arrow", origin, dir * 17f, CaptainDamage(dmgMult), AttackDirection.Thrust, 0.55f);
-        _game.SpawnProjectile(spec);
+        if (!t.Valid) return;
+        FireEnemyProjectile(t, "arrow", CaptainDamage(dmgMult), 17f, LeadForKind("arrow", t.IsPlayer), spreadDeg, 1.5f, 0.6f);
     }
 
-    private void DoRangerVolley(PlayerController player)
+    private void DoRangerVolley(CombatTarget t)
     {
+        if (!t.Valid) return;
         _game.Hud.PushMessage($"{_captain.Name}: тройной залп!", Palette.Hex("#b7d98a"), 1.1f);
-        DoRangerShot(player, 0.8, -13f);
-        DoRangerShot(player, 0.8, 0f);
-        DoRangerShot(player, 0.8, 13f);
+        DoRangerShot(t, 0.8, -13f);
+        DoRangerShot(t, 0.8, 0f);
+        DoRangerShot(t, 0.8, 13f);
     }
 
-    private void DoCaptainNet(PlayerController player, Vector3 dirToPlayer)
+    private void DoCaptainNet(CombatTarget t, Vector3 dirToTarget)
     {
-        if (player.State == PlayerState.Dead) return;
-        Vector3 origin = GlobalPosition + new Vector3(0, 1.4f, 0) + dirToPlayer * 0.6f;
-        Vector3 target = player.GlobalPosition + new Vector3(0, 1.1f, 0);
-        Vector3 dir = (target - origin).Normalized();
-        var spec = ProjectileSpec.Enemy("net", origin, dir * 13f, 0, AttackDirection.Thrust, 0.8f);
-        _game.SpawnProjectile(spec);
+        if (!t.Valid) return;
+        FireEnemyProjectile(t, "net", 0, 13f, LeadForKind("net", t.IsPlayer), 0f, 1.4f, 0.6f);
     }
 
-    private void DoRangerJump(PlayerController player, Vector3 dirToPlayer)
+    private void DoRangerJump(CombatTarget t, Vector3 dirToTarget)
     {
-        Vector3 away = -dirToPlayer;
-        if (away.LengthSquared() < 0.01f) away = Forward();
-        Vector3 from = GlobalPosition;
-        SafeTeleportGround(GlobalPosition + away * 5.5f);
-        FxRing.Spawn(_game.WorldRoot, from, 0.9f, Palette.Hex("#b7d98a"), 0.25f);
-        FxRing.Spawn(_game.WorldRoot, GlobalPosition, 0.9f, Palette.Hex("#b7d98a"), 0.25f);
+        if (!t.Valid) return;
+        BlinkAwayFrom(t.Pos, 5.5f, 25f, t, _windupTargetsFoe, Palette.Hex("#b7d98a"), 0.9f);
     }
 
-    private void DoMageBolt(PlayerController player, Vector3 dirToPlayer, double dmgMult)
+    private void DoMageBolt(CombatTarget t, Vector3 dirToTarget, double dmgMult)
     {
-        if (player.State == PlayerState.Dead) return;
-        Vector3 origin = GlobalPosition + new Vector3(0, 1.6f, 0) + dirToPlayer * 0.6f;
-        Vector3 target = player.GlobalPosition + new Vector3(0, 1.15f, 0);
-        Vector3 dir = (target - origin).Normalized();
-        var spec = ProjectileSpec.Enemy("enemy_magic", origin, dir * 13f, CaptainDamage(dmgMult), AttackDirection.Thrust, 0.7f);
-        _game.SpawnProjectile(spec);
+        if (!t.Valid) return;
+        Vector3 origin = GlobalPosition + new Vector3(0, 1.6f, 0) + dirToTarget * 0.6f;
+        FireEnemyProjectile(t, "enemy_magic", CaptainDamage(dmgMult), 13f, LeadForKind("enemy_magic", t.IsPlayer), 0f, 1.6f, 0.6f);
         FxRing.Spawn(_game.WorldRoot, origin, 0.6f, Palette.Hex("#b070ff"), 0.2f);
     }
 
-    private void DoRuneCircle(PlayerController player)
+    private void DoRuneCircle(CombatTarget t)
     {
-        if (player.State == PlayerState.Dead) return;
-        Vector3 pos = player.GlobalPosition;
+        if (!t.Valid) return;
+        Vector3 pos = t.Pos;
         var (cx, cz) = ForestLayout.ClampPlayable(pos.X, pos.Z, 1f);
         pos.X = cx;
         pos.Z = cz;
-        pos.Y = player.GlobalPosition.Y;
+        pos.Y = t.Pos.Y;
         _aoes.Add(new DelayedAoe
         {
             Pos = pos, Radius = 3.2f, Timer = 0.95f, Damage = CaptainDamage(1.5), Color = Palette.Hex("#b070ff"), Label = "Рунный круг",
+            HitsPlayer = t.IsPlayer, Faction = t.IsPlayer ? 0 : Faction,
         });
         FxRing.Spawn(_game.WorldRoot, pos, 3.2f, Palette.Hex("#7b63c9"), 0.55f);
-        _game.Hud.PushMessage($"{_captain.Name}: рунный круг под ногами!", Palette.Hex("#b070ff"), 1.4f);
+        _game.Hud.PushMessage(t.IsPlayer ? $"{_captain.Name}: рунный круг под ногами!" : $"{_captain.Name}: рунный круг!", Palette.Hex("#b070ff"), 1.4f);
     }
 
-    private void DoBlink(PlayerController player, Vector3 dirToPlayer)
+    private void DoBlink(CombatTarget t, Vector3 dirToTarget)
     {
-        Vector3 away = -dirToPlayer;
-        if (away.LengthSquared() < 0.01f) away = Forward();
-        float angle = (_rng.Randf() > 0.5f ? 1f : -1f) * Mathf.DegToRad(28f);
-        away = away.Rotated(Vector3.Up, angle);
-        Vector3 from = GlobalPosition;
-        SafeTeleportGround(GlobalPosition + away * 7.5f);
-        FxRing.Spawn(_game.WorldRoot, from, 1.2f, Palette.Hex("#b070ff"), 0.3f);
-        FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.2f, Palette.Hex("#b070ff"), 0.3f);
+        if (!t.Valid) return;
+        float angle = (_rng.Randf() > 0.5f ? 1f : -1f) * 28f;
+        BlinkAwayFrom(t.Pos, 7.5f, angle, t, _windupTargetsFoe, Palette.Hex("#b070ff"), 1.2f);
     }
 
     private void DoMageShield()
@@ -753,14 +847,11 @@ public partial class Enemy
         _game.Hud.PushMessage($"{_captain.Name}: зеркальный щит!", Palette.Hex("#9a8cff"), 1.4f);
     }
 
-    private void DoSmite(PlayerController player, Vector3 dirToPlayer)
+    private void DoSmite(CombatTarget t, Vector3 dirToTarget)
     {
-        if (player.State == PlayerState.Dead) return;
-        Vector3 origin = GlobalPosition + new Vector3(0, 1.6f, 0) + dirToPlayer * 0.6f;
-        Vector3 target = player.GlobalPosition + new Vector3(0, 1.15f, 0);
-        Vector3 dir = (target - origin).Normalized();
-        var spec = ProjectileSpec.Enemy("holy_bolt", origin, dir * 15f, CaptainDamage(1.25), AttackDirection.Thrust, 0.65f);
-        _game.SpawnProjectile(spec);
+        if (!t.Valid) return;
+        Vector3 origin = GlobalPosition + new Vector3(0, 1.6f, 0) + dirToTarget * 0.6f;
+        FireEnemyProjectile(t, "holy_bolt", CaptainDamage(1.25), 15f, LeadForKind("holy_bolt", t.IsPlayer), 0f, 1.6f, 0.6f);
         FxRing.Spawn(_game.WorldRoot, origin, 0.6f, Palette.Hex("#ffe08a"), 0.2f);
     }
 
@@ -799,17 +890,34 @@ public partial class Enemy
         Speak("bless");
     }
 
-    private void DoExorcism(PlayerController player)
+    private void DoExorcism(CombatTarget t)
     {
+        if (!t.Valid) return;
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, 4.2f, Palette.Hex("#ffe08a"), 0.4f);
-        if (player.State != PlayerState.Dead && GlobalPosition.DistanceTo(player.GlobalPosition) <= 4.4f && Mathf.Abs(player.GlobalPosition.Y - GlobalPosition.Y) < 2.2f)
+        double dmg = CaptainDamage(1.3);
+        if (t.IsPlayer)
         {
-            player.ReceiveMagicDamage(CaptainDamage(1.3), 0.6f, "exorcism");
+            PlayerController player = t.Player;
+            if (player.State != PlayerState.Dead && GlobalPosition.DistanceTo(player.GlobalPosition) <= 4.4f && Mathf.Abs(player.GlobalPosition.Y - GlobalPosition.Y) < 2.2f)
+            {
+                player.ReceiveMagicDamage(dmg, 0.6f, "exorcism");
+            }
+        }
+        else
+        {
+            foreach (Enemy e in _game.Enemies)
+            {
+                if (e == null || ReferenceEquals(e, this) || !e.IsAlive || e.Dormant) continue;
+                if (e.Faction == 0 || e.Faction == Faction) continue;
+                if (e.GlobalPosition.DistanceTo(GlobalPosition) > 4.4f) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) >= 2.2f) continue;
+                e.ApplyFoeAbilityDamage(dmg, 0.6f, true, "exorcism");
+            }
         }
         _game.Hud.PushMessage($"{_captain.Name}: экзорцизм!", Palette.Hex("#ffe08a"), 1.2f);
-        Vector3 away = GlobalPosition - player.GlobalPosition;
+        Vector3 away = GlobalPosition - t.Pos;
         away.Y = 0;
-        if (away.LengthSquared() > 0.01f) SafeTeleportGround(GlobalPosition + away.Normalized() * 2.2f);
+        if (away.LengthSquared() > 0.01f) DashShift(away.Normalized(), 2.2f);
     }
 
     private void Speak(string trigger)
@@ -827,16 +935,37 @@ public partial class Enemy
             if (aoe.Timer > 0f) continue;
             _aoes.RemoveAt(i);
             FxRing.Spawn(_game.WorldRoot, aoe.Pos, aoe.Radius, aoe.Color, 0.4f);
-            if (player.State != PlayerState.Dead)
+            if (aoe.HitsPlayer)
             {
-                Vector3 d = player.GlobalPosition - aoe.Pos;
-                float dy = Mathf.Abs(d.Y);
-                d.Y = 0;
-                if (d.Length() <= aoe.Radius + 0.25f && dy < 2.4f)
+                if (player != null && player.State != PlayerState.Dead)
                 {
-                    player.ReceiveMagicDamage(aoe.Damage, 0.35f, "rune_circle");
-                    _game.Hud.PushMessage($"{aoe.Label} взрывается!", aoe.Color, 1.0f);
+                    Vector3 d = player.GlobalPosition - aoe.Pos;
+                    float dy = Mathf.Abs(d.Y);
+                    d.Y = 0;
+                    if (d.Length() <= aoe.Radius + 0.25f && dy < 2.4f)
+                    {
+                        player.ReceiveMagicDamage(aoe.Damage, 0.35f, "rune_circle");
+                        _game.Hud.PushMessage($"{aoe.Label} взрывается!", aoe.Color, 1.0f);
+                    }
                 }
+            }
+            else
+            {
+                bool any = false;
+                foreach (Enemy e in _game.Enemies)
+                {
+                    if (e == null || !e.IsAlive || e.Dormant) continue;
+                    if (e.Faction == 0 || e.Faction == aoe.Faction) continue;
+                    Vector3 d = e.GlobalPosition - aoe.Pos;
+                    float dy = Mathf.Abs(d.Y);
+                    d.Y = 0;
+                    if (d.Length() <= aoe.Radius + 0.25f && dy < 2.4f)
+                    {
+                        e.ApplyFoeAbilityDamage(aoe.Damage, 0.35f, true, "rune_circle");
+                        any = true;
+                    }
+                }
+                if (any) _game.Hud.PushMessage($"{aoe.Label} взрывается!", aoe.Color, 1.0f);
             }
         }
     }
@@ -1030,10 +1159,15 @@ public partial class Enemy
 
     private void TickFoeBattle(Enemy foe, float dt)
     {
-        Vector3 to = foe.GlobalPosition - GlobalPosition;
-        to.Y = 0;
-        float dist = to.Length();
-        Vector3 dir = dist > 0.001f ? to / dist : Vector3.Zero;
+        if (foe == null || !IsInstanceValid(foe) || !foe.IsAlive || foe.Dormant)
+        {
+            _foeTarget = null;
+            _state = EnemyState.Chase;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
+        _pressureTimer += dt;
+        var t = new CombatTarget { Foe = foe };
         if (_state == EnemyState.Stagger)
         {
             _staggerTimer -= dt;
@@ -1043,73 +1177,21 @@ public partial class Enemy
         }
         if (_state == EnemyState.Windup)
         {
-            TickFoeWindup(foe, dir, dist, dt);
+            TickRegularWindup(t, true, dt);
             return;
         }
         if (_state == EnemyState.Recover)
         {
-            FaceDirection(dir, dt, 6f);
-            _recoverTimer -= dt;
-            GravityAndSlide(Vector3.Zero, dt, true);
-            if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+            TickRegularRecover(t, true, dt);
             return;
         }
-        FaceDirection(dir, dt, 7f);
-        if (_state != EnemyState.Chase) _state = EnemyState.Chase;
-        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
-        bool ranged = Def.IsRanged && !Def.ThrowsNet;
-        if (ranged)
+        if (_state == EnemyState.Blocking)
         {
-            Vector3 move;
-            if (dist < (float)Def.RetreatRange) move = -dir * speed;
-            else if (dist > (float)Def.PreferredMaxRange) move = dir * speed;
-            else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.4f;
-            GravityAndSlide(move, dt, true);
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 2.2f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 4.5f)
-            {
-                _attackCd = (float)Def.AttackCooldown;
-                StartWindup(AttackDirection.Thrust, (float)Def.Windup, true, false);
-            }
+            TickRegularBlocking(t, true, dt);
+            return;
         }
-        else
-        {
-            if (dist > (float)Def.AttackRange * 0.85f) GravityAndSlide(NavigateDirection(foe.GlobalPosition, dir) * speed, dt, true);
-            else GravityAndSlide(Vector3.Zero, dt, true);
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f + 0.35f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
-            {
-                _attackCd = (float)Def.AttackCooldown;
-                StartWindup(PickDirection(), (float)Def.Windup, false, false);
-            }
-        }
-    }
-
-    private void TickFoeWindup(Enemy foe, Vector3 dir, float dist, float dt)
-    {
-        _windupTimer += dt;
-        if (_windupTimer < _windup * 0.55f) FaceDirection(dir, dt, 4f);
-        GravityAndSlide(Vector3.Zero, dt, true);
-        if (_windupTimer < _windup) return;
-        if (foe != null && IsInstanceValid(foe) && foe.IsAlive && !foe.Dormant)
-        {
-            double dmgMult = _damageBuffTimer > 0f ? 1.2 : 1.0;
-            if (_windupIsRanged)
-            {
-                float flight = dist / 16f;
-                Vector3 origin = GlobalPosition + new Vector3(0, 1.4f, 0) + dir * 0.6f;
-                Vector3 tp = foe.GlobalPosition + foe.Velocity * flight * 0.75f + new Vector3(0, 1.1f, 0);
-                Vector3 d = (tp - origin).Normalized();
-                string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
-                var spec = ProjectileSpec.Enemy(kind, origin, d * 16f, Def.Damage * 1.15 * dmgMult, AttackDirection.Thrust, 0.55f);
-                spec.Faction = Faction;
-                _game.SpawnProjectile(spec);
-            }
-            else if (dist <= (float)Def.AttackRange + 1.1f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
-            {
-                foe.ReceiveMeleeAttack(_pendingDir, Def.Damage * 1.15 * dmgMult, 1.0, 1.0, "melee", false);
-            }
-        }
-        _recoverTimer = 0.3f;
-        _state = EnemyState.Recover;
+        _state = EnemyState.Chase;
+        TickRegularNeutral(t, true, dt);
     }
 
     // --- Капитаны ---
@@ -1119,93 +1201,9 @@ public partial class Enemy
         if (!InEventBattle || Faction == 0 || _playerHostileTimer > 0f) return false;
         Enemy foe = PickFoe(dt);
         if (foe == null) return false;
-        Vector3 to = foe.GlobalPosition - GlobalPosition;
-        to.Y = 0;
-        float dist = to.Length();
-        Vector3 dir = dist > 0.001f ? to / dist : Vector3.Zero;
-        _attackCd = Mathf.Max(0f, _attackCd - dt);
-        if (_state == EnemyState.Stagger)
-        {
-            _staggerTimer -= dt;
-            if (_staggerTimer <= 0f) _state = EnemyState.Chase;
-            GravityAndSlide(Vector3.Zero, dt, true);
-            return true;
-        }
-        if (_state == EnemyState.Windup)
-        {
-            _windupTimer += dt;
-            if (_windupTimer < _windup * 0.55f) FaceDirection(dir, dt, 4f);
-            GravityAndSlide(Vector3.Zero, dt, true);
-            if (_windupTimer >= _windup)
-            {
-                ExecuteFoeStrike(foe, dist);
-                _recoverTimer = 0.45f;
-                _state = EnemyState.Recover;
-                _captainActionRu = "";
-            }
-            return true;
-        }
-        if (_state == EnemyState.Recover)
-        {
-            FaceDirection(dir, dt, 4f);
-            _recoverTimer -= dt;
-            GravityAndSlide(Vector3.Zero, dt, true);
-            if (_recoverTimer <= 0f) _state = EnemyState.Chase;
-            return true;
-        }
-        FaceDirection(dir, dt, 7f);
-        _state = EnemyState.Chase;
-        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
-        bool ranged = _captain.Archetype is CaptainArchetype.Ranger or CaptainArchetype.Mage or CaptainArchetype.Priest;
-        if (ranged)
-        {
-            _captainActionRu = "Бьёт чужака";
-            Vector3 move;
-            if (dist < 6f) move = -dir * speed;
-            else if (dist > 11f) move = dir * speed;
-            else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.4f;
-            GravityAndSlide(move, dt, true);
-            if (_attackCd <= 0f && dist <= 14f && dist >= 2.5f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 4.5f)
-            {
-                _attackCd = (float)Def.AttackCooldown * 0.85f;
-                _foeRanged = true;
-                StartWindup(AttackDirection.Thrust, (float)Def.Windup, true, false);
-            }
-        }
-        else
-        {
-            _captainActionRu = "Атакует чужака";
-            if (dist > (float)Def.AttackRange * 0.85f) GravityAndSlide(NavigateDirection(foe.GlobalPosition, dir) * speed, dt, true);
-            else GravityAndSlide(Vector3.Zero, dt, true);
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f + 0.35f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
-            {
-                _attackCd = (float)Def.AttackCooldown * 0.9f;
-                _foeRanged = false;
-                StartWindup(PickDirection(), (float)Def.Windup, false, false);
-            }
-        }
+        _pressureTimer += dt;
+        var t = new CombatTarget { Foe = foe };
+        TickCaptainEngage(t, true, dt);
         return true;
-    }
-
-    private void ExecuteFoeStrike(Enemy foe, float dist)
-    {
-        if (foe == null || !foe.IsAlive) return;
-        if (_foeRanged)
-        {
-            float flight = dist / 15f;
-            Vector3 origin = GlobalPosition + new Vector3(0, 1.5f, 0) + Forward() * 0.6f;
-            Vector3 target = foe.GlobalPosition + foe.Velocity * flight * 0.75f + new Vector3(0, 1.1f, 0);
-            Vector3 d = (target - origin).Normalized();
-            string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
-            var spec = ProjectileSpec.Enemy(kind, origin, d * 15f, CaptainDamage(1.1), AttackDirection.Thrust, 0.65f);
-            spec.Faction = Faction;
-            _game.SpawnProjectile(spec);
-        }
-        else
-        {
-            if (dist > (float)Def.AttackRange + 1.9f) return;
-            if (Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) > 2.0f) return;
-            foe.ReceiveMeleeAttack(_pendingDir, CaptainDamage(1.25), 1.0, 1.0, "melee", false);
-        }
     }
 }

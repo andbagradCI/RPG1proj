@@ -109,6 +109,21 @@ public partial class PlayerController : CharacterBody3D
     private float _flurryTimer;
     private float _flurryTickTimer;
 
+    // Сетовые бонусы экипировки (2/4/6 частей одного архетипа-редкости).
+    private float _blockCounterTimer;     // Рыцарь 2 «Ответный удар»
+    private float _cheatDeathCooldown;    // Рыцарь 4 «Несокрушимый»
+    private float _cheatDeathInvuln;      // Рыцарь 4: окно неуязвимости
+    private readonly HashSet<Enemy> _dodgeChargeHits = new(); // Рыцарь 6 «Живой таран»
+    private int _meleeComboCount;         // Дуэлянт 2 «Серия»
+    private float _riposteTimer;          // Дуэлянт 4 «Рипост»
+    private float _huntBuffTimer;         // Егерь 4 «Азарт охоты»
+    private float _spellChargeTimer;      // Магистр 2 «Рунный заряд»
+    private int _spellEchoCounter;        // Магистр 4 «Эхо рун»
+    private float _hopeHealCooldown;      // Жрец 2 «Свет надежды»
+    private float _stationaryTimer;       // Жрец 6 «Святая земля»
+    private float _stationaryFxTimer;
+    private int _holyKillDepth;           // Жрец 4 «Кара»: защита от рекурсии
+
     private bool _prevLmb, _prevRmb, _prevSpace, _prevTab, _prevQ, _prevE, _prevR;
 
     private readonly Dictionary<string, float> _cooldowns = new();
@@ -425,6 +440,15 @@ public partial class PlayerController : CharacterBody3D
         _invulnTimer = Mathf.Max(0f, _invulnTimer - dt);
         _rootTimer = Mathf.Max(0f, _rootTimer - dt);
         _slowTimer = Mathf.Max(0f, _slowTimer - dt);
+        _blockCounterTimer = Mathf.Max(0f, _blockCounterTimer - dt);
+        _riposteTimer = Mathf.Max(0f, _riposteTimer - dt);
+        _cheatDeathCooldown = Mathf.Max(0f, _cheatDeathCooldown - dt);
+        _cheatDeathInvuln = Mathf.Max(0f, _cheatDeathInvuln - dt);
+        _huntBuffTimer = Mathf.Max(0f, _huntBuffTimer - dt);
+        _spellChargeTimer = Mathf.Max(0f, _spellChargeTimer - dt);
+        _hopeHealCooldown = Mathf.Max(0f, _hopeHealCooldown - dt);
+        bool standing = Velocity.LengthSquared() < 0.02f && (_state == PlayerState.Idle || _state == PlayerState.Block);
+        if (standing) _stationaryTimer += dt; else _stationaryTimer = 0f;
         _staminaIdle += dt;
 
         if (_staminaIdle > Balance.StaminaRegenDelay && _state != PlayerState.Block && _state != PlayerState.Attack)
@@ -441,6 +465,17 @@ public partial class PlayerController : CharacterBody3D
         if (Derived.Mods.HealthRegen > 0)
         {
             Health = Math.Min(MaxHealth, Health + Derived.Mods.HealthRegen * dt);
+        }
+        // Жрец 6 «Святая земля»: стоя на месте, тролль исцеляется и светится.
+        if (Derived.Mods.SetPriest6 && _stationaryTimer >= 1.5f)
+        {
+            Health = Math.Min(MaxHealth, Health + MaxHealth * 0.02 * dt);
+            _stationaryFxTimer -= dt;
+            if (_stationaryFxTimer <= 0f)
+            {
+                _stationaryFxTimer = 0.75f;
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.6f, Palette.Hex("#f0e0a8"), 0.55f);
+            }
         }
     }
 
@@ -495,7 +530,7 @@ public partial class PlayerController : CharacterBody3D
         }
 
         Vector3 moveDir = CameraForwardFlat() * (-input.Y) + CameraRightFlat() * input.X;
-        float speed = (float)Derived.MoveSpeed * speedMult;
+        float speed = (float)Derived.MoveSpeed * speedMult * (_huntBuffTimer > 0f ? 1.25f : 1f);
         velocity.X = moveDir.X * speed;
         velocity.Z = moveDir.Z * speed;
         Velocity = velocity;
@@ -518,13 +553,15 @@ public partial class PlayerController : CharacterBody3D
 
     private void StartAttack()
     {
-        if (Stamina < Balance.AttackStaminaCost)
+        bool freeRiposte = Derived.Mods.SetDuelist4 && _riposteTimer > 0f;
+        float staminaCost = (float)(Balance.AttackStaminaCost * Derived.Mods.AttackStaminaMult);
+        if (!freeRiposte && Stamina < staminaCost)
         {
             _game.Hud.PushMessage("Не хватает выносливости", Palette.Hex("#ffcf4a"), 0.8f);
             return;
         }
-        SpendStamina((float)(Balance.AttackStaminaCost * Derived.Mods.AttackStaminaMult));
-        double asm = Math.Max(0.3, Derived.AttackSpeedMult);
+        if (!freeRiposte) SpendStamina(staminaCost);
+        double asm = Math.Max(0.3, Derived.AttackSpeedMult) * (_huntBuffTimer > 0f ? 1.2 : 1.0);
         _attackWindup = (float)(Balance.AttackWindup / asm);
         _attackActive = (float)(Balance.AttackActive / asm);
         _attackRecovery = (float)(Balance.AttackRecovery / asm);
@@ -568,6 +605,8 @@ public partial class PlayerController : CharacterBody3D
         if (ratio < Balance.LowHpThreshold) dmg *= 1.0 + Derived.Mods.LowHpDamageBonus;
         if (ratio < Balance.IntersectionLowHpThreshold) dmg *= 1.0 + Derived.Mods.IntersectionLowHpDamageBonus;
         if (_postDodgeTimer > 0f) dmg *= 1.0 + Derived.Mods.PostDodgeDamageBonus;
+        if (Derived.Mods.SetKnight2 && _blockCounterTimer > 0f) dmg *= 1.6;   // «Ответный удар»
+        if (Derived.Mods.SetDuelist4 && _riposteTimer > 0f) dmg *= 2.0;       // «Рипост»
         return dmg;
     }
 
@@ -585,6 +624,21 @@ public partial class PlayerController : CharacterBody3D
         double staggerMult = Derived.Mods.StaggerPowerMult;
         double guardBreakMult = 1.0 + Derived.Mods.GuardBreakBonus;
         bool any = false;
+        bool landedAny = false;
+        // Дуэлянт 6 «Вихрь»: после рывка атака бьёт по кругу.
+        bool whirl = Derived.Mods.SetDuelist6 && _postDodgeTimer > 0f;
+        float reach = whirl ? 3.45f : (float)Balance.PlayerMeleeRange + 0.45f;
+        // Дуэлянт 2 «Серия»: каждый третий подряд удар усилен.
+        bool comboHit = false;
+        if (Derived.Mods.SetDuelist2)
+        {
+            _meleeComboCount++;
+            if (_meleeComboCount >= 3)
+            {
+                comboHit = true;
+                damage *= 1.6;
+            }
+        }
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
@@ -592,17 +646,23 @@ public partial class PlayerController : CharacterBody3D
             Vector3 to = e.GlobalPosition - GlobalPosition;
             to.Y = 0;
             float dist = to.Length();
-            if (dist > Balance.PlayerMeleeRange + 0.45f) continue;
-            if (dist > 1.3f)
+            if (dist > reach) continue;
+            if (!whirl && dist > 1.3f)
             {
                 float angle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(forward.Dot(to.Normalized()), -1f, 1f)));
                 if (angle > Balance.PlayerMeleeHalfAngleDeg) continue;
             }
             MeleeResolution res = e.ReceiveMeleeAttack(_attackDir, damage, staggerMult, guardBreakMult);
             any = true;
-            if ((res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && res.Damage > 0 && Derived.Mods.LifeStealMelee > 0)
+            bool landed = (res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && res.Damage > 0;
+            if (landed) landedAny = true;
+            if (landed && Derived.Mods.LifeStealMelee > 0)
             {
                 Heal(res.Damage * Derived.Mods.LifeStealMelee);
+            }
+            if (landed && Derived.Mods.SetRanger2)
+            {
+                e.ApplyBleed(4f, 6f); // «Кровопускание»
             }
             if ((res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && Derived.Mods.UnlockSpellMark)
             {
@@ -617,10 +677,46 @@ public partial class PlayerController : CharacterBody3D
                 _game.Hud.PushMessage("Блок", Palette.Hex("#b9c4cf"), 0.6f);
             }
         }
+        if (Derived.Mods.SetDuelist2)
+        {
+            if (comboHit)
+            {
+                _meleeComboCount = 0;
+                if (landedAny)
+                {
+                    Stamina = Math.Min(MaxStamina, Stamina + 8);
+                    _game.Hud.PushMessage("Серия!", Palette.Hex("#e3b341"), 0.9f);
+                }
+            }
+            else if (!landedAny && _meleeComboCount > 0)
+            {
+                _meleeComboCount--; // промах/блок не продвигает серию
+            }
+        }
+        // Магистр 2 «Рунный заряд»: после способности удар выпускает волну магии.
+        if (Derived.Mods.SetMage2 && _spellChargeTimer > 0f && any)
+        {
+            _spellChargeTimer = 0f;
+            Vector3 center = GlobalPosition + forward * 1.6f;
+            FxRing.Spawn(_game.WorldRoot, center, 2.5f, Palette.Hex("#9a7ad9"), 0.35f);
+            _game.Hud.PushMessage("Рунный заряд!", Palette.Hex("#9a7ad9"), 0.9f);
+            foreach (Enemy e in new List<Enemy>(_game.Enemies))
+            {
+                if (e == null || !e.IsAlive) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
+                Vector3 d = e.GlobalPosition - center;
+                d.Y = 0;
+                if (d.Length() <= 2.5f + 0.3f) _game.DealSpellDamage(e, damage * 0.6, false, 0.15f, "rune_charge");
+            }
+        }
         if (any && _leapTimer <= 0f)
         {
-            FxRing.Spawn(_game.WorldRoot, GlobalPosition + forward * 1.4f + new Vector3(0, 0.02f, 0), 0.9f, new Color(1, 1, 1, 0.35f), 0.18f);
+            FxRing.Spawn(_game.WorldRoot, GlobalPosition + forward * 1.4f + new Vector3(0, 0.02f, 0), whirl ? 2.4f : 0.9f, new Color(1, 1, 1, 0.35f), 0.18f);
         }
+        // «Ответный удар» / «Рипост» / «Вихрь» расходуются этой атакой.
+        _blockCounterTimer = 0f;
+        _riposteTimer = 0f;
+        if (whirl) _postDodgeTimer = 0f;
     }
 
     private void SpendStamina(float amount)
@@ -653,6 +749,7 @@ public partial class PlayerController : CharacterBody3D
         _dodgeTimer = 0f;
         _invulnTimer = (float)Balance.DodgeIFrames;
         _blockTime = 0f;
+        _dodgeChargeHits.Clear();
         _state = PlayerState.Dodge;
     }
 
@@ -664,6 +761,22 @@ public partial class PlayerController : CharacterBody3D
         Velocity = v;
         MoveAndSlide();
         ClampToZone();
+        // Рыцарь 6 «Живой таран»: рывок сквозь врагов наносит урон и оглушает.
+        if (Derived.Mods.SetKnight6)
+        {
+            foreach (Enemy e in _game.Enemies)
+            {
+                if (e == null || !e.IsAlive || _dodgeChargeHits.Contains(e)) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.2f) continue;
+                Vector3 d = e.GlobalPosition - GlobalPosition;
+                d.Y = 0;
+                if (d.Length() > 2.1f) continue;
+                _dodgeChargeHits.Add(e);
+                double dmg = ComputeMeleeDamage();
+                FxRing.Spawn(_game.WorldRoot, e.GlobalPosition, 1.3f, Palette.Hex("#8fa2bf"), 0.25f);
+                e.ReceiveUnblockableDamage(dmg, 0.8f, false, "dodge_charge");
+            }
+        }
         if (remaining <= 0f)
         {
             _state = PlayerState.Idle;
@@ -858,6 +971,22 @@ public partial class PlayerController : CharacterBody3D
                 if (Derived.Mods.SpiritGuardianUpgrade) _game.SpawnSpiritWolf(this, 1);
                 _game.Hud.PushMessage("Дух-хранитель призван!", Palette.Hex("#8fe0c8"), 1.0f);
                 break;
+        }
+        // Магистр 2 «Рунный заряд»: следующая атака ближнего боя получит магическую волну.
+        if (Derived.Mods.SetMage2)
+        {
+            _spellChargeTimer = 4f;
+        }
+        // Магистр 4 «Эхо рун»: каждая вторая способность не уходит на кулдаун.
+        if (Derived.Mods.SetMage4)
+        {
+            _spellEchoCounter++;
+            if (_spellEchoCounter % 2 == 0)
+            {
+                _cooldowns[id] = 0f;
+                _cooldownMax[id] = 0f;
+                _game.Hud.PushMessage("Эхо рун!", Palette.Hex("#9a7ad9"), 0.9f);
+            }
         }
         return true;
     }
@@ -1104,6 +1233,7 @@ public partial class PlayerController : CharacterBody3D
         var miss = new MeleeResolution { Outcome = MeleeOutcome.Hit, Damage = 0 };
         if (_state == PlayerState.Dead) return miss;
         if (GameRoot.ScreenshotInvulnerable) return miss;
+        if (_cheatDeathInvuln > 0f) return miss;
         if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return miss;
 
         var def = new DefenderState
@@ -1133,6 +1263,7 @@ public partial class PlayerController : CharacterBody3D
             case MeleeOutcome.Blocked:
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 _staminaIdle = 0f;
+                if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
                 _game.Hud.PushMessage("Блок", Palette.Hex("#b9c4cf"), 0.5f);
                 break;
             case MeleeOutcome.Parried:
@@ -1141,6 +1272,8 @@ public partial class PlayerController : CharacterBody3D
                 {
                     _dodgeCooldown = Math.Max(0f, _dodgeCooldown - (float)(Balance.DodgeCooldown * Derived.Mods.DodgeCooldownMult * Derived.Mods.ParryDodgeCdRefund));
                 }
+                if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
+                if (Derived.Mods.SetDuelist4) _riposteTimer = 3f;     // «Рипост»
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.6f, Palette.Hex("#6fe3d0"), 0.3f);
                 _game.Hud.PushMessage("ПАРИРОВАНО!", Palette.Hex("#6fe3d0"), 1.0f);
                 break;
@@ -1164,6 +1297,7 @@ public partial class PlayerController : CharacterBody3D
     {
         if (_state == PlayerState.Dead) return ProjectileHitResult.Ignored;
         if (GameRoot.ScreenshotInvulnerable) return ProjectileHitResult.Evaded;
+        if (_cheatDeathInvuln > 0f) return ProjectileHitResult.Evaded;
         if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return ProjectileHitResult.Evaded;
 
         var def = new DefenderState
@@ -1179,6 +1313,7 @@ public partial class PlayerController : CharacterBody3D
         {
             Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
             _staminaIdle = 0f;
+            if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
             _game.Hud.PushMessage(kind == "net" ? "Сеть отражена!" : "Стрела отражена!", Palette.Hex("#6fe3d0"), 0.9f);
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.4f, Palette.Hex("#6fe3d0"), 0.25f);
             return ProjectileHitResult.Blocked;
@@ -1216,6 +1351,7 @@ public partial class PlayerController : CharacterBody3D
     {
         if (_state == PlayerState.Dead) return;
         if (GameRoot.ScreenshotInvulnerable) return;
+        if (_cheatDeathInvuln > 0f) return;
         if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return;
         double dmg = raw * Math.Max(0.1, 1.0 - Derived.MagicResist);
         ApplyDamage(dmg);
@@ -1235,18 +1371,67 @@ public partial class PlayerController : CharacterBody3D
         _blockTime = 0f;
     }
 
-    /// <summary>Награда за убийство врага (модификаторы «Упоение боем» и «Жажда крови»).</summary>
+    /// <summary>Награда за убийство врага (модификаторы «Упоение боем», «Жажда крови» и сетовые бонусы Егеря/Жреца).</summary>
     public void OnEnemyKilledByPlayer()
     {
         if (Derived.Mods.KillHeal > 0) Heal(Derived.Mods.KillHeal);
         if (Derived.Mods.KillStamina > 0) Stamina = Math.Min(MaxStamina, Stamina + Derived.Mods.KillStamina);
+        // Егерь 4 «Азарт охоты»: после убийства — ускорение и разгон атак на 4 с.
+        if (Derived.Mods.SetRanger4)
+        {
+            _huntBuffTimer = 4f;
+            _game.Hud.PushMessage("Азарт охоты!", Palette.Hex("#7fae5f"), 0.9f);
+        }
+        // Жрец 4 «Кара»: лечение и вспышка света по врагам рядом (с защитой от рекурсии).
+        if (Derived.Mods.SetPriest4 && _holyKillDepth < 3)
+        {
+            _holyKillDepth++;
+            Heal(15);
+            Vector3 center = GlobalPosition;
+            FxRing.Spawn(_game.WorldRoot, center, 4.0f, Palette.Hex("#f0e0a8"), 0.4f);
+            double flashDmg = 25.0 * Derived.SpellPower * Derived.Mods.SpellDamageMult * (1.0 + Derived.Mods.SpellDamageBonusAll);
+            foreach (Enemy e in new List<Enemy>(_game.Enemies))
+            {
+                if (e == null || !e.IsAlive) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - center.Y) > 2.4f) continue;
+                Vector3 d = e.GlobalPosition - center;
+                d.Y = 0;
+                if (d.Length() <= 4.0f + 0.3f)
+                {
+                    _game.DealSpellDamage(e, flashDmg, false, 0.2f, "holy_flash");
+                }
+            }
+            _holyKillDepth--;
+        }
     }
 
     public void ApplyDamage(double amount)
     {
         if (amount <= 0) return;
+        if (_cheatDeathInvuln > 0f) return;
         double dmg = amount * Derived.Mods.DamageTakenMult;
+        // Жрец 6 «Святая земля»: стоя на месте, тролль получает на 10% меньше урона.
+        if (Derived.Mods.SetPriest6 && _stationaryTimer >= 1.5f) dmg *= 0.9;
+        // Магистр 6 «Рунный щит»: половина урона списывается из Фокуса (1 Фокус за 1 урон).
+        if (Derived.Mods.SetMage6 && Focus > 0 && dmg > 0)
+        {
+            double absorb = Math.Min(dmg * 0.5, Focus);
+            Focus -= absorb;
+            dmg -= absorb;
+        }
         Health = Math.Max(0, Health - dmg);
+        // Рыцарь 4 «Несокрушимый»: раз в 45 с смертельный удар оставляет 25% HP и 2 с неуязвимости.
+        if (Health <= 0 && Derived.Mods.SetKnight4 && _cheatDeathCooldown <= 0f && _state != PlayerState.Dead)
+        {
+            _cheatDeathCooldown = 45f;
+            _cheatDeathInvuln = 2f;
+            Health = Math.Max(1, MaxHealth * 0.25);
+            _state = PlayerState.Idle;
+            _staggerTimer = 0f;
+            FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, Palette.Hex("#8fa2bf"), 0.45f);
+            _game.Hud.PushMessage("Несокрушимый!", Palette.Hex("#8fa2bf"), 1.4f);
+            return;
+        }
         if (Health <= 0 && _state != PlayerState.Dead)
         {
             _state = PlayerState.Dead;
@@ -1254,6 +1439,15 @@ public partial class PlayerController : CharacterBody3D
             LockTarget = null;
             _game.Hud.PushMessage("Тролль пал...", Palette.Hex("#ff5b4a"), 2.0f);
             _game.OnPlayerDied();
+            return;
+        }
+        // Жрец 2 «Свет надежды»: при HP < 40% раз в 25 с лечит 20% макс. здоровья.
+        if (_state != PlayerState.Dead && Health > 0 && Derived.Mods.SetPriest2 && _hopeHealCooldown <= 0f && Health < MaxHealth * 0.40)
+        {
+            _hopeHealCooldown = 25f;
+            Heal(MaxHealth * 0.20);
+            FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.8f, Palette.Hex("#f0e0a8"), 0.4f);
+            _game.Hud.PushMessage("Свет надежды!", Palette.Hex("#f0e0a8"), 1.2f);
         }
     }
 

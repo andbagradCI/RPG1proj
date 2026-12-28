@@ -242,6 +242,9 @@ public partial class CraftScreen : Control
             }
         }
 
+        // Сетовые бонусы под списком слотов.
+        DrawSetPanel(font, eq);
+
         // Правая панель выбранного слота.
         float px = PanelX;
         float py = PanelY;
@@ -390,6 +393,102 @@ public partial class CraftScreen : Control
     {
         EquipmentEffect eff = CraftingDefs.Effect(_selectedSlot, arch);
         return eff != null ? eff.TextRu : "";
+    }
+
+    /// <summary>Блок сетовых бонусов: прогресс по архетипам и пороги 2/4/6 выбранного архетипа.</summary>
+    private void DrawSetPanel(Font font, EquipmentState eq)
+    {
+        float top = ListY + EquipmentSlots.Count * ListRowH + 6f;
+        DrawLine(new Vector2(ListX, top - 6f), new Vector2(ListX + ListW, top - 6f), new Color(0.35f, 0.38f, 0.46f, 0.5f), 1f);
+        Txt(font, new Vector2(ListX, top + 5f), "СЕТОВЫЕ БОНУСЫ  ·  2 / 4 / 6", 11, Palette.Hex("#a7b0c2"));
+
+        float rowY = top + 20f;
+        for (int i = 0; i < CraftingDefs.RareCount; i++)
+        {
+            CaptainArchetype arch = (CaptainArchetype)i;
+            int count = CraftingRules.EquippedCountOfArchetype(eq, arch);
+            bool sel = arch == _selectedRare;
+            Color rc = RareColor(arch);
+            if (sel)
+            {
+                DrawRect(new Rect2(ListX - 4f, rowY - 10f, ListW + 8f, 15f), new Color(0.09f, 0.105f, 0.14f, 0.9f));
+                DrawRect(new Rect2(ListX - 4f, rowY - 10f, 2f, 15f), rc);
+            }
+            DrawCircle(new Vector2(ListX + 6f, rowY - 4f), 4f, rc);
+            Txt(font, new Vector2(ListX + 16f, rowY), RareShort(arch), 11, sel ? Palette.Hex("#ffe6a8") : Palette.Hex("#cfd6e2"));
+            for (int t = 0; t < CraftingDefs.SetBonusThresholds.Length; t++)
+            {
+                int need = CraftingDefs.SetBonusThresholds[t];
+                bool reached = count >= need;
+                Vector2 pc = new(ListX + 118f + t * 16f, rowY - 4f);
+                if (reached)
+                {
+                    DrawCircle(pc, 4.2f, rc);
+                }
+                else
+                {
+                    DrawArc(pc, 4.2f, 0f, Mathf.Tau, 14, new Color(0.5f, 0.55f, 0.65f, 0.65f), 1.1f, true);
+                }
+            }
+            Txt(font, new Vector2(ListX + ListW - 44f, rowY), $"{count} / 6", 11, count > 0 ? Palette.Hex("#e6ebf3") : Palette.Hex("#6f7a8d"), HorizontalAlignment.Right, 44f);
+            rowY += 16f;
+        }
+
+        // Пороги выбранного архетипа и описание самого старшего активного (или следующего) бонуса.
+        float ty = rowY + 10f;
+        int selCount = CraftingRules.EquippedCountOfArchetype(eq, _selectedRare);
+        Color selColor = RareColor(_selectedRare);
+        SetBonusDef activeBest = null;
+        SetBonusDef nextBest = null;
+        for (int t = 0; t < CraftingDefs.SetBonusThresholds.Length; t++)
+        {
+            int need = CraftingDefs.SetBonusThresholds[t];
+            SetBonusDef def = CraftingDefs.SetBonus(_selectedRare, need);
+            if (def == null) continue;
+            bool reached = selCount >= need;
+            if (reached) activeBest = def;
+            else if (nextBest == null) nextBest = def;
+            string line = $"{need} — {def.NameRu}";
+            Txt(font, new Vector2(ListX, ty), line, 11, reached ? selColor.Lightened(0.25f) : Palette.Hex("#6f7a8d"));
+            if (reached)
+            {
+                Txt(font, new Vector2(ListX + ListW - 44f, ty), "активно", 10, selColor.Lightened(0.25f), HorizontalAlignment.Right, 44f);
+            }
+            ty += 14f;
+        }
+        SetBonusDef descDef = activeBest ?? nextBest;
+        if (descDef != null)
+        {
+            List<string> lines = WrapLines(font, descDef.DescriptionRu, ListW, 10, 3);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                Txt(font, new Vector2(ListX, ty + 1f + i * 11f), lines[i], 10, activeBest != null ? Palette.Hex("#c6cddb") : Palette.Hex("#7f8a9f"));
+            }
+        }
+    }
+
+    private static List<string> WrapLines(Font font, string text, float width, int size, int maxLines)
+    {
+        var lines = new List<string>();
+        if (string.IsNullOrEmpty(text)) return lines;
+        string[] words = text.Split(' ');
+        string cur = "";
+        foreach (string w in words)
+        {
+            string cand = cur.Length == 0 ? w : cur + " " + w;
+            if (cur.Length == 0 || font.GetStringSize(cand, HorizontalAlignment.Left, -1, size).X <= width)
+            {
+                cur = cand;
+            }
+            else
+            {
+                lines.Add(cur);
+                cur = w;
+                if (lines.Count >= maxLines) return lines;
+            }
+        }
+        if (cur.Length > 0 && lines.Count < maxLines) lines.Add(cur);
+        return lines;
     }
 
     private void DrawResourcesStrip(Font font, NemesisRegionDef region, ResourceWallet wallet)

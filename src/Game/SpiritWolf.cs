@@ -13,6 +13,9 @@ public partial class SpiritWolf : Node3D
     private Enemy _target;
     private float _bob;
     private double _damage = AbilityDefs.SpiritGuardian.BaseDamage;
+    // Волк не убегает далеко от хозяина (важно для постоянного спутника — сета Егеря 6 «Свора»).
+    private const float OwnerLeash = 9f;
+    private const float OwnerRelease = 11.5f;
 
     public void Setup(GameRoot game, PlayerController owner, Vector3 pos, int index = 0, double damage = 0, float lifetime = 0f)
     {
@@ -98,15 +101,20 @@ public partial class SpiritWolf : Node3D
 
     private void FindTarget()
     {
-        if (_target != null && (!_target.IsAlive || _target.GlobalPosition.DistanceTo(GlobalPosition) > 18f))
+        if (_target != null)
         {
-            _target = null;
+            float fromOwner = FlatDistance(_target.GlobalPosition, _owner.GlobalPosition);
+            if (!_target.IsAlive || _target.GlobalPosition.DistanceTo(GlobalPosition) > 18f || fromOwner > OwnerRelease)
+            {
+                _target = null;
+            }
         }
         if (_target != null) return;
         float best = 18f;
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
+            if (FlatDistance(e.GlobalPosition, _owner.GlobalPosition) > OwnerLeash) continue;
             float d = e.GlobalPosition.DistanceTo(GlobalPosition);
             if (d < best)
             {
@@ -114,5 +122,12 @@ public partial class SpiritWolf : Node3D
                 _target = e;
             }
         }
+    }
+
+    private static float FlatDistance(Vector3 a, Vector3 b)
+    {
+        float dx = a.X - b.X;
+        float dz = a.Z - b.Z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
     }
 }

@@ -148,6 +148,12 @@ public sealed class Modifiers
     public bool FlurryUpgrade;
     public bool FireRuneUpgrade;
     public bool SpiritGuardianUpgrade;
+    // Сетовые бонусы экипировки (2/4/6 надетых вещей одного архетипа-редкости).
+    public bool SetKnight2, SetKnight4, SetKnight6;
+    public bool SetDuelist2, SetDuelist4, SetDuelist6;
+    public bool SetRanger2, SetRanger4, SetRanger6;
+    public bool SetMage2, SetMage4, SetMage6;
+    public bool SetPriest2, SetPriest4, SetPriest6;
 }
 
 public sealed class DerivedStats

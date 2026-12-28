@@ -63,7 +63,7 @@ public partial class Enemy : CharacterBody3D
     public bool IsAggro => _aggro;
     public string CurrentActionRu => _retreating ? "Отступает" : (_captain != null && _captainActionRu.Length > 0 ? _captainActionRu : _state switch
     {
-        EnemyState.Windup => _windupIsNet ? "Готовит сеть" : (_windupIsRanged ? "Натягивает лук" : "Замах"),
+        EnemyState.Windup => _attackActionRu.Length > 0 ? _attackActionRu : (_windupIsNet ? "Готовит сеть" : (_windupIsRanged ? "Натягивает лук" : "Замах")),
         EnemyState.Recover => "Открыт",
         EnemyState.Blocking => "Блокирует",
         EnemyState.Stagger => "Оглушён",
@@ -124,6 +124,7 @@ public partial class Enemy : CharacterBody3D
         _blockCycleTimer = _rng.Randf() * 0.8f;
         _attackCd = 0.4f + _rng.Randf() * 0.6f;
         _netCd = 1.0f + _rng.Randf() * 1.0f;
+        InitCombatState();
         Position = home;
     }
 
@@ -138,6 +139,7 @@ public partial class Enemy : CharacterBody3D
         InEventBattle = true;
         _foeTarget = null;
         _playerHostileTimer = 0f;
+        ResetCombatTransients();
     }
 
     public void SetEventId(int eventId)
@@ -158,6 +160,7 @@ public partial class Enemy : CharacterBody3D
         _windupTimer = 0f;
         _recoverTimer = 0f;
         _captainActionRu = "";
+        ResetCombatTransients();
         if (_captain == null) _aggro = false;
     }
 
@@ -173,6 +176,7 @@ public partial class Enemy : CharacterBody3D
         _playerHostileTimer = 0f;
         _state = EnemyState.Idle;
         _aggro = false;
+        ResetCombatTransients();
         if (_captain != null)
         {
             _captainActionRu = "";
@@ -413,6 +417,14 @@ public partial class Enemy : CharacterBody3D
             return;
         }
 
+        TickBleed(dt);
+        if (_state == EnemyState.Dead)
+        {
+            TickDead(dt);
+            return;
+        }
+        TickCombatTimers(dt);
+
         if (_burnTimer > 0f)
         {
             _burnTimer -= dt;
@@ -505,10 +517,7 @@ public partial class Enemy : CharacterBody3D
                 TickWindup(player, dist, dirToPlayer, dt);
                 break;
             case EnemyState.Recover:
-                FaceDirection(dirToPlayer, dt, 6f);
-                _recoverTimer -= dt;
-                GravityAndSlide(Vector3.Zero, dt, true);
-                if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+                TickRegularRecover(new CombatTarget { Player = player }, false, dt);
                 break;
             case EnemyState.Blocking:
                 TickBlocking(player, dist, dirToPlayer, dt);
@@ -559,184 +568,23 @@ public partial class Enemy : CharacterBody3D
 
     private void TickChase(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
     {
-        FaceDirection(dirToPlayer, dt, 7f);
-        float dyPlayer = player.GlobalPosition.Y - GlobalPosition.Y;
-        bool selfUpper = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
-        bool playerUpper = InFort(player.GlobalPosition) && player.GlobalPosition.Y > 1.3f;
-        bool sameLevel = selfUpper == playerUpper;
-        Vector3 chaseDir = NavigateDirection(player.GlobalPosition, dirToPlayer);
-        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
-        Vector3 move = Vector3.Zero;
-
-        if (Def.IsRanged)
-        {
-            // Лучник: держит дистанцию и стреляет. С помоста вниз/с земли на помост не спускается — стреляет с места.
-            if (sameLevel)
-            {
-                if (dist < (float)Def.RetreatRange)
-                {
-                    move = -dirToPlayer * speed * 1.05f;
-                }
-                else if (dist > (float)Def.PreferredMaxRange)
-                {
-                    move = dirToPlayer * speed;
-                }
-                else
-                {
-                    Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
-                    move = side * speed * 0.45f;
-                }
-            }
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 2.5f && Mathf.Abs(dyPlayer) < 4.5f)
-            {
-                StartWindup(AttackDirection.Thrust, (float)Def.Windup, ranged: true, net: false);
-                return;
-            }
-        }
-        else if (Def.ThrowsNet && dist > 3.2f)
-        {
-            // Сеточник на средней дистанции.
-            if (dist > (float)Def.PreferredMaxRange) move = chaseDir * speed;
-            else if (dist < (float)Def.PreferredMinRange) move = -chaseDir * speed;
-            else
-            {
-                Vector3 side = new Vector3(-chaseDir.Z, 0, chaseDir.X) * _strafeDir;
-                move = side * speed * 0.4f;
-            }
-            if (_netCd <= 0f && dist <= (float)Def.NetRange && dist >= (float)Def.NetMinRange && Mathf.Abs(dyPlayer) < 4.5f)
-            {
-                _netCd = (float)Def.NetCooldown;
-                StartWindup(AttackDirection.Thrust, (float)Def.NetWindup, ranged: false, net: true);
-                return;
-            }
-            if (dist <= (float)Def.AttackRange && _attackCd <= 0f && Mathf.Abs(dyPlayer) < 1.8f)
-            {
-                StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
-                return;
-            }
-        }
-        else
-        {
-            if (Def.Id == "spearman")
-            {
-                if (dist > 3.0f) move = chaseDir * speed;
-                else if (dist < 2.1f && sameLevel) move = -dirToPlayer * speed;
-                else
-                {
-                    Vector3 side = new Vector3(-chaseDir.Z, 0, chaseDir.X) * _strafeDir * 0.3f;
-                    move = side * speed;
-                }
-            }
-            else
-            {
-                if (dist > (float)Def.AttackRange * 0.82f || !sameLevel) move = chaseDir * speed;
-                else move = Vector3.Zero;
-            }
-
-            // Реакция блоком, пока атака на кулдауне.
-            if (dist <= 4.2f && sameLevel)
-            {
-                _blockCycleTimer -= dt;
-                if (_blockCycleTimer <= 0f)
-                {
-                    _blockCycleTimer = 1.3f + _rng.Randf() * 0.5f;
-                    if (_attackCd > 0.15f && _rng.Randf() < (float)Def.BlockChance)
-                    {
-                        _state = EnemyState.Blocking;
-                        _blockTimer = (float)Def.BlockCycle;
-                        _blockSwitchTimer = 0.45f + _rng.Randf() * 0.35f;
-                        _blockDir = PickDirection();
-                        GravityAndSlide(Vector3.Zero, dt, true);
-                        return;
-                    }
-                }
-            }
-
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f && sameLevel)
-            {
-                StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
-                return;
-            }
-        }
-
-        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
+        TickRegularNeutral(new CombatTarget { Player = player }, false, dt);
     }
 
     private void TickBlocking(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
     {
-        FaceDirection(dirToPlayer, dt, 4f);
-        _blockTimer -= dt;
-        _blockSwitchTimer -= dt;
-        if (_blockSwitchTimer <= 0f)
-        {
-            _blockSwitchTimer = 0.45f + _rng.Randf() * 0.35f;
-            _blockDir = PickDirection();
-        }
-        GravityAndSlide(Vector3.Zero, dt, true);
-        if (_blockTimer <= 0f)
-        {
-            _state = EnemyState.Chase;
-            _blockCycleTimer = 0.7f;
-        }
+        TickRegularBlocking(new CombatTarget { Player = player }, false, dt);
     }
 
     private void StartWindup(AttackDirection dir, float windup, bool ranged, bool net)
     {
-        _pendingDir = dir;
-        _windup = Mathf.Max(0.15f, windup);
-        _windupTimer = 0f;
-        _windupIsRanged = ranged;
-        _windupIsNet = net;
-        _state = EnemyState.Windup;
+        // У капитанов комбо-серия уже выставлена до вызова — сохраняем её.
+        StartAttack(dir, windup, ranged, net, combo: _comboLeft);
     }
 
     private void TickWindup(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
     {
-        _windupTimer += dt;
-        if (_windupTimer < _windup * 0.55f) FaceDirection(dirToPlayer, dt, 4f);
-        GravityAndSlide(Vector3.Zero, dt, true);
-        if (_windupTimer < _windup) return;
-
-        if (_windupIsRanged || _windupIsNet)
-        {
-            Vector3 origin = GlobalPosition + new Vector3(0, 1.4f, 0) + dirToPlayer * 0.6f;
-            Vector3 target = player.GlobalPosition + new Vector3(0, 1.15f, 0);
-            Vector3 dir = (target - origin).Normalized();
-            float speed = (float)Def.ProjectileSpeed;
-            if (_windupIsRanged)
-            {
-                string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
-                var spec = ProjectileSpec.Enemy(kind, origin, dir * speed, Def.Damage * (_damageBuffTimer > 0f ? 1.2 : 1.0), AttackDirection.Thrust, kind == "arrow" ? 0.55f : 0.65f);
-                _game.SpawnProjectile(spec);
-                _attackCd = (float)Def.AttackCooldown;
-            }
-            else
-            {
-                var spec = ProjectileSpec.Enemy("net", origin, dir * speed, 0, AttackDirection.Thrust, 0.8f);
-                _game.SpawnProjectile(spec);
-            }
-        }
-        else
-        {
-            if (dist <= (float)Def.AttackRange + 0.7f && Mathf.Abs(player.GlobalPosition.Y - GlobalPosition.Y) < 1.8f)
-            {
-                Vector3 fwd = Forward();
-                float dot = fwd.Dot(dirToPlayer);
-                if (dot > 0.25f)
-                {
-                    MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, Def.Damage * (_damageBuffTimer > 0f ? 1.2 : 1.0), this);
-                    if (res.Outcome == MeleeOutcome.Parried)
-                    {
-                        EnterStagger((float)Balance.ParryStagger);
-                        return;
-                    }
-                }
-            }
-            _attackCd = (float)Def.AttackCooldown;
-        }
-
-        _recoverTimer = 0.38f;
-        _state = EnemyState.Recover;
+        TickRegularWindup(new CombatTarget { Player = player }, false, dt);
     }
 
     private AttackDirection PickDirection()
@@ -838,6 +686,7 @@ public partial class Enemy : CharacterBody3D
         {
             Health -= final;
             if (_captain != null) _lastHitTime = _captainFightTime;
+            NotifyBattleDamage();
         }
         if (Health <= 0)
         {
@@ -876,11 +725,16 @@ public partial class Enemy : CharacterBody3D
             }
             case MeleeOutcome.Blocked:
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
+                _staminaIdleTimer = 0f;
                 if (Stamina <= 0.001)
                 {
                     Stamina = 40;
                     ApplyStaggerHit(Balance.EnemyGuardBreakStagger, "guardbreak");
                     _game.Hud.PushMessage("Защита сломана!", Palette.Hex("#ffb347"), 0.8f);
+                }
+                else if (_state == EnemyState.Blocking)
+                {
+                    TryRiposteAfterBlock(fromPlayer, dir);
                 }
                 break;
             case MeleeOutcome.GuardBroken:
@@ -888,6 +742,7 @@ public partial class Enemy : CharacterBody3D
                 double applied = ApplyIncomingDamage(res.Damage, false, source, fromPlayer);
                 res.Damage = applied;
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
+                _staminaIdleTimer = 0f;
                 if (_state == EnemyState.Dead || _retreating) break;
                 ApplyStaggerHit(Balance.PlayerGuardBreakStagger, source, staggerMult);
                 break;
@@ -916,7 +771,14 @@ public partial class Enemy : CharacterBody3D
     public void ReceiveFoeProjectile(double raw, string kind)
     {
         if (_state == EnemyState.Dead || Dormant) return;
-        bool magic = kind != "arrow" && kind != "net";
+        bool isNet = kind == "net";
+        bool magic = kind != "arrow" && !isNet;
+        if (isNet)
+        {
+            // Сеть в стычке путает врага: замедляет, не нанося урона.
+            ApplySlow(0.45f, 2.2f);
+            if (raw <= 0) return;
+        }
         ApplyIncomingDamage(raw, magic, string.IsNullOrEmpty(kind) ? "enemy_magic" : kind, false);
     }
 
@@ -958,6 +820,11 @@ public partial class Enemy : CharacterBody3D
         _deadTimer = 0f;
         _aggro = false;
         _retreating = false;
+        _burstLeft = 0;
+        _evadeTimer = 0f;
+        _reactArmed = false;
+        _spacingTimer = 0f;
+        _incomingAttackerEnemy = null;
         Velocity = Vector3.Zero;
         if (_collider != null) _collider.SetDeferred(CollisionShape3D.PropertyName.Disabled, true);
         _game.OnEnemyKilled(this);
@@ -980,6 +847,10 @@ public partial class Enemy : CharacterBody3D
         _aggro = true;
         _state = EnemyState.Chase;
         _staggerTimer = 0f;
+        _evadeTimer = 0f;
+        _spacingTimer = 0f;
+        _reactArmed = false;
+        _blockFromReaction = false;
         UpdateVisual(1f);
     }
 
@@ -993,6 +864,11 @@ public partial class Enemy : CharacterBody3D
         _windupTimer = Mathf.Clamp(progress, 0.01f, 0.95f);
         _windupIsRanged = ranged;
         _windupIsNet = net;
+        _captainActionRu = "";
+        _combosReset();
+        _windupTargetsFoe = false;
+        _windupFoeTarget = null;
+        _evadeTimer = 0f;
         UpdateVisual(1f);
     }
 

@@ -206,6 +206,36 @@ public static class CraftingDefs
         return Recipes[idx];
     }
 
+    public static readonly int[] SetBonusThresholds = { 2, 4, 6 };
+
+    private static readonly SetBonusDef[] SetBonusDefs =
+    {
+        // Рыцарь (Рыцарская сталь) — стойкость, ответ, таран.
+        new() { Archetype = CaptainArchetype.Knight, Pieces = 2, NameRu = "Ответный удар", DescriptionRu = "Успешный блок или парирование усиливает следующую атаку ближнего боя в течение 3 с: +60% урона." },
+        new() { Archetype = CaptainArchetype.Knight, Pieces = 4, NameRu = "Несокрушимый", DescriptionRu = "Раз в 45 с смертельный удар оставляет тролля с 25% здоровья и даёт 2 с неуязвимости." },
+        new() { Archetype = CaptainArchetype.Knight, Pieces = 6, NameRu = "Живой таран", DescriptionRu = "Рывок сквозь врагов наносит им урон (100% урона ближнего боя) и оглушает на 0.8 с." },
+        // Дуэлянт (Осколок клинка) — серии, рипост, вихрь.
+        new() { Archetype = CaptainArchetype.Duelist, Pieces = 2, NameRu = "Серия", DescriptionRu = "Каждый третий подряд успешный удар ближнего боя наносит +60% урона и возвращает 8 выносливости." },
+        new() { Archetype = CaptainArchetype.Duelist, Pieces = 4, NameRu = "Рипост", DescriptionRu = "После идеального парирования следующая атака в течение 3 с наносит двойной урон и не тратит выносливость." },
+        new() { Archetype = CaptainArchetype.Duelist, Pieces = 6, NameRu = "Вихрь", DescriptionRu = "После рывка следующая атака бьёт по кругу (радиус 3 м, все направления)." },
+        // Егерь (Клык хищника) — кровь, азарт, свора.
+        new() { Archetype = CaptainArchetype.Ranger, Pieces = 2, NameRu = "Кровопускание", DescriptionRu = "Удары ближнего боя вызывают кровотечение: 6 урона/с в течение 4 с." },
+        new() { Archetype = CaptainArchetype.Ranger, Pieces = 4, NameRu = "Азарт охоты", DescriptionRu = "Убийство врага на 4 с даёт +25% скорости перемещения и +20% скорости атаки." },
+        new() { Archetype = CaptainArchetype.Ranger, Pieces = 6, NameRu = "Свора", DescriptionRu = "С троллём постоянно охотится дух-волк (10 урона, сам находит врагов рядом)." },
+        // Магистр (Осколок руны) — заряд, эхо, щит.
+        new() { Archetype = CaptainArchetype.Mage, Pieces = 2, NameRu = "Рунный заряд", DescriptionRu = "После применения способности следующая атака ближнего боя в течение 4 с наносит дополнительный магический урон (60% урона атаки) врагам в радиусе 2.5 м." },
+        new() { Archetype = CaptainArchetype.Mage, Pieces = 4, NameRu = "Эхо рун", DescriptionRu = "Каждая вторая способность не уходит на кулдаун." },
+        new() { Archetype = CaptainArchetype.Mage, Pieces = 6, NameRu = "Рунный щит", DescriptionRu = "50% получаемого урона списывается из Фокуса, пока он есть (1 Фокус за 1 урон)." },
+        // Жрец (Святая печать) — надежда, кара, святая земля.
+        new() { Archetype = CaptainArchetype.Priest, Pieces = 2, NameRu = "Свет надежды", DescriptionRu = "При падении здоровья ниже 40% раз в 25 с тролль исцеляется на 20% макс. здоровья." },
+        new() { Archetype = CaptainArchetype.Priest, Pieces = 4, NameRu = "Кара", DescriptionRu = "Убийство врага лечит на 15 HP и вызывает вспышку света: 25× сила магии урона врагам в радиусе 4 м." },
+        new() { Archetype = CaptainArchetype.Priest, Pieces = 6, NameRu = "Святая земля", DescriptionRu = "Если тролль стоит на месте 1.5 с, вокруг него светится святая земля: +2% макс. HP/с и −10% получаемого урона." },
+    };
+
+    public static IReadOnlyList<SetBonusDef> SetBonuses => SetBonusDefs;
+
+    public static SetBonusDef SetBonus(CaptainArchetype arch, int pieces) => SetBonusDefs.FirstOrDefault(b => b.Archetype == arch && b.Pieces == pieces);
+
     public static EquipmentEffect Effect(EquipmentSlot slot, CaptainArchetype arch)
     {
         int s = (int)slot;
@@ -625,13 +655,66 @@ public sealed class EquipmentBonuses
     public double KillHeal = 0.0;
     public double HealthRegen = 0.0;
     public double InCombatRegen = 0.0;
+
+    // Сетовые бонусы: 2/4/6 надетых вещей одного архетипа-редкости.
+    public bool SetKnight2, SetKnight4, SetKnight6;
+    public bool SetDuelist2, SetDuelist4, SetDuelist6;
+    public bool SetRanger2, SetRanger4, SetRanger6;
+    public bool SetMage2, SetMage4, SetMage6;
+    public bool SetPriest2, SetPriest4, SetPriest6;
+}
+
+/// <summary>Описание сетового бонуса: архетип (редкость), порог частей (2/4/6), название и эффект.</summary>
+public sealed class SetBonusDef
+{
+    public CaptainArchetype Archetype { get; init; }
+    public int Pieces { get; init; }
+    public string NameRu { get; init; }
+    public string DescriptionRu { get; init; }
 }
 
 // ===== Правила крафта и применения бонусов =====
 
 public static class CraftingRules
 {
-    /// <summary>Собирает бонусы надетых вещей (база слота + редкий эффект архетипа).</summary>
+    /// <summary>Сколько надетых вещей сделано из редкого ресурса этого архетипа.</summary>
+    public static int EquippedCountOfArchetype(EquipmentState equipment, CaptainArchetype arch)
+    {
+        if (equipment == null || equipment.Equipped == null) return 0;
+        int count = 0;
+        for (int s = 0; s < EquipmentSlots.Count && s < equipment.Equipped.Length; s++)
+        {
+            if (equipment.Equipped[s] != (int)arch) continue;
+            if (equipment.Owns((EquipmentSlot)s, arch)) count++;
+        }
+        return count;
+    }
+
+    /// <summary>Достигнут ли порог сета (2/4/6 частей) для архетипа.</summary>
+    public static bool HasSetBonus(EquipmentState equipment, CaptainArchetype arch, int pieces)
+    {
+        return EquippedCountOfArchetype(equipment, arch) >= pieces;
+    }
+
+    /// <summary>Все активные сетовые бонусы (в порядке архетипов и порогов 2→4→6).</summary>
+    public static List<SetBonusDef> ActiveSetBonuses(EquipmentState equipment)
+    {
+        var list = new List<SetBonusDef>();
+        if (equipment == null) return list;
+        for (int a = 0; a < CraftingDefs.RareCount; a++)
+        {
+            CaptainArchetype arch = (CaptainArchetype)a;
+            int count = EquippedCountOfArchetype(equipment, arch);
+            for (int t = 0; t < CraftingDefs.SetBonusThresholds.Length; t++)
+            {
+                int pieces = CraftingDefs.SetBonusThresholds[t];
+                if (count >= pieces) list.Add(CraftingDefs.SetBonus(arch, pieces));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>Собирает бонусы надетых вещей (база слота + редкий эффект архетипа + сетовые бонусы 2/4/6).</summary>
     public static EquipmentBonuses ComputeBonuses(EquipmentState equipment, NemesisRegionDef region)
     {
         var bonuses = new EquipmentBonuses();
@@ -645,6 +728,22 @@ public static class CraftingRules
             if (!equipment.Owns(slot, arch)) continue;
             ApplyBaseBonus(bonuses, slot);
             ApplyRareEffect(bonuses, slot, arch);
+        }
+        for (int a = 0; a < CraftingDefs.RareCount; a++)
+        {
+            CaptainArchetype arch = (CaptainArchetype)a;
+            int count = EquippedCountOfArchetype(equipment, arch);
+            bool two = count >= 2;
+            bool four = count >= 4;
+            bool six = count >= 6;
+            switch (arch)
+            {
+                case CaptainArchetype.Knight: bonuses.SetKnight2 = two; bonuses.SetKnight4 = four; bonuses.SetKnight6 = six; break;
+                case CaptainArchetype.Duelist: bonuses.SetDuelist2 = two; bonuses.SetDuelist4 = four; bonuses.SetDuelist6 = six; break;
+                case CaptainArchetype.Ranger: bonuses.SetRanger2 = two; bonuses.SetRanger4 = four; bonuses.SetRanger6 = six; break;
+                case CaptainArchetype.Mage: bonuses.SetMage2 = two; bonuses.SetMage4 = four; bonuses.SetMage6 = six; break;
+                case CaptainArchetype.Priest: bonuses.SetPriest2 = two; bonuses.SetPriest4 = four; bonuses.SetPriest6 = six; break;
+            }
         }
         return bonuses;
     }
@@ -689,6 +788,23 @@ public static class CraftingRules
         mods.KillHeal += b.KillHeal;
         mods.HealthRegen += b.HealthRegen;
         mods.InCombatRegen += b.InCombatRegen;
+
+        // Сетовые бонусы (2/4/6 частей одного архетипа).
+        mods.SetKnight2 = b.SetKnight2;
+        mods.SetKnight4 = b.SetKnight4;
+        mods.SetKnight6 = b.SetKnight6;
+        mods.SetDuelist2 = b.SetDuelist2;
+        mods.SetDuelist4 = b.SetDuelist4;
+        mods.SetDuelist6 = b.SetDuelist6;
+        mods.SetRanger2 = b.SetRanger2;
+        mods.SetRanger4 = b.SetRanger4;
+        mods.SetRanger6 = b.SetRanger6;
+        mods.SetMage2 = b.SetMage2;
+        mods.SetMage4 = b.SetMage4;
+        mods.SetMage6 = b.SetMage6;
+        mods.SetPriest2 = b.SetPriest2;
+        mods.SetPriest4 = b.SetPriest4;
+        mods.SetPriest6 = b.SetPriest6;
     }
 
     /// <summary>

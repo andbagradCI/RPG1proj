@@ -12,12 +12,12 @@ namespace Rpg1.Game.UI;
 public partial class TreeScreen : Control
 {
     private const float BaseRadius = 252f;
-    private static readonly Vector2 TreeCenter = new(438f, 376f);
+    private static readonly Vector2 TreeCenter = new(450f, 360f);
     private const float PanelX = 900f;
     private const float PanelW = 364f;
 
     private GameRoot _game;
-    private float _zoom = 0.80f;
+    private float _zoom = 0.73f;
     private Vector2 _pan = Vector2.Zero;
     private string _hoverId;
     private string _debugHoverLock;
@@ -77,18 +77,18 @@ public partial class TreeScreen : Control
 
     private float NodeRadius(TreeNodeDef def, float zoom)
     {
-        float k = Mathf.Clamp(zoom, 0.72f, 1.35f);
+        float k = Mathf.Clamp(zoom, 0.68f, 1.35f);
         float r = def.Kind switch
         {
-            TreeNodeKind.Center => 25f,
-            TreeNodeKind.Small => 9.5f,
-            TreeNodeKind.Medium => 16.5f,
-            TreeNodeKind.Final => 26f,
-            TreeNodeKind.IntersectionSmall => 10f,
-            TreeNodeKind.IntersectionMedium => 17.5f,
-            TreeNodeKind.GrandFinal => 29f,
-            TreeNodeKind.IntersectionFinal => 23f,
-            _ => 10f,
+            TreeNodeKind.Center => 24f,
+            TreeNodeKind.Small => 8.5f,
+            TreeNodeKind.Medium => 14.5f,
+            TreeNodeKind.Final => 24f,
+            TreeNodeKind.IntersectionSmall => 9f,
+            TreeNodeKind.IntersectionMedium => 15.5f,
+            TreeNodeKind.GrandFinal => 27f,
+            TreeNodeKind.IntersectionFinal => 21.5f,
+            _ => 9f,
         };
         return r * k;
     }
@@ -362,7 +362,7 @@ public partial class TreeScreen : Control
             if (radial.LengthSquared() < 0.01f) radial = new Vector2(0, -1);
             radial = radial.Normalized();
             float baseAngle = Mathf.Atan2(radial.Y, radial.X);
-            float[] offsets = { 0f, 0.55f, -0.55f, 1.1f, -1.1f, 1.65f, -1.65f, 2.2f, -2.2f, 2.75f, -2.75f, 3.14159f };
+            float[] offsets = { 0f, 0.28f, -0.28f, 0.55f, -0.55f, 0.82f, -0.82f, 1.1f, -1.1f, 1.38f, -1.38f, 1.65f, -1.65f, 1.92f, -1.92f, 2.2f, -2.2f, 2.48f, -2.48f, 2.75f, -2.75f, 3.14159f };
             Rect2 best = default;
             bool found = false;
             foreach (float off in offsets)
@@ -400,6 +400,10 @@ public partial class TreeScreen : Control
                 best = radial.X >= 0f
                     ? new Rect2(tp.X, tp.Y - h * 0.5f, w, h)
                     : new Rect2(tp.X - w, tp.Y - h * 0.5f, w, h);
+                // Крайний случай: не даём подписи уехать за экран или на панель.
+                best.Position = new Vector2(
+                    Mathf.Clamp(best.Position.X, 6f, 892f - w),
+                    Mathf.Clamp(best.Position.Y, 6f, view.Y - 34f - h));
             }
             labels[def.Id] = new LabelInfo { Rect = best, FontSize = size, Text = def.Name, Color = textCol };
         }
@@ -442,40 +446,72 @@ public partial class TreeScreen : Control
                 DrawCircle(p, r + (isGrand ? 9f : 7f), new Color(branch.R, branch.G, branch.B, glow));
             }
 
+            Color iconColor = Palette.Hex("#55607a");
+            Color iconBg = Palette.Hex("#171b24");
+            Color diamondDark = Palette.Hex("#1c1f29");
+            Color diamondDim = new Color(branch.R * 0.32f, branch.G * 0.32f, branch.B * 0.32f, 1f);
+            Color diamondLine = isFinal ? branch.Lerp(Colors.White, 0.15f) : new Color(branch.R, branch.G, branch.B, 0.85f);
+
             if (alloc)
             {
-                DrawCircle(p, r, branch.Lerp(Colors.White, 0.1f));
+                Color fill = branch.Lerp(Colors.White, 0.1f);
+                DrawCircle(p, r, fill);
                 DrawArc(p, r, 0f, Mathf.Tau, 36, Palette.Hex("#f7f1e1"), isFinal ? 2.4f : (isInterFinal ? 2.2f : 1.8f), true);
-                if (isMedium || isInterFinal)
-                {
-                    DrawCircle(p, r * 0.36f, Palette.Hex("#f7f1e1"));
-                }
                 if (hasDiamond)
                 {
-                    Vector2[] diamond = { p + new Vector2(0, -r * 0.5f), p + new Vector2(r * 0.46f, 0), p + new Vector2(0, r * 0.5f), p + new Vector2(-r * 0.46f, 0) };
-                    DrawColoredPolygon(diamond, Palette.Hex("#1c1f29"));
-                    DrawCircle(p, r * 0.14f, branch.Lerp(Colors.White, 0.4f));
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.72f), p + new Vector2(r * 0.72f, 0), p + new Vector2(0, r * 0.72f), p + new Vector2(-r * 0.72f, 0) };
+                    DrawColoredPolygon(diamond, diamondDark);
+                    Vector2[] outline = { diamond[0], diamond[1], diamond[2], diamond[3], diamond[0] };
+                    DrawPolyline(outline, new Color(0.95f, 0.90f, 0.78f, 0.35f), 1.2f, true);
+                    iconBg = diamondDark;
+                    iconColor = branch.Lerp(Colors.White, 0.62f);
+                }
+                else
+                {
+                    iconBg = fill;
+                    iconColor = Palette.Hex("#161a24");
                 }
             }
             else if (can)
             {
-                DrawCircle(p, r, new Color(branch.R * 0.3f, branch.G * 0.3f, branch.B * 0.3f, 1f));
+                Color fill = new Color(branch.R * 0.3f, branch.G * 0.3f, branch.B * 0.3f, 1f);
+                DrawCircle(p, r, fill);
                 DrawArc(p, r, 0f, Mathf.Tau, 32, branch.Lerp(Colors.White, 0.15f), isMedium || hasDiamond ? 2.6f : 2.2f, true);
                 if (hasDiamond)
                 {
-                    Vector2[] diamond = { p + new Vector2(0, -r * 0.46f), p + new Vector2(r * 0.42f, 0), p + new Vector2(0, r * 0.46f), p + new Vector2(-r * 0.42f, 0) };
-                    DrawColoredPolygon(diamond, new Color(branch.R, branch.G, branch.B, 0.85f));
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.72f), p + new Vector2(r * 0.72f, 0), p + new Vector2(0, r * 0.72f), p + new Vector2(-r * 0.72f, 0) };
+                    DrawColoredPolygon(diamond, diamondDim);
+                    Vector2[] outline = { diamond[0], diamond[1], diamond[2], diamond[3], diamond[0] };
+                    DrawPolyline(outline, diamondLine, 1.6f, true);
+                    iconBg = diamondDim;
                 }
+                else
+                {
+                    iconBg = fill;
+                }
+                iconColor = branch.Lerp(Colors.White, 0.42f);
             }
             else
             {
                 DrawCircle(p, r, Palette.Hex("#171b24"));
                 DrawArc(p, r, 0f, Mathf.Tau, 28, isMedium || hasDiamond ? new Color(branch.R * 0.65f, branch.G * 0.65f, branch.B * 0.65f, 0.55f) : Palette.Hex("#3a4354"), 1.8f, true);
-                if (isInterFinal)
+                if (hasDiamond)
                 {
-                    Vector2[] diamond = { p + new Vector2(0, -r * 0.38f), p + new Vector2(r * 0.34f, 0), p + new Vector2(0, r * 0.38f), p + new Vector2(-r * 0.34f, 0) };
-                    DrawColoredPolygon(diamond, new Color(branch.R * 0.4f, branch.G * 0.4f, branch.B * 0.4f, 0.7f));
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.66f), p + new Vector2(r * 0.66f, 0), p + new Vector2(0, r * 0.66f), p + new Vector2(-r * 0.66f, 0) };
+                    DrawColoredPolygon(diamond, diamondDim);
+                    Vector2[] outline = { diamond[0], diamond[1], diamond[2], diamond[3], diamond[0] };
+                    DrawPolyline(outline, new Color(branch.R * 0.65f, branch.G * 0.65f, branch.B * 0.65f, 0.5f), 1.3f, true);
+                    iconBg = diamondDim;
                 }
+                iconColor = branch.Lerp(Palette.Hex("#55607a"), 0.55f);
+            }
+
+            // Пиктограмма ноды: рисуется после фона и до подписей.
+            TreeIconKind icon = TreeIcons.KindFor(def);
+            if (icon != TreeIconKind.None)
+            {
+                float iconR = hasDiamond ? r * 0.52f : r * 0.58f;
+                TreeIconPainter.Draw(this, icon, p, iconR, iconColor, iconBg);
             }
 
             if (hovered)
@@ -613,6 +649,8 @@ public partial class TreeScreen : Control
             TreeNodeKind.IntersectionFinal => "Пересечение · великий капстоун",
             _ => "",
         };
+        TreeIconKind iconKind = TreeIcons.KindFor(def);
+        string iconTitle = iconKind != TreeIconKind.None ? "Иконка: " + TreeIcons.TitleRu(iconKind) : null;
         string status;
         Color statusCol;
         if (def.Id == PassiveTreeDefinition.CenterId)
@@ -635,7 +673,7 @@ public partial class TreeScreen : Control
         const float tipW = 320f;
         const float padX = 14f;
         List<string> lines = WrapLines(font, def.Description, tipW - padX * 2f, 12);
-        float height = 14f + 18f + 15f + 8f + lines.Count * 16f + 10f + 16f + 10f;
+        float height = 14f + 18f + 15f + (iconTitle != null ? 15f : 0f) + 8f + lines.Count * 16f + 10f + 16f + 10f;
 
         Vector2 anchor = _debugHoverLock != null
             ? NodePos(def, _zoom) + new Vector2(26f, 14f)
@@ -654,6 +692,11 @@ public partial class TreeScreen : Control
         DrawString(font, new Vector2(tx, ty), def.Name, HorizontalAlignment.Left, tipW - padX * 2f, 15, alloc ? branch.Lerp(Colors.White, 0.5f) : Palette.Hex("#f0ead9"));
         ty += 17f;
         DrawString(font, new Vector2(tx, ty), kind, HorizontalAlignment.Left, tipW - padX * 2f, 11, Palette.Hex("#9aa6bb"));
+        if (iconTitle != null)
+        {
+            ty += 15f;
+            DrawString(font, new Vector2(tx, ty), iconTitle, HorizontalAlignment.Left, tipW - padX * 2f, 11, branch.Lerp(Colors.White, 0.35f));
+        }
         ty += 8f;
         foreach (string line in lines)
         {

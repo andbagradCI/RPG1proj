@@ -51,6 +51,9 @@ public static class PassiveTreeDefinition
     public const int IntersectionGatePoints = 4;
     public const int MaxPoints = 19;
 
+    /// <summary>Масштаб раскладки дерева: увеличивает расстояния между нодами, не меняя их форму и связи.</summary>
+    private const float LayoutScale = 1.15f;
+
     private sealed record MediumInfo(string Name, string Description, string EffectId);
     private sealed record FinalInfo(string Name, string Description, string AbilityId, string EffectId);
     private sealed record WingInfo(MediumInfo[] Left, MediumInfo[] Right, string GrandName, string GrandDescription, string GrandEffectId);
@@ -312,7 +315,11 @@ public static class PassiveTreeDefinition
     private static readonly Dictionary<string, TreeNodeDef> ById;
     private static readonly float[] RayAngles;
     private static readonly float[] InterAngles;
-    private static readonly float[] InterRadii = { 0.90f, 1.02f, 1.14f, 1.28f, 1.42f, 1.60f };
+    private static readonly float[] InterRadii =
+    {
+        0.90f * LayoutScale, 1.02f * LayoutScale, 1.14f * LayoutScale,
+        1.28f * LayoutScale, 1.42f * LayoutScale, 1.60f * LayoutScale,
+    };
 
     static PassiveTreeDefinition()
     {
@@ -352,8 +359,8 @@ public static class PassiveTreeDefinition
 
             TreeNodeDef Make(string suffix, string name, string desc, TreeNodeKind kind, (float u, float v) pos, string[] prereq, string effectId = null, string abilityId = null, StatType? secondary = null)
             {
-                float x = MathF.Cos(angle) * pos.u - MathF.Sin(angle) * pos.v;
-                float y = MathF.Sin(angle) * pos.u + MathF.Cos(angle) * pos.v;
+                float x = (MathF.Cos(angle) * pos.u - MathF.Sin(angle) * pos.v) * LayoutScale;
+                float y = (MathF.Sin(angle) * pos.u + MathF.Cos(angle) * pos.v) * LayoutScale;
                 var def = new TreeNodeDef
                 {
                     Id = prefix + "_" + suffix,

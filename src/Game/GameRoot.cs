@@ -486,6 +486,21 @@ public partial class GameRoot : Node
             EquipmentState eqCopy = EquipmentState.FromSnapshot(JsonSerializer.Deserialize<EquipmentSnapshot>(eqJson));
             Check(eqCopy.WardrobeCount == Equipment.WardrobeCount && eqCopy.Owns(EquipmentSlot.Chest, CaptainArchetype.Knight) && !eqCopy.IsEquipped(EquipmentSlot.Chest, CaptainArchetype.Knight), "equipment snapshot");
 
+            // Сетовые бонусы: 6 вещей Рыцаря → активны все три порога; снятие одной вещи оставляет 2 и 4.
+            foreach (ResourceDef res in region.CampResources) Wallet.Add(res.Id, 50);
+            foreach (RareResourceDef rareRes in region.RareResources) Wallet.Add(rareRes.Id, 10);
+            Equipment.Clear();
+            foreach (EquipmentSlot slot in EquipmentSlots.All)
+            {
+                Check(TryCraftItem(slot, CaptainArchetype.Knight), $"craft knight set {slot}");
+            }
+            Check(Build.Mods.SetKnight2 && Build.Mods.SetKnight4 && Build.Mods.SetKnight6, "knight 6-set active");
+            Check(!Build.Mods.SetDuelist2 && !Build.Mods.SetRanger2 && !Build.Mods.SetMage2 && !Build.Mods.SetPriest2, "other sets inactive");
+            Check(CraftingRules.ActiveSetBonuses(Equipment).Count == 3, "three knight set bonuses active");
+            Check(TryUnequipItem(EquipmentSlot.Cloak), "unequip knight cloak");
+            Check(Build.Mods.SetKnight2 && Build.Mods.SetKnight4 && !Build.Mods.SetKnight6, "knight 5 pieces: 2 and 4 only");
+            Check(Build.Stats[StatType.Strength] == baseStr + 1, "knight chest +1 Strength only (sets add no stats)");
+
             // Живой лес: убийство держателя игроком даёт редкий ресурс и ресурс лагеря; чужая победа — нет.
             Wallet.Clear();
             Equipment.Clear();
@@ -1110,6 +1125,11 @@ public partial class GameRoot : Node
         WorldRoot.AddChild(Player);
         Player.ApplyEquipmentVisuals(Equipment, CurrentRegion);
         ActiveCamera = Player.Camera;
+        // Егерь 6 «Свора»: постоянный дух-волк сопровождает тролля в лесу.
+        if (Build.Mods.SetRanger6)
+        {
+            SpawnSpiritWolf(Player, 2, 10.0, 99999f);
+        }
 
         SpawnForestEnemies();
         SpawnNemesisInForest();
@@ -1620,15 +1640,15 @@ public partial class GameRoot : Node
         WorldRoot.AddChild(p);
     }
 
-    public void SpawnSpiritWolf(PlayerController owner, int index = 0)
+    public void SpawnSpiritWolf(PlayerController owner, int index = 0, double damageOverride = 0, float lifetimeOverride = 0)
     {
         var wolf = new SpiritWolf();
-        Vector3 offset = index == 1 ? new Vector3(-1.4f, 0, 1.0f) : new Vector3(1.4f, 0, 1.0f);
+        Vector3 offset = index == 1 ? new Vector3(-1.4f, 0, 1.0f) : index == 2 ? new Vector3(0f, 0, 1.9f) : new Vector3(1.4f, 0, 1.0f);
         Vector3 pos = owner.GlobalPosition + offset;
         pos.Y = owner.GlobalPosition.Y + 0.1f;
         bool upg = owner.Derived.Mods.SpiritGuardianUpgrade;
-        double dmg = (upg ? 16.0 : AbilityDefs.SpiritGuardian.BaseDamage) * owner.Derived.Mods.PetDamageMult;
-        float life = upg ? 25f : 15f;
+        double dmg = (damageOverride > 0 ? damageOverride : (upg ? 16.0 : AbilityDefs.SpiritGuardian.BaseDamage)) * owner.Derived.Mods.PetDamageMult;
+        float life = lifetimeOverride > 0 ? lifetimeOverride : (upg ? 25f : 15f);
         wolf.Setup(this, owner, pos, index, dmg, life);
         WorldRoot.AddChild(wolf);
         FxRing.Spawn(WorldRoot, pos, 1.6f, Palette.Hex("#8fe0c8"), 0.35f);
