@@ -126,7 +126,8 @@ public partial class Projectile : Node3D
 
         Vector3 p2 = GlobalPosition;
         if (_spec.Kind == "net") RotateY(4f * dt);
-        if (new Vector2(p2.X, p2.Z).Length() > 44f || _life <= 0f)
+        if (p2.X < ForestLayout.WorldMinX || p2.X > ForestLayout.WorldMaxX
+            || p2.Z < ForestLayout.CaveMouthZ - 8f || p2.Z > ForestLayout.BackdropForestMaxZ || _life <= 0f)
         {
             QueueFree();
             return;

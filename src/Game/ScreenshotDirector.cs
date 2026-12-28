@@ -14,7 +14,8 @@ namespace Rpg1.Game;
 /// </summary>
 public partial class ScreenshotDirector : Node
 {
-    private const float StageYaw = 0.857f;
+    private const float StageYaw = 1.724f;
+    private static readonly Vector3 StageOrigin = new(-13.2f, 0.15f, -18.0f);
 
     private GameRoot _game;
     private string _dir;
@@ -64,7 +65,18 @@ public partial class ScreenshotDirector : Node
         GD.Print("[screenshot] " + path);
     }
 
-    private static IEnumerable<string> Ray(string stat, int count) => Enumerable.Range(1, count).Select(i => $"{stat}_{i}");
+    private static IEnumerable<string> Branch(string stat)
+    {
+        string s = stat.ToLowerInvariant();
+        string[] suffixes = { "s0", "sA1", "sA2", "sA3", "mA", "sB1", "sB2", "mB", "sC1", "sC2", "mC", "final" };
+        return suffixes.Select(x => s + "_" + x);
+    }
+
+    /// <summary>Первые points нод ветки в порядке обхода (s0, sA1, sA2, sA3, ...).</summary>
+    private static IEnumerable<string> BranchPartial(string stat, int points)
+    {
+        return Branch(stat).Take(points);
+    }
 
     private static IEnumerable<string> Inter(int index) => Enumerable.Range(1, 3).Select(i => $"inter_{index}_{i}");
 
@@ -99,14 +111,14 @@ public partial class ScreenshotDirector : Node
             await Frames(8);
 
             // 01. Пещера-хаб с меню и открытым финалом Силы.
-            string[] strengthBuild = Ray("strength", 12).Concat(Ray("agility", 1)).ToArray();
+            string[] strengthBuild = Branch("strength").Concat(BranchPartial("agility", 1)).ToArray();
             SetBuild(15, Progression.TotalXpForLevel(15) + 22, strengthBuild);
             _game.CaveMenu.Note = "Вы вернулись в логово. Свободное очко ждёт в древе.";
             await Frames(8);
             await Shot("01_cave_hub.png");
 
-            // 02. Древо: сборка Силы с финалом и пересечением Сила+Ловкость.
-            string[] strBuild = Ray("strength", 12).Concat(Ray("agility", 4)).Concat(Inter(1)).ToArray();
+            // 02. Древо: сборка Силы с финалом (все три средние ноды) и пересечением Сила+Ловкость.
+            string[] strBuild = Branch("strength").Concat(BranchPartial("agility", 4)).Concat(Inter(1)).ToArray();
             SetBuild(20, 688, strBuild);
             _game.OpenTree();
             _game.TreeScreen.DebugHover("inter_1_3");
@@ -115,17 +127,17 @@ public partial class ScreenshotDirector : Node
             _game.CloseTree();
             await Frames(3);
 
-            // 03. Древо: сборка Интеллекта с финалом, анализатором и пересечением Инт+Мудр.
-            string[] intBuild = Ray("intellect", 12).Concat(Ray("wisdom", 4)).Concat(Inter(4)).ToArray();
+            // 03. Древо: сборка Интеллекта с финалом и пересечением Инт+Мудр.
+            string[] intBuild = Branch("intellect").Concat(BranchPartial("wisdom", 4)).Concat(Inter(4)).ToArray();
             SetBuild(20, 688, intBuild);
             _game.OpenTree();
-            _game.TreeScreen.DebugHover("intellect_8");
+            _game.TreeScreen.DebugHover("intellect_mB");
             await Frames(8);
             await Shot("03_tree_intellect.png");
             _game.CloseTree();
             await Frames(3);
 
-            // 04. Лес: вид от арки в сторону чащи.
+            // 04. Лес: вид от логова в сторону чащи.
             _game.EnterForest();
             await Frames(4);
             GameRoot.ScreenshotFreezePlayer = true;
@@ -134,7 +146,7 @@ public partial class ScreenshotDirector : Node
             Engine.TimeScale = 0.4;
             PlayerController p = _game.Player;
             _game.Hud.ClearMessages();
-            p.DebugTeleport(new Vector3(ForestLayout.SpawnX, 0.15f, ForestLayout.SpawnZ), 0f, -0.14f);
+            p.DebugTeleport(new Vector3(ForestLayout.SpawnX, 0.15f, ForestLayout.SpawnZ), ForestLayout.SpawnYaw, -0.14f);
             p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
             await Frames(6);
             await Shot("04_forest_explore.png");
@@ -147,15 +159,15 @@ public partial class ScreenshotDirector : Node
             Enemy archer = camp1[3];
 
             // 05. Подход к лагерю: цель захвачена, работает «Анализ», лучник готовит выстрел.
-            Vector3 stage = new(-6.5f, 0.15f, 16.5f);
+            Vector3 stage = StageOrigin;
             p.DebugTeleport(stage, StageYaw, -0.17f);
-            w1.DebugPlace(StagePos(stage, 4.8f, -1.2f), StageYaw);
+            w1.DebugPlace(StagePos(stage, 4.8f, -0.9f), StageYaw);
             w1.DebugForceChase();
-            w2.DebugPlace(StagePos(stage, 6.2f, 1.6f), StageYaw + 0.15f);
+            w2.DebugPlace(StagePos(stage, 6.4f, 1.5f), StageYaw + 0.15f);
             w2.DebugForceChase();
-            w3.DebugPlace(StagePos(stage, 8.2f, -3.4f), StageYaw - 0.15f);
+            w3.DebugPlace(StagePos(stage, 8.6f, -1.4f), StageYaw - 0.15f);
             w3.DebugForceChase();
-            archer.DebugPlace(StagePos(stage, 9.8f, 4.4f), StageYaw + 0.1f);
+            archer.DebugPlace(StagePos(stage, 9.8f, 1.2f), StageYaw + 0.1f);
             archer.DebugForceWindup(AttackDirection.Thrust, 0.5f, ranged: true);
             p.DebugSetLock(w1);
             p.DebugRefill();
@@ -166,13 +178,13 @@ public partial class ScreenshotDirector : Node
             await Shot("05_forest_combat.png");
 
             // 06. Блок: дровосек замахивается сверху, игрок держит блок «Сверху», потенциальное — «Справа».
-            w1.DebugPlace(StagePos(stage, 3.9f, 0.35f), StageYaw);
+            w1.DebugPlace(StagePos(stage, 3.9f, 0.3f), StageYaw);
             w1.DebugForceWindup(AttackDirection.Overhead, 0.55f);
-            w2.DebugPlace(StagePos(stage, 5.8f, 2.2f), StageYaw + 0.1f);
+            w2.DebugPlace(StagePos(stage, 5.8f, 1.4f), StageYaw + 0.1f);
             w2.DebugForceWindup(AttackDirection.Right, 0.4f);
-            w3.DebugPlace(StagePos(stage, 8.0f, -3.4f), StageYaw - 0.15f);
+            w3.DebugPlace(StagePos(stage, 8.0f, -1.3f), StageYaw - 0.15f);
             w3.DebugForceChase();
-            archer.DebugPlace(StagePos(stage, 10.4f, 5.4f), StageYaw + 0.1f);
+            archer.DebugPlace(StagePos(stage, 9.8f, 1.2f), StageYaw + 0.1f);
             archer.DebugForceWindup(AttackDirection.Thrust, 0.3f, ranged: true);
             p.DebugSetLock(w1);
             p.DebugRefill();
@@ -186,11 +198,11 @@ public partial class ScreenshotDirector : Node
             // 07. Огненный снаряд (Q) в полёте к лучнику.
             archer.DebugPlace(StagePos(stage, 8.6f, 0.35f), StageYaw);
             archer.DebugForceWindup(AttackDirection.Thrust, 0.35f, ranged: true);
-            w1.DebugPlace(StagePos(stage, 5.6f, -1.4f), StageYaw);
+            w1.DebugPlace(StagePos(stage, 5.6f, -1.2f), StageYaw);
             w1.DebugForceChase();
-            w2.DebugPlace(StagePos(stage, 7.2f, 2.4f), StageYaw);
+            w2.DebugPlace(StagePos(stage, 7.2f, 1.5f), StageYaw);
             w2.DebugForceChase();
-            w3.DebugPlace(StagePos(stage, 9.8f, -4.6f), StageYaw);
+            w3.DebugPlace(StagePos(stage, 9.8f, -1.1f), StageYaw);
             w3.DebugForceChase();
             p.DebugSetLock(archer);
             p.DebugRefill();
@@ -204,13 +216,13 @@ public partial class ScreenshotDirector : Node
             await Shot("07_spell_firebolt.png");
 
             // 08. Огненная руна (R): взрыв по скоплению врагов.
-            w1.DebugPlace(StagePos(stage, 7.4f, -1.3f), StageYaw);
+            w1.DebugPlace(StagePos(stage, 7.0f, -1.1f), StageYaw);
             w1.DebugForceChase();
-            w2.DebugPlace(StagePos(stage, 8.0f, 1.5f), StageYaw);
+            w2.DebugPlace(StagePos(stage, 8.0f, 1.3f), StageYaw);
             w2.DebugForceChase();
-            w3.DebugPlace(StagePos(stage, 9.0f, 0.3f), StageYaw);
+            w3.DebugPlace(StagePos(stage, 9.4f, -0.9f), StageYaw);
             w3.DebugForceChase();
-            archer.DebugPlace(StagePos(stage, 8.4f, 0.0f), StageYaw);
+            archer.DebugPlace(StagePos(stage, 8.2f, 0.5f), StageYaw);
             archer.DebugForceChase();
             p.DebugSetLock(archer);
             p.DebugRefill();
@@ -223,6 +235,13 @@ public partial class ScreenshotDirector : Node
             await Wait(0.64f);
             p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
             await Shot("08_fire_rune.png");
+
+            // 09. Карта леса.
+            await Frames(6);
+            _game.OpenMap();
+            await Frames(4);
+            await Shot("09_map.png");
+            _game.CloseMap();
 
             await Frames(3);
             GD.Print("ScreenshotDirector: done");

@@ -176,7 +176,7 @@ public partial class Enemy : CharacterBody3D
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
-        if (GameRoot.ScreenshotFreezeEnemies) return;
+        if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen) return;
 
         _attackCd = Mathf.Max(0f, _attackCd - dt);
         _netCd = Mathf.Max(0f, _netCd - dt);
@@ -496,13 +496,11 @@ public partial class Enemy : CharacterBody3D
         MoveAndSlide();
 
         Vector3 p = GlobalPosition;
-        float flat = Mathf.Sqrt(p.X * p.X + p.Z * p.Z);
-        float maxR = ForestLayout.ZoneRadius - 0.8f;
-        if (flat > maxR)
+        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 0.8f);
+        if (cx != p.X || cz != p.Z)
         {
-            float k = maxR / flat;
-            p.X *= k;
-            p.Z *= k;
+            p.X = cx;
+            p.Z = cz;
             GlobalPosition = p;
         }
     }

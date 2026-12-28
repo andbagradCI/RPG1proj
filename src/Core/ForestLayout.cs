@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -20,72 +21,97 @@ public sealed class CampDef
     public int XpReward => Spawns.Sum(s => EnemyArchetypes.Get(s.ArchetypeId).XpReward);
 }
 
-/// <summary>Разметка леса: лагеря, точки интереса, выход. Чистые данные.</summary>
+/// <summary>
+/// География леса: большая зона, горы с севера, запада и востока (в северной — логово тролля),
+/// река с юга (непроходима), за рекой — недостижимый лес. 5 лагерей людей.
+/// Ось X — восток (+), ось Z — юг (+); север — это -Z.
+/// </summary>
 public static class ForestLayout
 {
-    public const float ZoneRadius = 33f;
+    // Игровая зона леса (прямоугольник, ограниченный горами и берегом реки).
+    public const float MinX = -48f;
+    public const float MaxX = 48f;
+    public const float MinZ = -42f;
+    public const float MaxZ = 43f;
+
+    // Логово тролля в северной горе; старт — перед входом, лицом на юг (в лес).
+    public const float CaveMouthX = 0f;
+    public const float CaveMouthZ = -45.5f;
     public const float SpawnX = 0f;
-    public const float SpawnZ = 24f;
+    public const float SpawnZ = -38.5f;
     public const float ExitX = 0f;
-    public const float ExitZ = 29.5f;
-    public const float ExitInteractRadius = 3f;
+    public const float ExitZ = -40.5f;
+    public const float ExitInteractRadius = 3.5f;
+    public const float SpawnYaw = MathF.PI;
+
+    // Река на юге: непроходимая полоса, за ней — недостижимый лес.
+    public const float RiverCenterZ = 48f;
+    public const float RiverHalfWidth = 4.5f; // вода: Z от 43.5 до 52.5
+    public const float RiverNorthBankZ = RiverCenterZ - RiverHalfWidth;
+    public const float RiverSouthBankZ = RiverCenterZ + RiverHalfWidth;
+    public const float BackdropForestMinZ = 56f;
+    public const float BackdropForestMaxZ = 84f;
+
+    // Внешние границы мира (для снарядов и фона).
+    public const float WorldMinX = -68f;
+    public const float WorldMaxX = 68f;
 
     public static readonly CampDef[] Camps =
     {
         new()
         {
-            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -14f, Z = 10f,
+            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -26f, Z = -16f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -1.6f, OffsetZ = 0.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.2f, OffsetZ = -1.0f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.2f, OffsetZ = 1.9f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.9f, OffsetZ = 1.2f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -2.4f, OffsetZ = 0.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.4f, OffsetZ = -1.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.2f, OffsetZ = 2.6f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.6f, OffsetZ = 0.0f },
             },
         },
         new()
         {
-            Id = "shield_picket", Name = "Пикет латников", X = 15f, Z = 11f,
+            Id = "shield_picket", Name = "Пикет латников", X = 25f, Z = -13f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -1.3f, OffsetZ = 0.3f },
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = 1.4f, OffsetZ = -0.6f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 0.1f, OffsetZ = 2.0f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.2f, OffsetZ = 0.4f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = 1.8f, OffsetZ = -1.4f },
+                new CampSpawn { ArchetypeId = "spearman", OffsetX = 0.4f, OffsetZ = 2.6f },
             },
         },
         new()
         {
-            Id = "archer_post", Name = "Лучный пост", X = 20f, Z = -9f,
+            Id = "archer_post", Name = "Лучный пост", X = 30f, Z = 17f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "archer", OffsetX = -2.1f, OffsetZ = 0.9f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.3f, OffsetZ = 0.3f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 0.2f, OffsetZ = -1.9f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0f, OffsetZ = 1.7f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = -2.6f, OffsetZ = 1.2f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.4f, OffsetZ = 0.4f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = 0.0f, OffsetZ = -2.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.6f, OffsetZ = 2.4f },
             },
         },
         new()
         {
-            Id = "net_ambush", Name = "Сеточная засада", X = -19f, Z = -9f,
+            Id = "net_ambush", Name = "Сеточная засада", X = -28f, Z = 19f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "netter", OffsetX = -1.6f, OffsetZ = 0.4f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 1.7f, OffsetZ = -0.5f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -0.4f, OffsetZ = -1.9f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.5f, OffsetZ = 2.0f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.2f, OffsetZ = 0.6f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = 1.9f, OffsetZ = -0.8f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -0.6f, OffsetZ = -2.4f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.6f, OffsetZ = 2.6f },
             },
         },
         new()
         {
-            Id = "palisade", Name = "Частокол", X = 0f, Z = -23f,
+            Id = "palisade", Name = "Частокол", X = 0f, Z = 6f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -3.0f, OffsetZ = 1.5f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 3.0f, OffsetZ = 1.5f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = -2.2f, OffsetZ = -1.7f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.3f, OffsetZ = -1.8f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = -0.3f, OffsetZ = -2.5f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.5f, OffsetZ = 1.9f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.0f, OffsetZ = 1.4f },
+                new CampSpawn { ArchetypeId = "spearman", OffsetX = 2.1f, OffsetZ = 1.3f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = -1.6f, OffsetZ = -2.2f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 1.7f, OffsetZ = -2.4f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = 3.0f, OffsetZ = 0.4f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -0.6f, OffsetZ = 2.8f },
             },
         },
     };
@@ -101,5 +127,15 @@ public static class ForestLayout
             foreach (var spawn in camp.Spawns)
                 yield return (camp.Id, camp.X + spawn.OffsetX, camp.Z + spawn.OffsetZ, spawn);
         }
+    }
+
+    public static (float x, float z) ClampPlayable(float x, float z, float margin = 0f)
+    {
+        return (Math.Clamp(x, MinX + margin, MaxX - margin), Math.Clamp(z, MinZ + margin, MaxZ - margin));
+    }
+
+    public static bool IsInsidePlayable(float x, float z, float margin = 0f)
+    {
+        return x >= MinX + margin && x <= MaxX - margin && z >= MinZ + margin && z <= MaxZ - margin;
     }
 }

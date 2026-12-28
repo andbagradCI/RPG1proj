@@ -60,6 +60,8 @@ public partial class PlayerController : CharacterBody3D
         }
     }
 
+    public float Yaw => _yaw;
+
     public Camera3D Camera { get; private set; }
     private Node3D _rig;
     private Node3D _model;
@@ -123,6 +125,8 @@ public partial class PlayerController : CharacterBody3D
             foreach (string id in finals) _unlockedFinals.Add(id);
         }
         Position = spawn;
+        _yaw = ForestLayout.SpawnYaw;
+        _bodyYaw = ForestLayout.SpawnYaw;
     }
 
     public override void _Ready()
@@ -142,9 +146,10 @@ public partial class PlayerController : CharacterBody3D
         _game.WorldRoot.AddChild(_rig);
         Camera = new Camera3D { Fov = 70f, Position = new Vector3(0.95f, 0.55f, 4.7f), Current = true, Near = 0.1f, Far = 200f };
         _rig.AddChild(Camera);
-        _yaw = 0f;
-        _bodyYaw = 0f;
+        _yaw = ForestLayout.SpawnYaw;
+        _bodyYaw = ForestLayout.SpawnYaw;
         UpdateCamera();
+        UpdateModelPose();
     }
 
     private void BuildModel()
@@ -191,6 +196,12 @@ public partial class PlayerController : CharacterBody3D
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
+        if (_game.IsMapOpen)
+        {
+            Velocity = Vector3.Zero;
+            UpdateCamera();
+            return;
+        }
         if (GameRoot.ScreenshotFreezePlayer)
         {
             UpdateCamera();
@@ -421,13 +432,11 @@ public partial class PlayerController : CharacterBody3D
     private void ClampToZone()
     {
         Vector3 p = GlobalPosition;
-        float flat = Mathf.Sqrt(p.X * p.X + p.Z * p.Z);
-        float maxR = ForestLayout.ZoneRadius - 0.6f;
-        if (flat > maxR)
+        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 0.6f);
+        if (cx != p.X || cz != p.Z)
         {
-            float k = maxR / flat;
-            p.X *= k;
-            p.Z *= k;
+            p.X = cx;
+            p.Z = cz;
             GlobalPosition = p;
         }
     }
@@ -868,14 +877,9 @@ public partial class PlayerController : CharacterBody3D
 
     private static void ClampPointToZone(ref Vector3 p)
     {
-        float flat = Mathf.Sqrt(p.X * p.X + p.Z * p.Z);
-        float maxR = ForestLayout.ZoneRadius - 1.2f;
-        if (flat > maxR)
-        {
-            float k = maxR / flat;
-            p.X *= k;
-            p.Z *= k;
-        }
+        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 1.2f);
+        p.X = cx;
+        p.Z = cz;
         p.Y = 0f;
     }
 

@@ -55,3 +55,6 @@ jobs:
 
       - name: Smoke-run main scene (headless)
         run: '"$GODOT_BIN" --headless --path . --quit-after 5'
+
+      - name: Gameplay smoke (forest, ground physics, enemy AI)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-forest'

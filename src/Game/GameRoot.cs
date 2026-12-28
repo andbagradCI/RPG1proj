@@ -33,20 +33,24 @@ public partial class GameRoot : Node
     public Hud Hud { get; private set; }
     public TreeScreen TreeScreen { get; private set; }
     public CaveMenu CaveMenu { get; private set; }
+    public MapScreen MapScreen { get; private set; }
     public GameScreen Screen { get; private set; } = GameScreen.Cave;
 
     public bool IsCave => Screen == GameScreen.Cave;
     public bool IsForest => Screen == GameScreen.Forest;
     public bool IsForestPlaying => Screen == GameScreen.Forest && Player != null;
     public bool IsTreeOpen => TreeScreen != null && TreeScreen.Visible;
+    public bool IsMapOpen => MapScreen != null && MapScreen.Visible;
     public float DeltaF { get; private set; }
     public bool ScreenshotMode { get; private set; }
     public bool SuppressSave { get; set; }
 
+    private bool _smokeForest;
+    private float _smokeTimer;
     private CanvasLayer _uiLayer;
     private CaveScene _caveScene;
     private ForestWorld _forestWorld;
-    private bool _prevEsc, _prevF;
+    private bool _prevEsc, _prevF, _prevM;
     private float _deathTimer = -1f;
     private int _nextEnemySeed = 1;
     private string _pendingNote = "";
@@ -58,7 +62,9 @@ public partial class GameRoot : Node
         foreach (string a in args)
         {
             if (a == "--screenshots") ScreenshotMode = true;
+            if (a == "--smoke-forest") _smokeForest = true;
         }
+        if (_smokeForest) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -70,6 +76,10 @@ public partial class GameRoot : Node
         CaveMenu = new CaveMenu();
         CaveMenu.Setup(this);
         _uiLayer.AddChild(CaveMenu);
+
+        MapScreen = new MapScreen();
+        MapScreen.Setup(this);
+        _uiLayer.AddChild(MapScreen);
 
         TreeScreen = new TreeScreen();
         TreeScreen.Setup(this);
@@ -87,11 +97,33 @@ public partial class GameRoot : Node
             director.Setup(this);
             AddChild(director);
         }
+        if (_smokeForest)
+        {
+            EnterForest();
+            if (Player != null)
+            {
+                Player.DebugTeleport(new Vector3(-13.2f, 0.15f, -18f), 1.724f, -0.17f);
+            }
+        }
     }
 
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
+        if (_smokeForest)
+        {
+            _smokeTimer += DeltaF;
+            if (_smokeTimer >= 4.0f)
+            {
+                int alive = 0;
+                foreach (Enemy e in Enemies) if (e != null && e.IsAlive) alive++;
+                string pos = Player != null ? Player.GlobalPosition.ToString() : "in cave";
+                float hp = Player != null ? (float)Player.Health : -1f;
+                GD.Print($"[smoke] forest ok: alive enemies={alive}, player hp={hp:0}, player={pos}, screen={Screen}");
+                GetTree().Quit(0);
+            }
+            return;
+        }
         if (ScreenshotMode) return;
 
         if (_deathTimer >= 0f)
@@ -106,15 +138,28 @@ public partial class GameRoot : Node
 
         bool esc = Input.IsKeyPressed(Key.Escape);
         bool f = Input.IsKeyPressed(Key.F);
+        bool m = Input.IsKeyPressed(Key.M);
         bool escPressed = esc && !_prevEsc;
         bool fPressed = f && !_prevF;
+        bool mPressed = m && !_prevM;
         bool tPressed = Input.IsKeyPressed(Key.T);
         _prevEsc = esc;
         _prevF = f;
+        _prevM = m;
 
         if (Screen == GameScreen.Forest)
         {
             if (Player == null) return;
+            if (IsMapOpen)
+            {
+                if (escPressed || mPressed) CloseMap();
+                return;
+            }
+            if (mPressed && Player.State != PlayerState.Dead)
+            {
+                OpenMap();
+                return;
+            }
             if (fPressed && Player.State != PlayerState.Dead)
             {
                 float d = new Vector2(Player.GlobalPosition.X - ForestLayout.ExitX, Player.GlobalPosition.Z - ForestLayout.ExitZ).Length();
@@ -253,6 +298,7 @@ public partial class GameRoot : Node
 
         Hud.Visible = false;
         TreeScreen.Close();
+        MapScreen.Close();
         CaveMenu.Visible = true;
         CaveMenu.Note = note;
         Input.MouseMode = Input.MouseModeEnum.Visible;
@@ -281,6 +327,7 @@ public partial class GameRoot : Node
         Hud.Visible = true;
         CaveMenu.Visible = false;
         TreeScreen.Close();
+        MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage("Лес людей. Изгоните их!", Palette.Hex("#ffd98a"), 3.0f);
         Hud.PushMessage("У арки (F) можно вернуться в пещеру", Palette.Hex("#a7b0c2"), 3.0f);
@@ -332,6 +379,19 @@ public partial class GameRoot : Node
             CaveMenu.Visible = true;
             CaveMenu.QueueRedraw();
         }
+    }
+
+    public void OpenMap()
+    {
+        if (Screen != GameScreen.Forest || Player == null || Player.State == PlayerState.Dead) return;
+        MapScreen.Open();
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    public void CloseMap()
+    {
+        MapScreen.Close();
+        Input.MouseMode = Input.MouseModeEnum.Captured;
     }
 
     // ===== События боя =====

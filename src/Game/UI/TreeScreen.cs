@@ -1,17 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using Godot;
 using Rpg1.Core;
 
 namespace Rpg1.Game.UI;
 
-/// <summary>Экран древа пассивок (открывается в пещере). Рисуется целиком в _Draw.</summary>
+/// <summary>Экран древа пассивок (открывается в пещере). Минималистичный, целиком рисуется в _Draw.</summary>
 public partial class TreeScreen : Control
 {
-    private const float BaseRadius = 292f;
-    private static readonly Vector2 TreeCenter = new(438f, 372f);
+    private const float BaseRadius = 252f;
+    private static readonly Vector2 TreeCenter = new(438f, 376f);
     private const float PanelX = 900f;
     private const float PanelW = 364f;
 
@@ -71,23 +72,33 @@ public partial class TreeScreen : Control
 
     private Vector2 NodePos(TreeNodeDef def, float zoom)
     {
-        return TreeCenter + _pan + new Vector2(Mathf.Cos(def.Angle), Mathf.Sin(def.Angle)) * (def.Radius * BaseRadius * zoom);
+        return TreeCenter + _pan + new Vector2(def.X, def.Y) * (BaseRadius * zoom);
     }
 
     private float NodeRadius(TreeNodeDef def, float zoom)
     {
-        float k = Mathf.Clamp(zoom, 0.7f, 1.35f);
+        float k = Mathf.Clamp(zoom, 0.72f, 1.35f);
         float r = def.Kind switch
         {
-            TreeNodeKind.Center => 26f,
-            TreeNodeKind.Small => 10.5f,
-            TreeNodeKind.Medium => 16f,
-            TreeNodeKind.Final => 25f,
-            TreeNodeKind.IntersectionSmall => 11.5f,
-            TreeNodeKind.IntersectionMedium => 18f,
-            _ => 12f,
+            TreeNodeKind.Center => 25f,
+            TreeNodeKind.Small => 9.5f,
+            TreeNodeKind.Medium => 16.5f,
+            TreeNodeKind.Final => 26f,
+            TreeNodeKind.IntersectionSmall => 10f,
+            TreeNodeKind.IntersectionMedium => 17.5f,
+            _ => 10f,
         };
         return r * k;
+    }
+
+    private static Color BranchColor(TreeNodeDef def)
+    {
+        Color c = Palette.Hex(StatInfo.ColorHex(def.Branch));
+        if (def.SecondaryBranch.HasValue)
+        {
+            c = c.Lerp(Palette.Hex(StatInfo.ColorHex(def.SecondaryBranch.Value)), 0.5f);
+        }
+        return c;
     }
 
     private string HitTest(Vector2 mouse)
@@ -209,129 +220,74 @@ public partial class TreeScreen : Control
         DrawConnections();
         DrawNodes(font);
         DrawPanel(font, size);
-        DrawHoverTooltip(font, size);
     }
 
     private void DrawBackdrop(Font font, Vector2 size)
     {
         Vector2 c = TreeCenter + _pan;
-        float[] rings = { 0.3f, 0.55f, 0.78f, 0.94f };
-        foreach (float r in rings)
+        foreach (float r in new[] { 0.34f, 0.6f, 0.86f, 1.06f })
         {
-            DrawArc(c, r * BaseRadius * _zoom, 0f, Mathf.Tau, 72, new Color(0.55f, 0.62f, 0.75f, 0.07f), 2f, true);
+            DrawArc(c, r * BaseRadius * _zoom, 0f, Mathf.Tau, 72, new Color(0.55f, 0.62f, 0.75f, 0.055f), 1.5f, true);
         }
-        // Заголовок слева сверху
-        DrawString(font, new Vector2(30, 44), "ДРЕВО СИЛЫ", HorizontalAlignment.Left, -1, 26, Palette.Hex("#e9dfc8"));
-        DrawString(font, new Vector2(31, 66), "Путь тролля определяет, кем он станет", HorizontalAlignment.Left, -1, 12, Palette.Hex("#8d97aa"));
-        // Подсказки
-        string hints = "ЛКМ — взять ноду   ·   ПКМ — вернуть   ·   Колесо — масштаб   ·   Перетаскивание — сдвиг   ·   T / Esc — закрыть";
-        DrawString(font, new Vector2(30, size.Y - 20), hints, HorizontalAlignment.Left, -1, 12, Palette.Hex("#768095"));
+        string hints = "ЛКМ — взять  ·  ПКМ — вернуть  ·  колесо — масштаб  ·  перетаскивание — сдвиг  ·  T / Esc — закрыть";
+        DrawString(font, new Vector2(30, size.Y - 20), hints, HorizontalAlignment.Left, -1, 11, Palette.Hex("#687286"));
     }
 
     private void DrawConnections()
     {
-        // Лучи
-        foreach (StatType stat in StatInfo.Order)
-        {
-            Color col = Palette.Hex(StatInfo.ColorHex(stat));
-            string prevId = PassiveTreeDefinition.CenterId;
-            for (int pos = 1; pos <= PassiveTreeDefinition.RayNodes; pos++)
-            {
-                string id = $"{stat.ToString().ToLowerInvariant()}_{pos}";
-                var a = PassiveTreeDefinition.Get(prevId);
-                var b = PassiveTreeDefinition.Get(id);
-                Vector2 pa = NodePos(a, _zoom);
-                Vector2 pb = NodePos(b, _zoom);
-                bool aAlloc = _game.Tree.IsAllocated(a.Id);
-                bool bAlloc = _game.Tree.IsAllocated(b.Id);
-                Color line;
-                float width;
-                if (bAlloc)
-                {
-                    line = new Color(col.R, col.G, col.B, 0.95f);
-                    width = 4.5f;
-                }
-                else if (aAlloc && _game.Tree.CanAllocate(b.Id))
-                {
-                    line = new Color(col.R, col.G, col.B, 0.55f);
-                    width = 3f;
-                }
-                else if (aAlloc)
-                {
-                    line = new Color(col.R, col.G, col.B, 0.28f);
-                    width = 2.5f;
-                }
-                else
-                {
-                    line = new Color(0.42f, 0.47f, 0.56f, 0.28f);
-                    width = 2f;
-                }
-                DrawLine(pa, pb, line, width, true);
-                prevId = id;
-            }
-        }
+        PassiveTreeState tree = _game.Tree;
 
-        // Подветки-пересечения
+        // Пунктирные линии-гейты от пересечений к опорным нодам соседних веток.
         for (int i = 0; i < 6; i++)
         {
-            StatType aStat = StatInfo.Order[i];
-            StatType bStat = StatInfo.Order[(i + 1) % 6];
-            Color colA = Palette.Hex(StatInfo.ColorHex(aStat));
-            Color colB = Palette.Hex(StatInfo.ColorHex(bStat));
-            Color col = colA.Lerp(colB, 0.5f);
+            var entry = PassiveTreeDefinition.Get($"inter_{i}_1");
+            Vector2 pEntry = NodePos(entry, _zoom);
+            bool gate = tree.GateSatisfied(i);
+            Color colA = Palette.Hex(StatInfo.ColorHex(StatInfo.Order[i]));
+            Color colB = Palette.Hex(StatInfo.ColorHex(StatInfo.Order[(i + 1) % 6]));
+            var anchorA = PassiveTreeDefinition.Get(PassiveTreeDefinition.GateAnchorId(i));
+            var anchorB = PassiveTreeDefinition.Get(PassiveTreeDefinition.GateAnchorId((i + 1) % 6));
+            float alpha = gate ? 0.36f : 0.13f;
+            DrawDashedLine(pEntry, NodePos(anchorA, _zoom), new Color(colA.R, colA.G, colA.B, alpha), 1.4f, 6f);
+            DrawDashedLine(pEntry, NodePos(anchorB, _zoom), new Color(colB.R, colB.G, colB.B, alpha), 1.4f, 6f);
+        }
 
-            var first = PassiveTreeDefinition.Get($"inter_{i}_1");
-            Vector2 pFirst = NodePos(first, _zoom);
-            // Пунктирные линии-гейты к 4-й ноде каждого луча
-            string rayAId = $"{aStat.ToString().ToLowerInvariant()}_{PassiveTreeDefinition.IntersectionGatePoints}";
-            string rayBId = $"{bStat.ToString().ToLowerInvariant()}_{PassiveTreeDefinition.IntersectionGatePoints}";
-            Vector2 pa = NodePos(PassiveTreeDefinition.Get(rayAId), _zoom);
-            Vector2 pb = NodePos(PassiveTreeDefinition.Get(rayBId), _zoom);
-            bool gate = _game.Tree.GateSatisfied(i);
-            float gateAlpha = gate ? 0.42f : 0.16f;
-            DrawDashedLine(pFirst, pa, new Color(colA.R, colA.G, colA.B, gateAlpha), 1.5f, 7f);
-            DrawDashedLine(pFirst, pb, new Color(colB.R, colB.G, colB.B, gateAlpha), 1.5f, 7f);
-
-            string prevId = null;
-            for (int pos = 1; pos <= PassiveTreeDefinition.IntersectionNodes; pos++)
+        // Рёбра «родитель → нода».
+        foreach (TreeNodeDef def in PassiveTreeDefinition.All)
+        {
+            if (def.Kind == TreeNodeKind.Center) continue;
+            Color col = BranchColor(def);
+            Vector2 pChild = NodePos(def, _zoom);
+            bool childAlloc = tree.IsAllocated(def.Id);
+            bool allParentsAlloc = def.PrereqAll.All(p => tree.IsAllocated(p));
+            foreach (string parentId in def.PrereqAll)
             {
-                string id = $"inter_{i}_{pos}";
-                var def = PassiveTreeDefinition.Get(id);
-                if (prevId == null)
-                {
-                    // входная нода: соединяем с соседними 4-ми нодами лучей тонкой линией, если взята
-                    if (_game.Tree.IsAllocated(id))
-                    {
-                        DrawLine(pFirst, pa, new Color(col.R, col.G, col.B, 0.5f), 2.5f, true);
-                        DrawLine(pFirst, pb, new Color(col.R, col.G, col.B, 0.5f), 2.5f, true);
-                    }
-                    prevId = id;
-                    continue;
-                }
-                var prev = PassiveTreeDefinition.Get(prevId);
-                Vector2 p0 = NodePos(prev, _zoom);
-                Vector2 p1 = NodePos(def, _zoom);
-                bool bAlloc = _game.Tree.IsAllocated(id);
-                bool aAlloc = _game.Tree.IsAllocated(prevId);
+                var parent = PassiveTreeDefinition.Get(parentId);
+                Vector2 pParent = NodePos(parent, _zoom);
+                bool parentAlloc = tree.IsAllocated(parentId);
                 Color line;
                 float width;
-                if (bAlloc)
+                if (childAlloc)
                 {
                     line = new Color(col.R, col.G, col.B, 0.95f);
-                    width = 4.5f;
+                    width = 4.2f;
                 }
-                else if (aAlloc && _game.Tree.CanAllocate(id))
+                else if (parentAlloc && allParentsAlloc)
                 {
-                    line = new Color(col.R, col.G, col.B, 0.6f);
-                    width = 3f;
+                    line = new Color(col.R, col.G, col.B, 0.52f);
+                    width = 2.8f;
+                }
+                else if (parentAlloc)
+                {
+                    line = new Color(col.R, col.G, col.B, 0.3f);
+                    width = 2.2f;
                 }
                 else
                 {
-                    line = new Color(0.42f, 0.47f, 0.56f, 0.28f);
-                    width = 2f;
+                    line = new Color(0.42f, 0.47f, 0.56f, 0.2f);
+                    width = 1.8f;
                 }
-                DrawLine(p0, p1, line, width, true);
-                prevId = id;
+                DrawLine(pParent, pChild, line, width, true);
             }
         }
     }
@@ -350,147 +306,179 @@ public partial class TreeScreen : Control
         }
     }
 
+    private static bool CircleIntersectsRect(Vector2 center, float radius, Rect2 rect)
+    {
+        float cx = Mathf.Clamp(center.X, rect.Position.X, rect.Position.X + rect.Size.X);
+        float cy = Mathf.Clamp(center.Y, rect.Position.Y, rect.Position.Y + rect.Size.Y);
+        return center.DistanceSquaredTo(new Vector2(cx, cy)) < radius * radius;
+    }
+
+    private struct LabelInfo
+    {
+        public Rect2 Rect;
+        public int FontSize;
+        public string Text;
+        public Color Color;
+    }
+
     private void DrawNodes(Font font)
     {
         PassiveTreeState tree = _game.Tree;
+        Vector2 view = GetViewportRect().Size;
+
+        // Позиции и радиусы всех видимых нод — для аккуратного размещения подписей.
+        var nodeCircles = new List<(Vector2 pos, float r)>();
+        foreach (TreeNodeDef d in PassiveTreeDefinition.All)
+        {
+            Vector2 np = NodePos(d, _zoom);
+            if (np.X < -50 || np.X > 950 || np.Y < -50 || np.Y > view.Y + 50) continue;
+            nodeCircles.Add((np, NodeRadius(d, _zoom)));
+        }
+
+        // Подписи только у финалов веток и капстоунов пересечений; подбираем свободное место вокруг ноды.
+        var labels = new Dictionary<string, LabelInfo>();
+        foreach (TreeNodeDef def in PassiveTreeDefinition.All)
+        {
+            bool isFinal = def.Kind == TreeNodeKind.Final;
+            if (!isFinal && def.Kind != TreeNodeKind.IntersectionMedium) continue;
+            if (_zoom < 0.72f && isFinal) continue;
+            Vector2 p = NodePos(def, _zoom);
+            if (p.X < -50 || p.X > 950 || p.Y < -50 || p.Y > view.Y + 50) continue;
+            float r = NodeRadius(def, _zoom);
+            bool alloc = tree.IsAllocated(def.Id);
+            bool can = !alloc && tree.CanAllocate(def.Id);
+            Color branch = BranchColor(def);
+            Color textCol = alloc ? branch.Lerp(Colors.White, 0.6f) : (can ? branch.Lerp(Colors.White, 0.35f) : Palette.Hex("#7c869b"));
+            int size = isFinal ? 12 : 11;
+            float textW = font.GetStringSize(def.Name, HorizontalAlignment.Left, -1, size).X;
+            float w = textW + 10f;
+            float h = size + 8f;
+
+            Vector2 radial = p - (TreeCenter + _pan);
+            if (radial.LengthSquared() < 0.01f) radial = new Vector2(0, -1);
+            radial = radial.Normalized();
+            float baseAngle = Mathf.Atan2(radial.Y, radial.X);
+            float[] offsets = { 0f, 0.55f, -0.55f, 1.1f, -1.1f, 1.65f, -1.65f, 2.2f, -2.2f, 2.75f, -2.75f, 3.14159f };
+            Rect2 best = default;
+            bool found = false;
+            foreach (float off in offsets)
+            {
+                float ang = baseAngle + off;
+                Vector2 dir = new(Mathf.Cos(ang), Mathf.Sin(ang));
+                Vector2 tp = p + dir * (r + 11f);
+                Rect2 rect;
+                if (dir.X > 0.35f) rect = new Rect2(tp.X, tp.Y - h * 0.5f, w, h);
+                else if (dir.X < -0.35f) rect = new Rect2(tp.X - w, tp.Y - h * 0.5f, w, h);
+                else rect = new Rect2(tp.X - w * 0.5f, dir.Y < 0 ? tp.Y - h : tp.Y, w, h);
+                if (rect.Position.X < 6f || rect.Position.X + rect.Size.X > 892f || rect.Position.Y < 6f || rect.Position.Y + rect.Size.Y > view.Y - 34f) continue;
+                bool ok = true;
+                foreach (var (pos, rad) in nodeCircles)
+                {
+                    if (CircleIntersectsRect(pos, rad + 3f, rect)) { ok = false; break; }
+                }
+                if (ok)
+                {
+                    foreach (var other in labels.Values)
+                    {
+                        if (other.Rect.Grow(2f).Intersects(rect)) { ok = false; break; }
+                    }
+                }
+                if (ok)
+                {
+                    best = rect;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                Vector2 tp = p + radial * (r + 11f);
+                best = radial.X >= 0f
+                    ? new Rect2(tp.X, tp.Y - h * 0.5f, w, h)
+                    : new Rect2(tp.X - w, tp.Y - h * 0.5f, w, h);
+            }
+            labels[def.Id] = new LabelInfo { Rect = best, FontSize = size, Text = def.Name, Color = textCol };
+        }
+
         foreach (TreeNodeDef def in PassiveTreeDefinition.All)
         {
             Vector2 p = NodePos(def, _zoom);
-            if (p.X < -40 || p.X > 940 || p.Y < -40 || p.Y > GetViewportRect().Size.Y + 40) continue;
+            if (p.X < -50 || p.X > 950 || p.Y < -50 || p.Y > view.Y + 50) continue;
             float r = NodeRadius(def, _zoom);
-            Color branch = Palette.Hex(StatInfo.ColorHex(def.Branch));
-            if (def.Kind == TreeNodeKind.IntersectionSmall || def.Kind == TreeNodeKind.IntersectionMedium)
-            {
-                StatType b = def.SecondaryBranch ?? def.Branch;
-                branch = branch.Lerp(Palette.Hex(StatInfo.ColorHex(b)), 0.5f);
-            }
+            Color branch = BranchColor(def);
             bool alloc = tree.IsAllocated(def.Id);
             bool can = !alloc && tree.CanAllocate(def.Id);
             bool hovered = _hoverId == def.Id;
 
             if (def.Kind == TreeNodeKind.Center)
             {
-                DrawCircle(p, r + 7f, new Color(0.92f, 0.85f, 0.62f, 0.16f));
+                DrawCircle(p, r + 7f, new Color(0.92f, 0.85f, 0.62f, 0.12f));
                 DrawCircle(p, r, Palette.Hex("#d9c27a"));
                 DrawCircle(p, r * 0.62f, Palette.Hex("#3c3524"));
                 DrawCircle(p, r * 0.3f, Palette.Hex("#f0e2b0"));
-                DrawString(font, p + new Vector2(-40, r + 20), "ДРЕВО", HorizontalAlignment.Center, 80, 12, Palette.Hex("#e9dfc8"));
                 if (hovered) DrawArc(p, r + 4f, 0f, Mathf.Tau, 36, Colors.White, 2f, true);
                 continue;
             }
 
-            // Соединение со следующим узлом уже нарисовано; рисуем саму ноду
+            bool isMedium = def.Kind == TreeNodeKind.Medium || def.Kind == TreeNodeKind.IntersectionMedium;
+            bool isFinal = def.Kind == TreeNodeKind.Final;
+
+            // Ореол средней ноды — чтобы она читалась среди малых.
+            if (isMedium)
+            {
+                float haloAlpha = alloc ? 0.42f : (can ? 0.46f : 0.24f);
+                DrawArc(p, r + 4.5f, 0f, Mathf.Tau, 32, new Color(branch.R, branch.G, branch.B, haloAlpha), 1.8f, true);
+            }
+            if (isFinal)
+            {
+                float glow = alloc ? 0.3f : (can ? 0.2f : 0.08f);
+                DrawCircle(p, r + 7f, new Color(branch.R, branch.G, branch.B, glow));
+            }
+
             if (alloc)
             {
-                if (def.Kind == TreeNodeKind.Final)
+                DrawCircle(p, r, branch.Lerp(Colors.White, 0.1f));
+                DrawArc(p, r, 0f, Mathf.Tau, 36, Palette.Hex("#f7f1e1"), isFinal ? 2.4f : 1.8f, true);
+                if (isMedium)
                 {
-                    DrawCircle(p, r + 8f, new Color(branch.R, branch.G, branch.B, 0.25f));
-                    DrawArc(p, r + 3.5f, 0f, Mathf.Tau, 40, new Color(branch.R, branch.G, branch.B, 0.9f), 2.5f, true);
+                    DrawCircle(p, r * 0.36f, Palette.Hex("#f7f1e1"));
                 }
-                DrawCircle(p, r, branch.Lerp(Colors.White, 0.12f));
-                DrawArc(p, r, 0f, Mathf.Tau, 36, Palette.Hex("#f7f1e1"), 2.2f, true);
-                if (def.Kind == TreeNodeKind.Medium || def.Kind == TreeNodeKind.IntersectionMedium)
+                if (isFinal)
                 {
-                    DrawCircle(p, r * 0.42f, Palette.Hex("#f7f1e1"));
-                }
-                if (def.Kind == TreeNodeKind.Final)
-                {
-                    Vector2[] diamond = { p + new Vector2(0, -r * 0.55f), p + new Vector2(r * 0.5f, 0), p + new Vector2(0, r * 0.55f), p + new Vector2(-r * 0.5f, 0) };
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.5f), p + new Vector2(r * 0.46f, 0), p + new Vector2(0, r * 0.5f), p + new Vector2(-r * 0.46f, 0) };
                     DrawColoredPolygon(diamond, Palette.Hex("#1c1f29"));
-                    DrawCircle(p, r * 0.16f, branch.Lerp(Colors.White, 0.35f));
+                    DrawCircle(p, r * 0.14f, branch.Lerp(Colors.White, 0.4f));
                 }
             }
             else if (can)
             {
                 DrawCircle(p, r, new Color(branch.R * 0.3f, branch.G * 0.3f, branch.B * 0.3f, 1f));
-                DrawArc(p, r, 0f, Mathf.Tau, 32, branch.Lerp(Colors.White, 0.15f), 2.6f, true);
-                if (def.Kind == TreeNodeKind.Final)
+                DrawArc(p, r, 0f, Mathf.Tau, 32, branch.Lerp(Colors.White, 0.15f), isMedium || isFinal ? 2.6f : 2.2f, true);
+                if (isFinal)
                 {
-                    DrawArc(p, r + 5f, 0f, Mathf.Tau, 40, new Color(branch.R, branch.G, branch.B, 0.45f), 2f, true);
-                    Vector2[] diamond = { p + new Vector2(0, -r * 0.55f), p + new Vector2(r * 0.5f, 0), p + new Vector2(0, r * 0.55f), p + new Vector2(-r * 0.5f, 0) };
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.46f), p + new Vector2(r * 0.42f, 0), p + new Vector2(0, r * 0.46f), p + new Vector2(-r * 0.42f, 0) };
                     DrawColoredPolygon(diamond, new Color(branch.R, branch.G, branch.B, 0.85f));
                 }
             }
             else
             {
                 DrawCircle(p, r, Palette.Hex("#171b24"));
-                DrawArc(p, r, 0f, Mathf.Tau, 28, Palette.Hex("#3a4354"), 1.8f, true);
-                if (def.Kind == TreeNodeKind.Final)
-                {
-                    DrawArc(p, r + 5f, 0f, Mathf.Tau, 40, new Color(0.35f, 0.4f, 0.5f, 0.35f), 1.5f, true);
-                }
+                DrawArc(p, r, 0f, Mathf.Tau, 28, isMedium || isFinal ? new Color(branch.R * 0.65f, branch.G * 0.65f, branch.B * 0.65f, 0.55f) : Palette.Hex("#3a4354"), 1.8f, true);
             }
 
             if (hovered)
             {
-                DrawArc(p, r + 5f, 0f, Mathf.Tau, 36, Colors.White, 2.2f, true);
+                DrawArc(p, r + 5.5f, 0f, Mathf.Tau, 36, Colors.White, 2.2f, true);
             }
 
-            // Подписи средних и финальных нод
-            if (def.Kind == TreeNodeKind.Final || def.Kind == TreeNodeKind.Medium || def.Kind == TreeNodeKind.IntersectionMedium)
-            {
-                if (_zoom < 0.72f && def.Kind != TreeNodeKind.Final) continue;
-                Vector2 dir = new(Mathf.Cos(def.Angle), Mathf.Sin(def.Angle));
-                Color textCol = alloc ? branch.Lerp(Colors.White, 0.55f) : (can ? branch.Lerp(Colors.White, 0.25f) : Palette.Hex("#7c869b"));
-                float width = 170f;
-                HorizontalAlignment align;
-                Vector2 pos;
-                int size;
-                if (def.Kind == TreeNodeKind.Medium)
-                {
-                    // Средние ноды луча подписываем сбоку (по касательной), чтобы не наезжать на соседей по лучу.
-                    Vector2 perp = new Vector2(-dir.Y, dir.X) * (r + 9f);
-                    Vector2 lp = p + perp;
-                    align = perp.X >= 0f ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-                    pos = new Vector2(perp.X >= 0f ? lp.X : lp.X - width, lp.Y + 4f);
-                    size = 10;
-                }
-                else if (def.Kind == TreeNodeKind.Final)
-                {
-                    size = 13;
-                    if (dir.Y > 0.5f)
-                    {
-                        align = HorizontalAlignment.Left;
-                        pos = new Vector2(p.X + r + 10f, p.Y + 4f);
-                    }
-                    else if (dir.Y < -0.5f)
-                    {
-                        align = HorizontalAlignment.Center;
-                        pos = new Vector2(p.X - width / 2f, p.Y - r - 12f);
-                    }
-                    else if (dir.X > 0f)
-                    {
-                        align = HorizontalAlignment.Left;
-                        pos = new Vector2(p.X + r + 12f, p.Y + 4f);
-                    }
-                    else
-                    {
-                        align = HorizontalAlignment.Right;
-                        pos = new Vector2(p.X - r - 12f - width, p.Y + 4f);
-                    }
-                }
-                else
-                {
-                    size = 12;
-                    Vector2 tp = p + dir * (r + 9f);
-                    if (dir.X > 0.25f)
-                    {
-                        align = HorizontalAlignment.Left;
-                        pos = new Vector2(tp.X, tp.Y + 4);
-                    }
-                    else if (dir.X < -0.25f)
-                    {
-                        align = HorizontalAlignment.Right;
-                        pos = new Vector2(tp.X - width, tp.Y + 4);
-                    }
-                    else
-                    {
-                        align = HorizontalAlignment.Center;
-                        pos = new Vector2(tp.X - width / 2f, dir.Y < 0 ? tp.Y - 2 : tp.Y + 14);
-                    }
-                }
-                DrawString(font, pos, def.Name, align, width, size, textCol);
-            }
+        }
+
+        // Подписи с тёмной подложкой — поверх линий и нод.
+        foreach (LabelInfo label in labels.Values)
+        {
+            DrawRect(label.Rect, new Color(0.04f, 0.05f, 0.07f, 0.82f));
+            DrawString(font, new Vector2(label.Rect.Position.X + 5f, label.Rect.Position.Y + label.FontSize + 3f),
+                label.Text, HorizontalAlignment.Left, -1, label.FontSize, label.Color);
         }
     }
 
@@ -504,32 +492,32 @@ public partial class TreeScreen : Control
         float y = 14f;
         float h = size.Y - 28f;
         DrawRect(new Rect2(x, y, PanelW, h), new Color(0.075f, 0.09f, 0.125f, 0.96f));
-        DrawRect(new Rect2(x, y, PanelW, h), new Color(0.36f, 0.42f, 0.55f, 0.55f), false, 1.5f);
-        DrawString(font, new Vector2(x + 18, y + 34), "ДРЕВО СИЛЫ", HorizontalAlignment.Left, -1, 22, Palette.Hex("#e9dfc8"));
-        DrawString(font, new Vector2(x + 18, y + 58), $"Уровень {progress.Level}   ·   Опыт {progress.XpIntoLevel}/{Math.Max(1, progress.XpForNext)}   ·   Очки: {tree.Available} из {tree.TotalPoints}", HorizontalAlignment.Left, -1, 12, Palette.Hex("#9aa6bb"));
-        DrawLine(new Vector2(x + 16, y + 72), new Vector2(x + PanelW - 16, y + 72), new Color(0.4f, 0.46f, 0.58f, 0.4f), 1f);
+        DrawRect(new Rect2(x, y, PanelW, h), new Color(0.36f, 0.42f, 0.55f, 0.5f), false, 1.2f);
+        DrawString(font, new Vector2(x + 18, y + 32), "ДРЕВО СИЛЫ", HorizontalAlignment.Left, -1, 20, Palette.Hex("#e9dfc8"));
+        string xp = progress.IsMaxLevel ? "макс. уровень" : $"{progress.XpIntoLevel}/{Math.Max(1, progress.XpForNext)} опыта";
+        DrawString(font, new Vector2(x + 18, y + 54), $"Уровень {progress.Level}  ·  {xp}  ·  Очки: {tree.Available}/{tree.TotalPoints}", HorizontalAlignment.Left, -1, 11, Palette.Hex("#9aa6bb"));
+        DrawLine(new Vector2(x + 16, y + 68), new Vector2(x + PanelW - 16, y + 68), new Color(0.4f, 0.46f, 0.58f, 0.35f), 1f);
 
-        // Характеристики
-        float cy = y + 96;
-        DrawString(font, new Vector2(x + 18, cy), "ХАРАКТЕРИСТИКИ", HorizontalAlignment.Left, -1, 12, Palette.Hex("#c8b680"));
-        cy += 20;
+        // Характеристики.
+        float cy = y + 90;
+        DrawString(font, new Vector2(x + 18, cy), "ХАРАКТЕРИСТИКИ", HorizontalAlignment.Left, -1, 11, Palette.Hex("#c8b680"));
+        cy += 19;
         foreach (StatType stat in StatInfo.Order)
         {
             Color col = Palette.Hex(StatInfo.ColorHex(stat));
-            DrawCircle(new Vector2(x + 26, cy - 4), 4.5f, col);
-            DrawString(font, new Vector2(x + 38, cy), StatInfo.RuName(stat), HorizontalAlignment.Left, -1, 13, Palette.Hex("#dfe5ee"));
-            DrawString(font, new Vector2(x + 208, cy), build.Stats[stat].ToString(CultureInfo.InvariantCulture), HorizontalAlignment.Right, 40, 13, col.Lerp(Colors.White, 0.4f));
+            DrawCircle(new Vector2(x + 25, cy - 4), 4f, col);
+            DrawString(font, new Vector2(x + 37, cy), StatInfo.RuName(stat), HorizontalAlignment.Left, -1, 13, Palette.Hex("#dfe5ee"));
+            DrawString(font, new Vector2(x + 220, cy), build.Stats[stat].ToString(CultureInfo.InvariantCulture), HorizontalAlignment.Right, 40, 13, col.Lerp(Colors.White, 0.4f));
             cy += 18;
         }
 
-        cy += 6;
-        DrawString(font, new Vector2(x + 18, cy), "БОЕВЫЕ ПОКАЗАТЕЛИ", HorizontalAlignment.Left, -1, 12, Palette.Hex("#c8b680"));
-        cy += 20;
+        cy += 10;
+        DrawString(font, new Vector2(x + 18, cy), "БОЙ", HorizontalAlignment.Left, -1, 11, Palette.Hex("#c8b680"));
+        cy += 19;
         var derived = build.Derived;
         (string label, string value)[] rows =
         {
             ("Здоровье", derived.MaxHealth.ToString(CultureInfo.InvariantCulture)),
-            ("Выносливость", derived.MaxStamina.ToString("0", CultureInfo.InvariantCulture)),
             ("Фокус", $"{derived.MaxFocus:0}  (+{derived.FocusRegen:0.0}/с)"),
             ("Урон ближнего боя", $"{derived.MeleeDamage:0.0}"),
             ("Скорость движения", $"{derived.MoveSpeed:0.00} м/с"),
@@ -544,21 +532,18 @@ public partial class TreeScreen : Control
             cy += 17;
         }
 
-        cy += 8;
-        DrawString(font, new Vector2(x + 18, cy), "АКТИВНЫЕ СПОСОБНОСТИ", HorizontalAlignment.Left, -1, 12, Palette.Hex("#c8b680"));
-        cy += 20;
-        cy = DrawAbilityRow(font, x + 22, cy, "Q", "Огненный снаряд", build.Mods.UnlockFireBolt);
-        cy = DrawAbilityRow(font, x + 22, cy, "E", "Дух-стрела", build.Mods.UnlockSpiritBolt);
-        string finalName = build.Abilities.Count > 0 ? AbilityDefs.Get(build.Abilities[0]).Name : "не открыт (финал ветки)";
-        cy = DrawAbilityRow(font, x + 22, cy, "R", finalName, build.Abilities.Count > 0);
-        cy += 6;
-        DrawString(font, new Vector2(x + 22, cy), $"Модификаторы: урон магии ×{build.Mods.SpellDamageMult * (1 + build.Mods.SpellDamageBonusAll):0.00}, блок −{Math.Round((1 - build.Mods.BlockStaminaMult) * 100)}%, КД рывка ×{build.Mods.DodgeCooldownMult:0.00}", HorizontalAlignment.Left, -1, 10, Palette.Hex("#7f8a9f"));
+        cy += 10;
+        DrawString(font, new Vector2(x + 18, cy), "СПОСОБНОСТИ", HorizontalAlignment.Left, -1, 11, Palette.Hex("#c8b680"));
+        cy += 19;
+        cy = DrawAbilityRow(font, x + 22, cy, "Q", build.Mods.UnlockFireBolt ? "Огненный снаряд" : null);
+        cy = DrawAbilityRow(font, x + 22, cy, "E", build.Mods.UnlockSpiritBolt ? "Дух-стрела" : null);
+        cy = DrawAbilityRow(font, x + 22, cy, "R", build.Abilities.Count > 0 ? AbilityDefs.Get(build.Abilities[0]).Name : null);
 
-        // Блок выбранной/наведённой ноды
-        float infoY = y + h - 200f;
-        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 138f), new Color(0.04f, 0.05f, 0.075f, 0.95f));
-        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 138f), new Color(0.34f, 0.4f, 0.52f, 0.5f), false, 1f);
-        if (_hoverId != null)
+        // Блок наведённой ноды.
+        float infoY = y + h - 214f;
+        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 152f), new Color(0.04f, 0.05f, 0.075f, 0.95f));
+        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 152f), new Color(0.34f, 0.4f, 0.52f, 0.45f), false, 1f);
+        if (_hoverId != null && PassiveTreeDefinition.Exists(_hoverId))
         {
             TreeNodeDef def = PassiveTreeDefinition.Get(_hoverId);
             bool alloc = tree.IsAllocated(def.Id);
@@ -566,61 +551,59 @@ public partial class TreeScreen : Control
             {
                 TreeNodeKind.Center => "Центр",
                 TreeNodeKind.Small => "Малая нода",
-                TreeNodeKind.Medium => "Средняя нода · пассивка",
+                TreeNodeKind.Medium => "Средняя нода",
                 TreeNodeKind.Final => "Финал ветки · активная способность",
                 TreeNodeKind.IntersectionSmall => "Пересечение · малая нода",
                 TreeNodeKind.IntersectionMedium => "Пересечение · капстоун",
                 _ => "",
             };
-            Color col = Palette.Hex(StatInfo.ColorHex(def.Branch));
+            Color col = BranchColor(def);
             DrawString(font, new Vector2(x + 26, infoY + 24), def.Name, HorizontalAlignment.Left, -1, 15, alloc ? col.Lerp(Colors.White, 0.5f) : Palette.Hex("#f0ead9"));
             DrawString(font, new Vector2(x + 26, infoY + 42), kind, HorizontalAlignment.Left, -1, 11, Palette.Hex("#9aa6bb"));
-            float ty = DrawWrapped(font, def.Description, x + 26, infoY + 60, PanelW - 52, 12, Palette.Hex("#d3d9e4"), 16f);
+            float ty = DrawWrapped(font, def.Description, x + 26, infoY + 61, PanelW - 52, 12, Palette.Hex("#d3d9e4"), 16f);
+            string status;
+            Color statusCol;
             if (def.Id == PassiveTreeDefinition.CenterId)
             {
-                DrawString(font, new Vector2(x + 26, ty + 4), "Открыто всегда", HorizontalAlignment.Left, -1, 11, Palette.Hex("#c8b680"));
+                status = "Открыто всегда";
+                statusCol = Palette.Hex("#c8b680");
             }
             else if (alloc)
             {
-                DrawString(font, new Vector2(x + 26, ty + 4), "Взято · ПКМ — вернуть (если не тянет следующие)", HorizontalAlignment.Left, -1, 11, Palette.Hex("#8fd88f"));
+                status = "Взято  ·  ПКМ — вернуть";
+                statusCol = Palette.Hex("#8fd88f");
             }
             else
             {
                 string reason = tree.GetBlockReason(def.Id);
-                if (reason == null)
-                    DrawString(font, new Vector2(x + 26, ty + 4), "Доступно · ЛКМ — взять (1 очко)", HorizontalAlignment.Left, -1, 11, Palette.Hex("#8fd88f"));
-                else
-                    DrawString(font, new Vector2(x + 26, ty + 4), reason, HorizontalAlignment.Left, -1, 11, Palette.Hex("#e7a35a"));
+                status = reason == null ? "Доступно  ·  ЛКМ — взять" : reason;
+                statusCol = reason == null ? Palette.Hex("#8fd88f") : Palette.Hex("#e7a35a");
             }
+            DrawString(font, new Vector2(x + 26, infoY + 136), status, HorizontalAlignment.Left, -1, 11, statusCol);
         }
         else
         {
-            DrawString(font, new Vector2(x + 26, infoY + 26), "Наведите на ноду", HorizontalAlignment.Left, -1, 13, Palette.Hex("#9aa6bb"));
-            DrawWrapped(font, "Стрелки-линии показывают связи: от центра расходятся 6 лучей, между соседними лучами спрятаны 6 подветок-пересечений (нужно по 4 очка в каждом из соседних лучей).", x + 26, infoY + 46, PanelW - 52, 11, Palette.Hex("#7f8a9f"), 15f);
+            DrawString(font, new Vector2(x + 26, infoY + 28), "Наведите на ноду", HorizontalAlignment.Left, -1, 13, Palette.Hex("#9aa6bb"));
+            DrawWrapped(font, "6 веток со своими фигурами: три ответвления сходятся к финалу в центре ветки. Финал открывается, когда взяты все три средние ноды.", x + 26, infoY + 50, PanelW - 52, 11, Palette.Hex("#7f8a9f"), 15f);
         }
 
-        // Кнопка сброса
+        // Кнопка сброса.
         _respecRect = new Rect2(x + 14, y + h - 48f, 150f, 32f);
         bool canRespec = tree.Spent > 0;
         DrawRect(_respecRect, canRespec ? Palette.Hex("#3b2a2a") : Palette.Hex("#1c2029"));
-        DrawRect(_respecRect, canRespec ? Palette.Hex("#b45a4a") : Palette.Hex("#3a4254"), false, 1.5f);
-        DrawString(font, new Vector2(_respecRect.Position.X, _respecRect.Position.Y + 21f), "Сбросить всё (бесплатно)", HorizontalAlignment.Center, _respecRect.Size.X, 12, canRespec ? Palette.Hex("#ffd9cf") : Palette.Hex("#667085"));
+        DrawRect(_respecRect, canRespec ? Palette.Hex("#b45a4a") : Palette.Hex("#3a4254"), false, 1.2f);
+        DrawString(font, new Vector2(_respecRect.Position.X, _respecRect.Position.Y + 21f), "Сбросить всё", HorizontalAlignment.Center, _respecRect.Size.X, 12, canRespec ? Palette.Hex("#ffd9cf") : Palette.Hex("#667085"));
     }
 
-    private float DrawAbilityRow(Font font, float x, float y, string key, string name, bool unlocked)
+    private float DrawAbilityRow(Font font, float x, float y, string key, string name)
     {
+        bool unlocked = name != null;
         Color keyCol = unlocked ? Palette.Hex("#e9dfc8") : Palette.Hex("#4a5262");
         DrawRect(new Rect2(x, y - 13, 18, 17), unlocked ? Palette.Hex("#3a3424") : Palette.Hex("#1a1e27"));
         DrawRect(new Rect2(x, y - 13, 18, 17), keyCol, false, 1f);
         DrawString(font, new Vector2(x, y), key, HorizontalAlignment.Center, 18, 12, keyCol);
-        DrawString(font, new Vector2(x + 28, y), name, HorizontalAlignment.Left, -1, 12, unlocked ? Palette.Hex("#eef2f8") : Palette.Hex("#667085"));
+        DrawString(font, new Vector2(x + 28, y), unlocked ? name : "не открыто", HorizontalAlignment.Left, -1, 12, unlocked ? Palette.Hex("#eef2f8") : Palette.Hex("#667085"));
         return y + 20;
-    }
-
-    private void DrawHoverTooltip(Font font, Vector2 size)
-    {
-        if (_hoverId == null) return;
-        // Всплывающая подсказка не нужна: вся информация уже в панели справа.
     }
 
     private float DrawWrapped(Font font, string text, float x, float y, float width, int fontSize, Color color, float lineHeight)

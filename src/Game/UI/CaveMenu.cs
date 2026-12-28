@@ -4,7 +4,7 @@ using Rpg1.Core;
 
 namespace Rpg1.Game.UI;
 
-/// <summary>Меню пещеры-хаба поверх статичной сцены логова.</summary>
+/// <summary>Минималистичное меню пещеры-хаба поверх статичной сцены логова.</summary>
 public partial class CaveMenu : Control
 {
     private GameRoot _game;
@@ -51,7 +51,7 @@ public partial class CaveMenu : Control
 
     private void Txt(Font font, Vector2 pos, string text, int size, Color color, HorizontalAlignment align = HorizontalAlignment.Left, float width = -1f)
     {
-        DrawString(font, pos + new Vector2(1.2f, 1.2f), text, align, width, size, new Color(0, 0, 0, 0.78f * color.A));
+        DrawString(font, pos + new Vector2(1.2f, 1.2f), text, align, width, size, new Color(0, 0, 0, 0.75f * color.A));
         DrawString(font, pos, text, align, width, size, color);
     }
 
@@ -61,95 +61,118 @@ public partial class CaveMenu : Control
         Font font = ThemeDB.FallbackFont;
         Vector2 size = GetViewportRect().Size;
 
-        // Затемнение справа под панель
-        DrawRect(new Rect2(0, 0, size.X, 70), new Color(0.02f, 0.025f, 0.04f, 0.55f));
-        DrawRect(new Rect2(size.X - 600, 70, 600, size.Y - 70), new Color(0.035f, 0.045f, 0.065f, 0.82f));
-        DrawRect(new Rect2(size.X - 600, 70, 2, size.Y - 70), new Color(0.55f, 0.45f, 0.28f, 0.35f));
+        const float panelW = 470f;
+        float x = size.X - panelW - 40f;
+        float y = 84f;
 
-        float x = size.X - 560f;
-        float y = 112f;
+        // Мягкая подложка под панелью, без жёсткой рамки.
+        DrawRect(new Rect2(size.X - panelW - 80f, 0, panelW + 80f, size.Y), new Color(0.03f, 0.04f, 0.06f, 0.6f));
 
-        Txt(font, new Vector2(x, y), "ЛОГОВО ТРОЛЛЯ", 34, Palette.Hex("#ead9b0"));
-        Txt(font, new Vector2(x, y + 28), "Здесь тролль зализывает раны и выбирает свой путь.", 13, Palette.Hex("#a7b0c2"));
-        DrawLine(new Vector2(x, y + 46), new Vector2(size.X - 44, y + 46), new Color(0.6f, 0.52f, 0.36f, 0.45f), 1.5f);
+        Txt(font, new Vector2(x, y), "ЛОГОВО ТРОЛЛЯ", 30, Palette.Hex("#ead9b0"));
+        DrawLine(new Vector2(x, y + 22), new Vector2(x + 200, y + 22), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
 
         PlayerProgress progress = _game.Progress;
         PassiveTreeState tree = _game.Tree;
         TreeBuild build = _game.Build;
 
-        // Уровень и опыт
-        float cy = y + 78;
-        Txt(font, new Vector2(x, cy), $"Уровень {progress.Level}", 22, Palette.Hex("#f5edd8"));
-        string xpText = progress.IsMaxLevel ? "максимальный уровень" : $"Опыт: {progress.XpIntoLevel} / {progress.XpForNext}";
-        Txt(font, new Vector2(x + 250, cy), xpText, 13, Palette.Hex("#c3cbd9"), HorizontalAlignment.Right, 310f);
-        float barW = 516f;
-        DrawRect(new Rect2(x, cy + 10, barW, 8), Palette.Hex("#2a261d"));
+        // Уровень и опыт.
+        float cy = y + 58;
+        Txt(font, new Vector2(x, cy), $"Уровень {progress.Level}", 20, Palette.Hex("#f5edd8"));
+        float barW = panelW;
         float k = progress.IsMaxLevel ? 1f : (progress.XpForNext > 0 ? Mathf.Clamp((float)progress.XpIntoLevel / progress.XpForNext, 0f, 1f) : 0f);
-        DrawRect(new Rect2(x, cy + 10, barW * k, 8), Palette.Hex("#d9b655"));
+        DrawRect(new Rect2(x, cy + 12, barW, 5), Palette.Hex("#2a261d"));
+        DrawRect(new Rect2(x, cy + 12, barW * k, 5), Palette.Hex("#d9b655"));
+        if (progress.IsMaxLevel)
+            Txt(font, new Vector2(x + 250, cy), "максимальный уровень", 12, Palette.Hex("#c3cbd9"), HorizontalAlignment.Right, panelW - 250);
+        else
+            Txt(font, new Vector2(x + 250, cy), $"{progress.XpIntoLevel} / {progress.XpForNext}", 12, Palette.Hex("#c3cbd9"), HorizontalAlignment.Right, panelW - 250);
 
-        // Очки
+        // Очки.
         cy += 52;
-        Txt(font, new Vector2(x, cy), "Свободные очки прокачки", 14, Palette.Hex("#a7b0c2"));
-        Txt(font, new Vector2(x + 240, cy + 3), $"{tree.Available}", 26, tree.Available > 0 ? Palette.Hex("#ffd98a") : Palette.Hex("#8d97aa"), HorizontalAlignment.Right, 120f);
-        Txt(font, new Vector2(x + 372, cy), $"всего {tree.TotalPoints}  ·  вложено {tree.Spent}", 12, Palette.Hex("#8d97aa"));
+        Txt(font, new Vector2(x, cy), "Свободные очки прокачки", 13, Palette.Hex("#a7b0c2"));
+        Txt(font, new Vector2(x + panelW - 60, cy + 4), $"{tree.Available}", 24, tree.Available > 0 ? Palette.Hex("#ffd98a") : Palette.Hex("#6f7a8d"), HorizontalAlignment.Right, 60);
 
-        // Характеристики
+        // Характеристики: две компактные колонки.
         cy += 34;
-        Txt(font, new Vector2(x, cy), "ХАРАКТЕРИСТИКИ", 12, Palette.Hex("#c8b680"));
-        cy += 22;
         for (int i = 0; i < StatInfo.Order.Length; i++)
         {
             StatType stat = StatInfo.Order[i];
-            float colX = x + (i % 2) * 262f;
-            float rowY = cy + (i / 2) * 28f;
+            float colX = x + (i % 2) * 236f;
+            float rowY = cy + (i / 2) * 24f;
             Color col = Palette.Hex(StatInfo.ColorHex(stat));
-            DrawCircle(new Vector2(colX + 6, rowY - 4), 5f, col);
-            DrawString(font, new Vector2(colX + 20, rowY), StatInfo.RuName(stat), HorizontalAlignment.Left, -1, 14, Palette.Hex("#e6ebf3"));
-            Txt(font, new Vector2(colX + 190, rowY), build.Stats[stat].ToString(CultureInfo.InvariantCulture), 15, col.Lerp(Colors.White, 0.4f), HorizontalAlignment.Right, 50f);
+            DrawCircle(new Vector2(colX + 5, rowY - 4), 4f, col);
+            DrawString(font, new Vector2(colX + 17, rowY), StatInfo.RuName(stat), HorizontalAlignment.Left, -1, 13, Palette.Hex("#dfe5ee"));
+            Txt(font, new Vector2(colX + 170, rowY), build.Stats[stat].ToString(CultureInfo.InvariantCulture), 13, col.Lerp(Colors.White, 0.35f), HorizontalAlignment.Right, 44);
         }
 
-        // Сводка
-        cy += 66;
-        DrawRect(new Rect2(x, cy, barW, 74), new Color(0.03f, 0.04f, 0.06f, 0.75f));
-        DrawRect(new Rect2(x, cy, barW, 74), new Color(0.35f, 0.4f, 0.52f, 0.5f), false, 1f);
+        // Короткая сводка.
+        cy += 96;
         DerivedStats d = build.Derived;
-        string line1 = $"Здоровье {d.MaxHealth}    ·    Выносливость {d.MaxStamina:0}    ·    Фокус {d.MaxFocus:0}";
-        string line2 = $"Урон {d.MeleeDamage:0.0}    ·    Скорость {d.MoveSpeed:0.00}    ·    Магия ×{d.SpellPower:0.00}    ·    Сопр. магии {d.MagicResist * 100:0}%";
-        DrawString(font, new Vector2(x + 16, cy + 29), line1, HorizontalAlignment.Left, -1, 13, Palette.Hex("#e6ebf3"));
-        DrawString(font, new Vector2(x + 16, cy + 53), line2, HorizontalAlignment.Left, -1, 12, Palette.Hex("#a7b0c2"));
+        string summary = $"Здоровье {d.MaxHealth}   ·   Фокус {d.MaxFocus:0}   ·   Урон {d.MeleeDamage:0.0}   ·   Скорость {d.MoveSpeed:0.00}";
+        Txt(font, new Vector2(x, cy), summary, 12, Palette.Hex("#9aa6bb"));
 
-        // Активные способности
-        cy += 98;
-        Txt(font, new Vector2(x, cy), "АКТИВНЫЕ СПОСОБНОСТИ", 12, Palette.Hex("#c8b680"));
-        cy += 22;
-        string q = build.Mods.UnlockFireBolt ? "Q · Огненный снаряд" : "Q · закройте «Рунную мощь» (Интеллект)";
-        string e = build.Mods.UnlockSpiritBolt ? "E · Дух-стрела" : "E · закройте «Духовный резерв» (Мудрость)";
-        string r = build.Abilities.Count > 0 ? "R · " + AbilityDefs.Get(build.Abilities[0]).Name : "R · финал одной из ветвей ещё не открыт";
-        DrawString(font, new Vector2(x, cy), q, HorizontalAlignment.Left, -1, 13, build.Mods.UnlockFireBolt ? Palette.Hex("#ffcf9a") : Palette.Hex("#768095"));
-        DrawString(font, new Vector2(x, cy + 20), e, HorizontalAlignment.Left, -1, 13, build.Mods.UnlockSpiritBolt ? Palette.Hex("#9fe8da") : Palette.Hex("#768095"));
-        DrawString(font, new Vector2(x, cy + 40), r, HorizontalAlignment.Left, -1, 13, build.Abilities.Count > 0 ? Palette.Hex("#f0e2b0") : Palette.Hex("#768095"));
+        // Способности: три компактных слота.
+        cy += 30;
+        string finalId = build.Abilities.Count > 0 ? build.Abilities[0] : null;
+        (string key, string name, bool unlocked)[] abilities =
+        {
+            ("Q", "Огненный снаряд", build.Mods.UnlockFireBolt),
+            ("E", "Дух-стрела", build.Mods.UnlockSpiritBolt),
+            ("R", finalId != null ? AbilityDefs.Get(finalId).Name : "", finalId != null),
+        };
+        float slotX = x;
+        const float slotW = 148f;
+        for (int i = 0; i < abilities.Length; i++)
+        {
+            Color col = abilities[i].unlocked ? Palette.Hex("#e9dfc8") : Palette.Hex("#4a5262");
+            DrawRect(new Rect2(slotX, cy, 20, 20), abilities[i].unlocked ? Palette.Hex("#3a3424") : Palette.Hex("#1a1e27"));
+            DrawRect(new Rect2(slotX, cy, 20, 20), col, false, 1f);
+            DrawString(font, new Vector2(slotX, cy + 15), abilities[i].key, HorizontalAlignment.Center, 20, 12, col);
+            WrapAt(font, abilities[i].unlocked ? abilities[i].name : "не открыто", slotX + 26, cy + 10, slotW - 34, 10, abilities[i].unlocked ? Palette.Hex("#e6ebf3") : Palette.Hex("#667085"), 12f, 2);
+            slotX += slotW + 10;
+        }
 
-        // Кнопки
-        float by = size.Y - 172f;
-        _forestRect = new Rect2(x, by, barW, 56f);
+        // Кнопки.
+        float by = size.Y - 190f;
+        _forestRect = new Rect2(x, by, panelW, 54f);
         bool hovForest = _forestRect.HasPoint(_mouse);
         DrawRect(_forestRect, hovForest ? Palette.Hex("#7a5a2a") : Palette.Hex("#5c431f"));
-        DrawRect(_forestRect, Palette.Hex("#e2be7a"), false, 2f);
-        Txt(font, new Vector2(x, by + 36), "ВЫЙТИ В ЛЕС", 22, Palette.Hex("#fff3d6"), HorizontalAlignment.Center, barW);
-        DrawString(font, new Vector2(x + 14, by + 23), "Enter / F", HorizontalAlignment.Left, -1, 11, new Color(1, 0.95f, 0.85f, 0.65f));
+        DrawRect(_forestRect, Palette.Hex("#e2be7a"), false, 1.5f);
+        Txt(font, new Vector2(x, by + 34f), "ВЫЙТИ В ЛЕС", 20, Palette.Hex("#fff3d6"), HorizontalAlignment.Center, panelW);
 
-        _treeRect = new Rect2(x, by + 68f, barW, 50f);
+        _treeRect = new Rect2(x, by + 66f, panelW, 46f);
         bool hovTree = _treeRect.HasPoint(_mouse);
         DrawRect(_treeRect, hovTree ? Palette.Hex("#26374a") : Palette.Hex("#18222e"));
-        DrawRect(_treeRect, Palette.Hex("#7fa6c9"), false, 2f);
-        Txt(font, new Vector2(x, by + 102f), "ДРЕВО ПРОКАЧКИ", 19, Palette.Hex("#dcecff"), HorizontalAlignment.Center, barW);
-        DrawString(font, new Vector2(x + 14, by + 91f), "T", HorizontalAlignment.Left, -1, 11, new Color(0.85f, 0.92f, 1f, 0.65f));
+        DrawRect(_treeRect, Palette.Hex("#7fa6c9"), false, 1.5f);
+        Txt(font, new Vector2(x, by + 97f), "ДРЕВО ПРОКАЧКИ", 17, Palette.Hex("#dcecff"), HorizontalAlignment.Center, panelW);
 
-        // Заметка/подсказка
-        DrawString(font, new Vector2(x, size.Y - 34f), string.IsNullOrEmpty(Note) ? "Тролль нем. Но лес помнит его шаги." : Note, HorizontalAlignment.Left, -1, 12, Palette.Hex("#c8b680"));
+        // Подсказка ввода и заметка.
+        Txt(font, new Vector2(x, by + 134f), "Enter / F — в лес   ·   T — древо", 11, Palette.Hex("#7f8a9f"));
+        if (!string.IsNullOrEmpty(Note))
+        {
+            Txt(font, new Vector2(x, size.Y - 36f), Note, 12, Palette.Hex("#c8b680"));
+        }
+    }
 
-        // Заголовок в левом верхнем углу, если панель не перекрывает
-        Txt(font, new Vector2(32, 44), "ЛЕСНОЙ ТРОЛЛЬ", 20, Palette.Hex("#ead9b0"));
-        DrawString(font, new Vector2(32, 62), "Хроники изгнания людей", HorizontalAlignment.Left, -1, 12, Palette.Hex("#a7b0c2"));
+    private void WrapAt(Font font, string text, float x, float y, float width, int fontSize, Color color, float lineHeight, int maxLines)
+    {
+        string[] words = text.Split(' ');
+        string line = "";
+        float cy = y;
+        int lines = 0;
+        foreach (string word in words)
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fontSize).X > width && line.Length > 0)
+            {
+                DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fontSize, color);
+                cy += lineHeight;
+                lines++;
+                if (lines >= maxLines) return;
+                line = word;
+            }
+            else line = cand;
+        }
+        if (line.Length > 0) DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fontSize, color);
     }
 }

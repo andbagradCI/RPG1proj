@@ -25,15 +25,21 @@ public sealed class TreeNodeDef
     public int RayIndex { get; init; } = -1;
     public int IntersectionIndex { get; init; } = -1;
     public int Position { get; init; }
-    public string PrereqId { get; init; }
+    /// <summary>Все предпосылки (для обычных нод одна, для финала — три средние ноды ветки).</summary>
+    public string[] PrereqAll { get; init; } = Array.Empty<string>();
     public string EffectId { get; init; }
     public string AbilityId { get; init; }
-    public float Angle { get; init; }
-    public float Radius { get; init; }
+    /// <summary>Нормализованная позиция для UI: x вправо, y вниз, 0 — центр древа.</summary>
+    public float X { get; init; }
+    public float Y { get; init; }
     public int Cost => 1;
+    public string PrimaryPrereq => PrereqAll.Length > 0 ? PrereqAll[0] : null;
 }
 
-/// <summary>Описание дерева пассивок: центр, 6 лучей по 12 нод и 6 подветок-пересечений по 3 ноды.</summary>
+/// <summary>
+/// Дерево пассивок: центр, 6 веток-фигур (по 12 нод: 1 вход, 3 ответвления с малыми нодами
+/// и средней нодой в конце каждого, финал в центре ветки) и 6 подветок-пересечений по 3 ноды.
+/// </summary>
 public static class PassiveTreeDefinition
 {
     public const string CenterId = "center";
@@ -62,7 +68,7 @@ public static class PassiveTreeDefinition
         [StatType.Agility] = new[]
         {
             new MediumInfo("Быстрый шаг", "+10% скорости перемещения.", "agi_quick_step"),
-            new MediumInfo("Увёртливость", "−25% кулдауна рывка.", "agi_evasion"),
+            new MediumInfo("Увёртчивость", "−25% кулдауна рывка.", "agi_evasion"),
             new MediumInfo("Инерция", "+30% урона в течение 2 с после рывка или прыжка.", "agi_inertia"),
         },
         [StatType.Dexterity] = new[]
@@ -124,11 +130,75 @@ public static class PassiveTreeDefinition
         new("Корни леса", "15% урона магии возвращается здоровьем; реген 1.5 HP/с в бою.", "inter_5"),
     };
 
+    // ===== Геометрия веток =====
+    // Локальные координаты (u — вдоль оси ветки наружу, v — вбок) для трёх ответвлений.
+    // В каждой ветке: вход s0 → три ответвления (A: 3 малые + средняя mA, B: 2 малые + mB, C: 2 малые + mC),
+    // затем финал в центре ветки, требующий все три средние ноды. Форма у каждой ветки своя.
+    private sealed record BranchShape(
+        (float u, float v) S0,
+        (float u, float v)[] LaneA, (float u, float v) MA,
+        (float u, float v)[] LaneB, (float u, float v) MB,
+        (float u, float v)[] LaneC, (float u, float v) MC,
+        (float u, float v) Final);
+
+    private static readonly Dictionary<StatType, BranchShape> Shapes = new()
+    {
+        // Выносливость — «Щит»: широкие плечи и внешний зубец.
+        [StatType.Endurance] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.27f, -0.11f), (0.44f, -0.21f), (0.57f, -0.285f) }, (0.68f, -0.30f),
+            new[] { (0.28f, 0.14f), (0.50f, 0.22f) }, (0.68f, 0.30f),
+            new[] { (0.36f, 0.08f), (0.82f, 0.14f) }, (0.97f, 0.00f),
+            (0.70f, 0.00f)),
+
+        // Сила — «Коготь»: три когтя, вытянутых наружу, финал укрыт у основания.
+        [StatType.Strength] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.30f, -0.11f), (0.50f, -0.19f), (0.66f, -0.25f) }, (0.92f, -0.28f),
+            new[] { (0.35f, 0.06f), (0.75f, 0.12f) }, (0.99f, 0.00f),
+            new[] { (0.33f, 0.18f), (0.56f, 0.27f) }, (0.86f, 0.31f),
+            (0.66f, -0.06f)),
+
+        // Ловкость — «Крыло»: асимметричный взмах с оперением справа.
+        [StatType.Agility] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.27f, -0.11f), (0.44f, -0.19f), (0.60f, -0.245f) }, (0.74f, -0.27f),
+            new[] { (0.34f, 0.07f), (0.74f, 0.15f) }, (0.99f, 0.10f),
+            new[] { (0.33f, 0.18f), (0.56f, 0.27f) }, (0.76f, 0.32f),
+            (0.62f, -0.05f)),
+
+        // Сноровка — «Остриё»: центральное древко со средней нодой и две боковые грани.
+        [StatType.Dexterity] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.27f, -0.10f), (0.50f, -0.18f), (0.72f, -0.24f) }, (0.93f, -0.25f),
+            new[] { (0.27f, 0.11f), (0.50f, 0.20f) }, (0.93f, 0.25f),
+            new[] { (0.29f, 0.00f), (0.40f, 0.00f) }, (0.53f, 0.00f),
+            (0.72f, 0.00f)),
+
+        // Интеллект — «Кристалл»: внутренние плечи и внешняя вершина, финал смещён к вершине.
+        [StatType.Intellect] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.25f, -0.10f), (0.37f, -0.16f), (0.48f, -0.22f) }, (0.60f, -0.28f),
+            new[] { (0.25f, 0.11f), (0.40f, 0.17f) }, (0.60f, 0.28f),
+            new[] { (0.33f, 0.01f), (0.80f, 0.16f) }, (0.98f, 0.00f),
+            (0.72f, 0.00f)),
+
+        // Мудрость — «Ветвь»: изогнутые побеги вокруг узла-финала.
+        [StatType.Wisdom] = new BranchShape(
+            (0.16f, 0.00f),
+            new[] { (0.28f, -0.10f), (0.44f, -0.18f), (0.60f, -0.25f) }, (0.84f, -0.28f),
+            new[] { (0.30f, 0.13f), (0.46f, 0.23f) }, (0.62f, 0.30f),
+            new[] { (0.34f, 0.04f), (0.76f, 0.14f) }, (0.97f, 0.06f),
+            (0.66f, -0.02f)),
+    };
+
     public static IReadOnlyList<TreeNodeDef> All { get; }
     public static IReadOnlyList<string> RayIds { get; }
     public static IReadOnlyList<string> IntersectionIds { get; }
     private static readonly Dictionary<string, TreeNodeDef> ById;
-    private static readonly int[] MediumPositions = { 4, 8, 11 };
+    private static readonly float[] RayAngles;
+    private static readonly float[] InterAngles;
+    private static readonly float[] InterRadii = { 0.90f, 1.01f, 1.12f };
 
     static PassiveTreeDefinition()
     {
@@ -145,79 +215,96 @@ public static class PassiveTreeDefinition
             Kind = TreeNodeKind.Center,
             Branch = StatType.Endurance,
             Position = 0,
-            Radius = 0f,
+            X = 0f,
+            Y = 0f,
         };
         all.Add(center);
         byId[center.Id] = center;
 
         var order = StatInfo.Order;
+        RayAngles = new float[order.Length];
+        InterAngles = new float[order.Length];
+
         for (int i = 0; i < order.Length; i++)
         {
             StatType stat = order[i];
             float angle = -MathF.PI / 2f + i * MathF.PI / 3f;
+            RayAngles[i] = angle;
+            InterAngles[i] = angle + MathF.PI / 6f;
+            string prefix = stat.ToString().ToLowerInvariant();
+            BranchShape shape = Shapes[stat];
             string prev = CenterId;
+            int position = 1;
 
-            for (int pos = 1; pos <= RayNodes; pos++)
+            TreeNodeDef Make(string suffix, string name, string desc, TreeNodeKind kind, (float u, float v) pos, string[] prereq, string effectId = null, string abilityId = null, StatType? secondary = null)
             {
-                string id = $"{stat.ToString().ToLowerInvariant()}_{pos}";
-                string name;
-                string desc;
-                TreeNodeKind kind;
-                string effectId = null;
-                string abilityId = null;
-
-                if (pos == RayNodes)
-                {
-                    kind = TreeNodeKind.Final;
-                    var f = Finals[stat];
-                    name = f.Name;
-                    desc = f.Description;
-                    effectId = f.EffectId;
-                    abilityId = f.AbilityId;
-                }
-                else if (Array.IndexOf(MediumPositions, pos) is int mi && mi >= 0)
-                {
-                    kind = TreeNodeKind.Medium;
-                    var m = Mediums[stat][mi];
-                    name = m.Name;
-                    desc = m.Description;
-                    effectId = m.EffectId;
-                }
-                else
-                {
-                    kind = TreeNodeKind.Small;
-                    name = $"+1 {StatInfo.RuName(stat)}";
-                    desc = $"+1 к стату «{StatInfo.RuName(stat)}».";
-                }
-
-                float radius = 0.17f + (pos - 1) * (0.92f - 0.17f) / (RayNodes - 1);
+                float x = MathF.Cos(angle) * pos.u - MathF.Sin(angle) * pos.v;
+                float y = MathF.Sin(angle) * pos.u + MathF.Cos(angle) * pos.v;
                 var def = new TreeNodeDef
                 {
-                    Id = id,
+                    Id = prefix + "_" + suffix,
                     Name = name,
                     Description = desc,
                     Kind = kind,
                     Branch = stat,
+                    SecondaryBranch = secondary,
                     RayIndex = i,
-                    Position = pos,
-                    PrereqId = prev,
+                    Position = position++,
+                    PrereqAll = prereq,
                     EffectId = effectId,
                     AbilityId = abilityId,
-                    Angle = angle,
-                    Radius = radius,
+                    X = x,
+                    Y = y,
                 };
                 all.Add(def);
-                byId[id] = def;
-                rayIds.Add(id);
-                prev = id;
+                byId[def.Id] = def;
+                rayIds.Add(def.Id);
+                return def;
             }
+
+            string smallName = $"+1 {StatInfo.RuName(stat)}";
+            string smallDesc = $"+1 к стату «{StatInfo.RuName(stat)}».";
+
+            // Вход ветки.
+            var s0 = Make("s0", smallName, smallDesc, TreeNodeKind.Small, shape.S0, new[] { CenterId });
+
+            // Ответвление A: 3 малые ноды → средняя mA.
+            prev = s0.Id;
+            for (int k = 0; k < shape.LaneA.Length; k++)
+            {
+                var node = Make($"sA{k + 1}", smallName, smallDesc, TreeNodeKind.Small, shape.LaneA[k], new[] { prev });
+                prev = node.Id;
+            }
+            var mA = Make("mA", Mediums[stat][0].Name, Mediums[stat][0].Description, TreeNodeKind.Medium, shape.MA, new[] { prev }, Mediums[stat][0].EffectId);
+
+            // Ответвление B: 2 малые ноды → средняя mB.
+            prev = s0.Id;
+            for (int k = 0; k < shape.LaneB.Length; k++)
+            {
+                var node = Make($"sB{k + 1}", smallName, smallDesc, TreeNodeKind.Small, shape.LaneB[k], new[] { prev });
+                prev = node.Id;
+            }
+            var mB = Make("mB", Mediums[stat][1].Name, Mediums[stat][1].Description, TreeNodeKind.Medium, shape.MB, new[] { prev }, Mediums[stat][1].EffectId);
+
+            // Ответвление C: 2 малые ноды → средняя mC.
+            prev = s0.Id;
+            for (int k = 0; k < shape.LaneC.Length; k++)
+            {
+                var node = Make($"sC{k + 1}", smallName, smallDesc, TreeNodeKind.Small, shape.LaneC[k], new[] { prev });
+                prev = node.Id;
+            }
+            var mC = Make("mC", Mediums[stat][2].Name, Mediums[stat][2].Description, TreeNodeKind.Medium, shape.MC, new[] { prev }, Mediums[stat][2].EffectId);
+
+            // Финал в центре ветки: требует все три средние ноды.
+            var final = Finals[stat];
+            Make("final", final.Name, final.Description, TreeNodeKind.Final, shape.Final, new[] { mA.Id, mB.Id, mC.Id }, final.EffectId, final.AbilityId);
         }
 
         for (int i = 0; i < order.Length; i++)
         {
             StatType a = order[i];
             StatType b = order[(i + 1) % order.Length];
-            float angle = -MathF.PI / 2f + i * MathF.PI / 3f + MathF.PI / 6f;
+            float angle = InterAngles[i];
             string prev = null;
 
             for (int pos = 1; pos <= IntersectionNodes; pos++)
@@ -230,7 +317,7 @@ public static class PassiveTreeDefinition
                 string desc = pos == IntersectionNodes
                     ? Intersections[i].Description
                     : $"+1 к «{StatInfo.RuName(a)}» и +1 к «{StatInfo.RuName(b)}».";
-                float radius = 0.40f + (pos - 1) * 0.16f;
+                float r = InterRadii[pos - 1];
 
                 var def = new TreeNodeDef
                 {
@@ -243,10 +330,10 @@ public static class PassiveTreeDefinition
                     RayIndex = -1,
                     IntersectionIndex = i,
                     Position = pos,
-                    PrereqId = prev,
+                    PrereqAll = prev == null ? Array.Empty<string>() : new[] { prev },
                     EffectId = pos == IntersectionNodes ? Intersections[i].EffectId : null,
-                    Angle = angle,
-                    Radius = radius,
+                    X = MathF.Cos(angle) * r,
+                    Y = MathF.Sin(angle) * r,
                 };
                 all.Add(def);
                 byId[id] = def;
@@ -263,11 +350,19 @@ public static class PassiveTreeDefinition
 
     public static bool Exists(string id) => id != null && ById.ContainsKey(id);
     public static TreeNodeDef Get(string id) => ById[id];
-    public static StatType? IntersectionStat(int intersectionIndex) =>
-        intersectionIndex >= 0 && intersectionIndex < 6 ? StatInfo.Order[intersectionIndex] : null;
-    public static StatType? IntersectionSecondaryStat(int intersectionIndex) =>
-        intersectionIndex >= 0 && intersectionIndex < 6 ? StatInfo.Order[(intersectionIndex + 1) % 6] : null;
-    public static string StatOfRay(int rayIndex) => StatInfo.RuName(StatInfo.Order[rayIndex]);
+
+    public static float RayAngle(int rayIndex) => RayAngles[rayIndex];
+    public static float IntersectionAngle(int intersectionIndex) => InterAngles[intersectionIndex];
+
+    /// <summary>Все 12 нод ветки в порядке определения.</summary>
+    public static IEnumerable<TreeNodeDef> BranchNodes(StatType stat)
+    {
+        int ray = Array.IndexOf(StatInfo.Order, stat);
+        return All.Where(n => n.RayIndex == ray);
+    }
+
+    /// <summary>Нода-якорь для пунктирной линии от пересечения: третий малый узел длинного ответвления (глубина 4 очка).</summary>
+    public static string GateAnchorId(int rayIndex) => $"{StatInfo.Order[rayIndex].ToString().ToLowerInvariant()}_sA3";
 }
 
 /// <summary>Состояние вложенных очков и правила доступа.</summary>
@@ -282,7 +377,7 @@ public sealed class PassiveTreeState
 
     public void SetTotalPoints(int total) => TotalPoints = Math.Max(0, total);
 
-    /// <summary>Загрузка сохранённого набора нод (лишние и некорректные отбрасываются).</summary>
+    /// <summary>Загрузка сохранённого набора нод (порядок не важен; лишние и некорректные отбрасываются).</summary>
     public void LoadAllocated(IEnumerable<string> ids)
     {
         _allocated.Clear();
@@ -295,8 +390,6 @@ public sealed class PassiveTreeState
             wanted.Add(id);
         }
 
-        // Набор мог сохраниться в произвольном порядке (HashSet), поэтому набираем ноды проходами,
-        // пока добавляются те, у кого выполнены предпосылки и условия входа в пересечение.
         var candidate = new HashSet<string>();
         bool progressed = true;
         while (progressed && candidate.Count < TotalPoints)
@@ -306,22 +399,9 @@ public sealed class PassiveTreeState
             {
                 if (candidate.Contains(id) || candidate.Count >= TotalPoints) continue;
                 var def = PassiveTreeDefinition.Get(id);
-                if (def.PrereqId != null && def.PrereqId != PassiveTreeDefinition.CenterId && !candidate.Contains(def.PrereqId))
+                if (!PrereqsSatisfied(def, candidate, includeNotAllocatedCenter: true)) continue;
+                if (def.Kind == TreeNodeKind.IntersectionSmall && def.Position == 1 && !GateSatisfied(def.IntersectionIndex, candidate))
                     continue;
-                if (def.Kind == TreeNodeKind.IntersectionSmall && def.Position == 1)
-                {
-                    int rayA = def.IntersectionIndex;
-                    int rayB = (def.IntersectionIndex + 1) % 6;
-                    int a = 0, b = 0;
-                    foreach (string other in candidate)
-                    {
-                        int ray = PassiveTreeDefinition.Get(other).RayIndex;
-                        if (ray == rayA) a++;
-                        else if (ray == rayB) b++;
-                    }
-                    if (a < PassiveTreeDefinition.IntersectionGatePoints || b < PassiveTreeDefinition.IntersectionGatePoints)
-                        continue;
-                }
                 candidate.Add(id);
                 progressed = true;
             }
@@ -349,8 +429,31 @@ public sealed class PassiveTreeState
 
     public bool GateSatisfied(int intersectionIndex)
     {
-        return RayPoints(intersectionIndex) >= PassiveTreeDefinition.IntersectionGatePoints
-            && RayPoints((intersectionIndex + 1) % 6) >= PassiveTreeDefinition.IntersectionGatePoints;
+        return GateSatisfied(intersectionIndex, _allocated);
+    }
+
+    private static bool GateSatisfied(int intersectionIndex, HashSet<string> set)
+    {
+        int a = 0, b = 0;
+        int rayA = intersectionIndex;
+        int rayB = (intersectionIndex + 1) % 6;
+        foreach (string id in set)
+        {
+            int ray = PassiveTreeDefinition.Get(id).RayIndex;
+            if (ray == rayA) a++;
+            else if (ray == rayB) b++;
+        }
+        return a >= PassiveTreeDefinition.IntersectionGatePoints && b >= PassiveTreeDefinition.IntersectionGatePoints;
+    }
+
+    private static bool PrereqsSatisfied(TreeNodeDef def, HashSet<string> set, bool includeNotAllocatedCenter)
+    {
+        foreach (string pre in def.PrereqAll)
+        {
+            if (pre == PassiveTreeDefinition.CenterId && includeNotAllocatedCenter) continue;
+            if (!set.Contains(pre)) return false;
+        }
+        return true;
     }
 
     /// <summary>Причина, по которой ноду нельзя взять (null — можно).</summary>
@@ -362,14 +465,20 @@ public sealed class PassiveTreeState
         if (Available <= 0) return "Нет свободных очков";
 
         var def = PassiveTreeDefinition.Get(id);
-        if (def.PrereqId != null && !IsAllocated(def.PrereqId))
-            return "Сначала возьмите предыдущую ноду";
         if (def.Kind == TreeNodeKind.IntersectionSmall && def.Position == 1 && !GateSatisfied(def.IntersectionIndex))
         {
             string a = StatInfo.RuName(StatInfo.Order[def.IntersectionIndex]);
             string b = StatInfo.RuName(StatInfo.Order[(def.IntersectionIndex + 1) % 6]);
             return $"Нужно по {PassiveTreeDefinition.IntersectionGatePoints} очка в ветках «{a}» и «{b}»";
         }
+        if (def.Kind == TreeNodeKind.Final)
+        {
+            int missing = def.PrereqAll.Count(p => !_allocated.Contains(p));
+            if (missing > 0) return $"Нужны все средние ноды ветки (осталось {missing})";
+            return null;
+        }
+        if (!PrereqsSatisfied(def, _allocated, includeNotAllocatedCenter: true))
+            return "Сначала возьмите предыдущую ноду";
         return null;
     }
 
@@ -404,27 +513,16 @@ public sealed class PassiveTreeState
         return refunded;
     }
 
-    private bool IsValid(HashSet<string> set)
+    private static bool IsValid(HashSet<string> set)
     {
+        if (set.Count > 0 && set.Count > PassiveTreeDefinition.MaxPoints * 4) return false; // защита от абсурдных наборов
         foreach (string id in set)
         {
+            if (!PassiveTreeDefinition.Exists(id) || id == PassiveTreeDefinition.CenterId) return false;
             var def = PassiveTreeDefinition.Get(id);
-            if (def.PrereqId != null && def.PrereqId != PassiveTreeDefinition.CenterId && !set.Contains(def.PrereqId))
+            if (!PrereqsSatisfied(def, set, includeNotAllocatedCenter: true)) return false;
+            if (def.Kind == TreeNodeKind.IntersectionSmall && def.Position == 1 && !GateSatisfied(def.IntersectionIndex, set))
                 return false;
-            if (def.Kind == TreeNodeKind.IntersectionSmall && def.Position == 1)
-            {
-                int rayA = def.IntersectionIndex;
-                int rayB = (def.IntersectionIndex + 1) % 6;
-                int a = 0, b = 0;
-                foreach (string other in set)
-                {
-                    int ray = PassiveTreeDefinition.Get(other).RayIndex;
-                    if (ray == rayA) a++;
-                    else if (ray == rayB) b++;
-                }
-                if (a < PassiveTreeDefinition.IntersectionGatePoints || b < PassiveTreeDefinition.IntersectionGatePoints)
-                    return false;
-            }
         }
         return true;
     }
