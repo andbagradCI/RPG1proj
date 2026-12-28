@@ -1,0 +1,13 @@
+# Godot 4
+.godot/
+/android/
+*.translation
+
+# Blender backup files
+*.blend1
+*.blend2
+*.blend3
+
+# OS / editors
+Thumbs.db
+.DS_Store
