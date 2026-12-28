@@ -17,26 +17,41 @@ env:
   GODOT_VERSION: 4.8-stable
 
 jobs:
-  godot:
-    name: Godot headless checks
+  build-and-test:
+    name: Build & headless tests (C#)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Install Godot
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install Godot (.NET)
         run: |
           mkdir -p "$RUNNER_TEMP/godot"
           curl -fsSL -o "$RUNNER_TEMP/godot/godot.zip" \
-            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_mono_linux_x86_64.zip"
           unzip -q "$RUNNER_TEMP/godot/godot.zip" -d "$RUNNER_TEMP/godot"
-          chmod +x "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
-          ln -s "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot/godot"
-          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+          GODOT_BIN=$(find "$RUNNER_TEMP/godot" -maxdepth 2 -type f -name 'Godot_v*_mono_linux.x86_64' | head -n 1)
+          if [ -z "$GODOT_BIN" ]; then echo "Godot binary not found"; exit 1; fi
+          chmod +x "$GODOT_BIN"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+          "$GODOT_BIN" --headless --version
 
-      - name: Import project
-        run: godot --headless --path . --import
+      - name: Build C# project
+        run: |
+          dotnet --version
+          dotnet build -c Debug
 
-      - name: Smoke test
-        run: godot --headless --path . --script res://tests/ci_smoke.gd
+      - name: Import Godot project (headless)
+        run: '"$GODOT_BIN" --headless --path . --import'
+
+      - name: Run headless tests
+        run: '"$GODOT_BIN" --headless --path . res://tests/TestRunner.tscn'
+
+      - name: Smoke-run main scene (headless)
+        run: '"$GODOT_BIN" --headless --path . --quit-after 5'

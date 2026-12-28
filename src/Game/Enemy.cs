@@ -1,0 +1,692 @@
+using System;
+using Godot;
+using Rpg1.Core;
+
+namespace Rpg1.Game;
+
+public enum EnemyState
+{
+    Idle,
+    Chase,
+    Windup,
+    Recover,
+    Blocking,
+    Stagger,
+    Dead,
+}
+
+public partial class Enemy : CharacterBody3D
+{
+    public EnemyArchetypeDef Def { get; private set; }
+    public string CampId { get; private set; }
+    public double Health { get; private set; }
+    public double MaxHealth => Def.MaxHealth;
+    public double Stamina { get; private set; } = 100;
+    public double MaxStamina => 100;
+    public EnemyState State => _state;
+    public bool IsAlive => _state != EnemyState.Dead;
+    public bool IsStaggered => _state == EnemyState.Stagger;
+    public bool IsWindingUp => _state == EnemyState.Windup;
+    public float WindupProgress => _windup > 0.01f ? Mathf.Clamp(_windupTimer / _windup, 0f, 1f) : 0f;
+    public AttackDirection WindupDirection => _pendingDir;
+    public bool IsBlocking => _state == EnemyState.Blocking;
+    public AttackDirection BlockDirection => _blockDir;
+    public bool IsMarked => _markTimer > 0f;
+    public bool IsBurning => _burnTimer > 0f;
+    public bool IsSlowed => _slowTimer > 0f;
+    public bool IsAggro => _aggro;
+    public string CurrentActionRu => _state switch
+    {
+        EnemyState.Windup => _windupIsNet ? "Готовит сеть" : (_windupIsRanged ? "Натягивает лук" : "Замах"),
+        EnemyState.Recover => "Открыт",
+        EnemyState.Blocking => "Блокирует",
+        EnemyState.Stagger => "Оглушён",
+        EnemyState.Chase => "Преследует",
+        EnemyState.Idle => "Спокоен",
+        _ => "Мёртв",
+    };
+
+    private GameRoot _game;
+    private EnemyState _state = EnemyState.Idle;
+    private Vector3 _home;
+    private bool _aggro;
+    private float _yaw;
+    private float _attackCd;
+    private float _netCd;
+    private float _windupTimer;
+    private float _windup;
+    private bool _windupIsRanged;
+    private bool _windupIsNet;
+    private AttackDirection _pendingDir = AttackDirection.Left;
+    private float _recoverTimer;
+    private float _blockTimer;
+    private float _blockCycleTimer;
+    private float _blockSwitchTimer;
+    private AttackDirection _blockDir = AttackDirection.Left;
+    private float _staggerTimer;
+    private float _markTimer;
+    private float _burnTimer;
+    private double _burnDps;
+    private float _slowTimer;
+    private float _slowMult = 1f;
+    private float _deadTimer;
+    private float _strafeDir = 1f;
+    private float _strafeTimer;
+    private float _animRaise;
+    private float _animTime;
+    private RandomNumberGenerator _rng = new();
+
+    private Node3D _model;
+    private Node3D _weaponPivot;
+    private CollisionShape3D _collider;
+    private MeshInstance3D _shieldMesh;
+
+    public void Setup(GameRoot game, EnemyArchetypeDef def, string campId, Vector3 home, int seed)
+    {
+        _game = game;
+        Def = def;
+        CampId = campId;
+        _home = home;
+        Health = def.MaxHealth;
+        Stamina = 100;
+        _rng.Seed = (ulong)(seed * 7919 + 17);
+        _strafeDir = _rng.Randf() > 0.5f ? 1f : -1f;
+        _blockCycleTimer = _rng.Randf() * 0.8f;
+        _attackCd = 0.4f + _rng.Randf() * 0.6f;
+        _netCd = 1.0f + _rng.Randf() * 1.0f;
+        Position = home;
+    }
+
+    public override void _Ready()
+    {
+        _collider = new CollisionShape3D
+        {
+            Shape = new CapsuleShape3D { Radius = 0.42f, Height = 1.8f },
+            Position = new Vector3(0, 0.9f, 0),
+        };
+        AddChild(_collider);
+        _model = new Node3D();
+        AddChild(_model);
+        BuildModel();
+    }
+
+    private void BuildModel()
+    {
+        Color cloth = Palette.Hex(Def.ColorHex);
+        Color skin = Palette.Hex("#d6a982");
+        Color dark = Palette.Hex("#3a3a40");
+
+        // Ноги и туловище
+        Palette.Capsule(0.17f, 0.85f, dark, new Vector3(-0.18f, 0.42f, 0), _model);
+        Palette.Capsule(0.17f, 0.85f, dark, new Vector3(0.18f, 0.42f, 0), _model);
+        Palette.Capsule(0.42f, 1.15f, cloth, new Vector3(0, 1.15f, 0), _model);
+        Palette.Sphere(0.26f, skin, new Vector3(0, 1.95f, -0.02f), false, _model);
+
+        // Правая рука с оружием
+        _weaponPivot = new Node3D { Position = new Vector3(0.52f, 1.55f, -0.05f) };
+        _model.AddChild(_weaponPivot);
+        Palette.Capsule(0.12f, 0.65f, cloth, new Vector3(0, -0.2f, 0), _weaponPivot);
+
+        switch (Def.Id)
+        {
+            case "woodcutter":
+                Palette.Cylinder(0.3f, 0.34f, 0.12f, Palette.Hex("#7a5c3a"), new Vector3(0, 2.16f, 0), 10, false, _model);
+                Palette.Cylinder(0.16f, 0.2f, 0.2f, Palette.Hex("#7a5c3a"), new Vector3(0, 2.27f, 0), 10, false, _model);
+                // топор
+                Palette.Box(new Vector3(0.07f, 0.07f, 1.15f), Palette.Hex("#6d4e34"), new Vector3(0, -0.35f, -0.55f), false, _weaponPivot);
+                Palette.Box(new Vector3(0.42f, 0.08f, 0.34f), Palette.Hex("#b9c2cc"), new Vector3(0.18f, -0.35f, -1.02f), false, _weaponPivot);
+                break;
+            case "shieldman":
+                Palette.Cylinder(0.28f, 0.3f, 0.28f, Palette.Hex("#8e99a6"), new Vector3(0, 2.08f, 0), 10, false, _model);
+                Palette.Box(new Vector3(0.06f, 0.06f, 0.2f), Palette.Hex("#8e99a6"), new Vector3(0, 2.2f, -0.06f), false, _model);
+                // меч
+                Palette.Box(new Vector3(0.09f, 0.09f, 1.1f), Palette.Hex("#d7dde4"), new Vector3(0, -0.35f, -0.62f), false, _weaponPivot);
+                Palette.Box(new Vector3(0.34f, 0.1f, 0.08f), Palette.Hex("#c9a64a"), new Vector3(0, -0.35f, -0.08f), false, _weaponPivot);
+                // щит слева
+                _shieldMesh = Palette.Box(new Vector3(0.12f, 1.05f, 0.8f), Palette.Hex("#4f6a8c"), new Vector3(-0.58f, 1.25f, -0.32f), false, _model);
+                Palette.Box(new Vector3(0.14f, 0.3f, 0.3f), Palette.Hex("#d0b155"), new Vector3(-0.64f, 1.32f, -0.36f), false, _model);
+                break;
+            case "spearman":
+                Palette.Sphere(0.28f, Palette.Hex("#8f7a4a"), new Vector3(0, 2.12f, 0), false, _model);
+                Palette.Cylinder(0.05f, 0.05f, 3.0f, Palette.Hex("#8a6a45"), new Vector3(0, -0.2f, -1.25f), 6, false, _weaponPivot).Rotation = new Vector3(Mathf.Pi / 2f, 0, 0);
+                var tip = Palette.Cylinder(0f, 0.12f, 0.4f, Palette.Hex("#d7dde4"), new Vector3(0, -0.2f, -2.85f), 6, false, _weaponPivot);
+                tip.Rotation = new Vector3(-Mathf.Pi / 2f, 0, 0);
+                break;
+            case "archer":
+                Palette.Cylinder(0.3f, 0.36f, 0.3f, Palette.Hex("#40613a"), new Vector3(0, 2.14f, 0.05f), 8, false, _model);
+                // лук в левой руке
+                var bow = new Node3D { Position = new Vector3(-0.52f, 1.45f, -0.25f) };
+                _model.AddChild(bow);
+                Palette.Capsule(0.1f, 0.65f, cloth, new Vector3(0, -0.15f, 0), bow);
+                var b1 = Palette.Box(new Vector3(0.06f, 0.08f, 1.15f), Palette.Hex("#7c5a3c"), new Vector3(0, 0, -0.45f), false, bow);
+                b1.Rotation = new Vector3(0.45f, 0, 0);
+                var b2 = Palette.Box(new Vector3(0.06f, 0.08f, 1.15f), Palette.Hex("#7c5a3c"), new Vector3(0, 0, -0.45f), false, bow);
+                b2.Rotation = new Vector3(-0.45f, 0, 0);
+                Palette.Box(new Vector3(0.02f, 1.0f, 0.02f), Palette.Hex("#e8e2d0"), new Vector3(0, 0, -0.9f), false, bow);
+                break;
+            case "netter":
+                Palette.Cylinder(0.3f, 0.36f, 0.28f, Palette.Hex("#5a4470"), new Vector3(0, 2.14f, 0.04f), 8, false, _model);
+                Palette.Box(new Vector3(0.45f, 0.5f, 0.3f), Palette.Hex("#cfd4de"), new Vector3(-0.58f, 1.25f, -0.28f), false, _model);
+                Palette.Box(new Vector3(0.25f, 0.25f, 0.35f), Palette.Hex("#8f96a6"), new Vector3(-0.66f, 1.25f, -0.36f), false, _model);
+                break;
+        }
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        float dt = (float)delta;
+        if (_game == null || !_game.IsForestPlaying) return;
+        if (GameRoot.ScreenshotFreezeEnemies) return;
+
+        _attackCd = Mathf.Max(0f, _attackCd - dt);
+        _netCd = Mathf.Max(0f, _netCd - dt);
+        _markTimer = Mathf.Max(0f, _markTimer - dt);
+        _slowTimer = Mathf.Max(0f, _slowTimer - dt);
+
+        if (_state == EnemyState.Dead)
+        {
+            TickDead(dt);
+            return;
+        }
+
+        if (_burnTimer > 0f)
+        {
+            _burnTimer -= dt;
+            Health -= _burnDps * dt;
+            if (Health <= 0)
+            {
+                Die();
+                return;
+            }
+        }
+
+        GravityAndSlide(Vector3.Zero, dt, false);
+
+        PlayerController player = _game.Player;
+        if (player == null || player.State == PlayerState.Dead)
+        {
+            if (_state != EnemyState.Idle)
+            {
+                _state = EnemyState.Idle;
+            }
+            UpdateVisual(dt);
+            return;
+        }
+
+        Vector3 toPlayer = player.GlobalPosition - GlobalPosition;
+        toPlayer.Y = 0;
+        float dist = toPlayer.Length();
+        Vector3 dirToPlayer = dist > 0.001f ? toPlayer / dist : Vector3.Zero;
+        float homeDist = new Vector2(GlobalPosition.X - _home.X, GlobalPosition.Z - _home.Z).Length();
+
+        if (_aggro && (dist > (float)Def.DisengageRange || homeDist > 21f))
+        {
+            _aggro = false;
+            _state = EnemyState.Idle;
+            _blockTimer = 0f;
+        }
+
+        switch (_state)
+        {
+            case EnemyState.Idle:
+                TickIdle(player, dist, dirToPlayer, homeDist, homeDist > 0.01f, dt);
+                break;
+            case EnemyState.Chase:
+                TickChase(player, dist, dirToPlayer, dt);
+                break;
+            case EnemyState.Windup:
+                TickWindup(player, dist, dirToPlayer, dt);
+                break;
+            case EnemyState.Recover:
+                FaceDirection(dirToPlayer, dt, 6f);
+                _recoverTimer -= dt;
+                GravityAndSlide(Vector3.Zero, dt, true);
+                if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+                break;
+            case EnemyState.Blocking:
+                TickBlocking(player, dist, dirToPlayer, dt);
+                break;
+            case EnemyState.Stagger:
+                _staggerTimer -= dt;
+                if (_staggerTimer <= 0f)
+                {
+                    _state = _aggro ? EnemyState.Chase : EnemyState.Idle;
+                }
+                break;
+        }
+
+        UpdateVisual(dt);
+    }
+
+    private void TickIdle(PlayerController player, float dist, Vector3 dirToPlayer, float homeDist, bool awayFromHome, float dt)
+    {
+        float homeDist2d = new Vector2(GlobalPosition.X - _home.X, GlobalPosition.Z - _home.Z).Length();
+        if (homeDist2d > 0.4f)
+        {
+            Vector3 toHome = _home - GlobalPosition;
+            toHome.Y = 0;
+            Vector3 d = toHome.Normalized();
+            FaceDirection(d, dt, 6f);
+            GravityAndSlide(d * (float)Def.MoveSpeed * 0.9f, dt, true);
+            if (homeDist2d < 0.6f)
+            {
+                Health = MaxHealth;
+                Stamina = 100;
+            }
+            if (dist <= (float)Def.AggroRange && player != null && player.State != PlayerState.Dead)
+            {
+                _aggro = true;
+                _state = EnemyState.Chase;
+            }
+            return;
+        }
+
+        if (dist <= (float)Def.AggroRange && player != null && player.State != PlayerState.Dead)
+        {
+            _aggro = true;
+            _state = EnemyState.Chase;
+        }
+    }
+
+    private void TickChase(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
+    {
+        FaceDirection(dirToPlayer, dt, 7f);
+        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f);
+        Vector3 move = Vector3.Zero;
+
+        if (Def.IsRanged)
+        {
+            // Лучник: держит дистанцию и стреляет.
+            if (dist < (float)Def.RetreatRange)
+            {
+                move = -dirToPlayer * speed * 1.05f;
+            }
+            else if (dist > (float)Def.PreferredMaxRange)
+            {
+                move = dirToPlayer * speed;
+            }
+            else
+            {
+                Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
+                move = side * speed * 0.45f;
+            }
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 3.0f)
+            {
+                StartWindup(AttackDirection.Thrust, (float)Def.Windup, ranged: true, net: false);
+                return;
+            }
+        }
+        else if (Def.ThrowsNet && dist > 3.2f)
+        {
+            // Сеточник на средней дистанции.
+            if (dist > (float)Def.PreferredMaxRange) move = dirToPlayer * speed;
+            else if (dist < (float)Def.PreferredMinRange) move = -dirToPlayer * speed;
+            else
+            {
+                Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
+                move = side * speed * 0.4f;
+            }
+            if (_netCd <= 0f && dist <= (float)Def.NetRange && dist >= (float)Def.NetMinRange)
+            {
+                _netCd = (float)Def.NetCooldown;
+                StartWindup(AttackDirection.Thrust, (float)Def.NetWindup, ranged: false, net: true);
+                return;
+            }
+            if (dist <= (float)Def.AttackRange && _attackCd <= 0f)
+            {
+                StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
+                return;
+            }
+        }
+        else
+        {
+            float preferMin = (float)Def.PreferredMinRange;
+            float preferMax = (float)Def.PreferredMaxRange;
+            if (Def.Id == "spearman")
+            {
+                if (dist > 3.0f) move = dirToPlayer * speed;
+                else if (dist < 2.1f) move = -dirToPlayer * speed;
+                else
+                {
+                    Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir * 0.3f;
+                    move = side * speed;
+                }
+            }
+            else
+            {
+                if (dist > (float)Def.AttackRange * 0.82f) move = dirToPlayer * speed;
+                else move = Vector3.Zero;
+            }
+
+            // Реакция блоком, пока атака на кулдауне.
+            if (dist <= 4.2f)
+            {
+                _blockCycleTimer -= dt;
+                if (_blockCycleTimer <= 0f)
+                {
+                    _blockCycleTimer = 1.3f + _rng.Randf() * 0.5f;
+                    if (_attackCd > 0.15f && _rng.Randf() < (float)Def.BlockChance)
+                    {
+                        _state = EnemyState.Blocking;
+                        _blockTimer = (float)Def.BlockCycle;
+                        _blockSwitchTimer = 0.45f + _rng.Randf() * 0.35f;
+                        _blockDir = PickDirection();
+                        GravityAndSlide(Vector3.Zero, dt, true);
+                        return;
+                    }
+                }
+            }
+
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f)
+            {
+                StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
+                return;
+            }
+        }
+
+        GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
+    }
+
+    private void TickBlocking(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
+    {
+        FaceDirection(dirToPlayer, dt, 4f);
+        _blockTimer -= dt;
+        _blockSwitchTimer -= dt;
+        if (_blockSwitchTimer <= 0f)
+        {
+            _blockSwitchTimer = 0.45f + _rng.Randf() * 0.35f;
+            _blockDir = PickDirection();
+        }
+        GravityAndSlide(Vector3.Zero, dt, true);
+        if (_blockTimer <= 0f)
+        {
+            _state = EnemyState.Chase;
+            _blockCycleTimer = 0.7f;
+        }
+    }
+
+    private void StartWindup(AttackDirection dir, float windup, bool ranged, bool net)
+    {
+        _pendingDir = dir;
+        _windup = Mathf.Max(0.15f, windup);
+        _windupTimer = 0f;
+        _windupIsRanged = ranged;
+        _windupIsNet = net;
+        _state = EnemyState.Windup;
+    }
+
+    private void TickWindup(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
+    {
+        _windupTimer += dt;
+        if (_windupTimer < _windup * 0.55f) FaceDirection(dirToPlayer, dt, 4f);
+        GravityAndSlide(Vector3.Zero, dt, true);
+        if (_windupTimer < _windup) return;
+
+        if (_windupIsRanged || _windupIsNet)
+        {
+            Vector3 origin = GlobalPosition + new Vector3(0, 1.4f, 0) + dirToPlayer * 0.6f;
+            Vector3 target = player.GlobalPosition + new Vector3(0, 1.15f, 0);
+            Vector3 dir = (target - origin).Normalized();
+            float speed = (float)Def.ProjectileSpeed;
+            if (_windupIsRanged)
+            {
+                var spec = ProjectileSpec.Enemy("arrow", origin, dir * speed, Def.Damage, AttackDirection.Thrust, 0.55f);
+                _game.SpawnProjectile(spec);
+                _attackCd = (float)Def.AttackCooldown;
+            }
+            else
+            {
+                var spec = ProjectileSpec.Enemy("net", origin, dir * speed, 0, AttackDirection.Thrust, 0.8f);
+                _game.SpawnProjectile(spec);
+            }
+        }
+        else
+        {
+            if (dist <= (float)Def.AttackRange + 0.7f)
+            {
+                Vector3 fwd = Forward();
+                float dot = fwd.Dot(dirToPlayer);
+                if (dot > 0.25f)
+                {
+                    MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, Def.Damage, this);
+                    if (res.Outcome == MeleeOutcome.Parried)
+                    {
+                        EnterStagger((float)Balance.ParryStagger);
+                        return;
+                    }
+                }
+            }
+            _attackCd = (float)Def.AttackCooldown;
+        }
+
+        _recoverTimer = 0.38f;
+        _state = EnemyState.Recover;
+    }
+
+    private AttackDirection PickDirection()
+    {
+        AttackDirection[] dirs = Def.Directions;
+        if (dirs == null || dirs.Length == 0) return AttackDirection.Left;
+        return dirs[_rng.RandiRange(0, dirs.Length - 1)];
+    }
+
+    private Vector3 Forward()
+    {
+        return new Vector3(-Mathf.Sin(_yaw), 0f, -Mathf.Cos(_yaw)).Normalized();
+    }
+
+    private void FaceDirection(Vector3 dir, float dt, float speed)
+    {
+        if (dir.LengthSquared() < 0.0001f) return;
+        float target = Mathf.Atan2(-dir.X, -dir.Z);
+        _yaw = PlayerController.LerpAngle(_yaw, target, Mathf.Clamp(speed * dt, 0f, 1f));
+    }
+
+    private void GravityAndSlide(Vector3 flatVelocity, float dt, bool applyGravity)
+    {
+        Vector3 v = Velocity;
+        if (applyGravity)
+        {
+            if (!IsOnFloor()) v.Y -= 22f * dt;
+            else v.Y = -0.5f;
+        }
+        v.X = flatVelocity.X;
+        v.Z = flatVelocity.Z;
+        Velocity = v;
+        MoveAndSlide();
+
+        Vector3 p = GlobalPosition;
+        float flat = Mathf.Sqrt(p.X * p.X + p.Z * p.Z);
+        float maxR = ForestLayout.ZoneRadius - 0.8f;
+        if (flat > maxR)
+        {
+            float k = maxR / flat;
+            p.X *= k;
+            p.Z *= k;
+            GlobalPosition = p;
+        }
+    }
+
+    private void EnterStagger(float duration)
+    {
+        if (_state == EnemyState.Dead) return;
+        _aggro = true;
+        _state = EnemyState.Stagger;
+        _staggerTimer = Mathf.Max(_staggerTimer, duration);
+    }
+
+    // ===== Получение урона =====
+
+    public MeleeResolution ReceiveMeleeAttack(AttackDirection dir, double rawDamage, double staggerMult, double guardBreakMult)
+    {
+        if (_state == EnemyState.Dead) return new MeleeResolution { Outcome = MeleeOutcome.Hit, Damage = 0 };
+        _aggro = true;
+
+        var def = new DefenderState
+        {
+            IsBlocking = _state == EnemyState.Blocking,
+            BlockDirection = _blockDir,
+            Stamina = Stamina,
+            BlockStaminaMult = 1.0,
+            ParryUnlocked = false,
+            GuardBreakDamageMult = guardBreakMult,
+            ProjectileBlockUnlocked = false,
+        };
+        MeleeResolution res = CombatResolver.ResolveMelee(dir, rawDamage, def);
+        switch (res.Outcome)
+        {
+            case MeleeOutcome.Hit:
+                Health -= res.Damage;
+                if (Health <= 0)
+                {
+                    Die();
+                    return res;
+                }
+                EnterStagger((float)res.DefenderStagger * (float)staggerMult);
+                break;
+            case MeleeOutcome.Blocked:
+                Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
+                if (Stamina <= 0.001)
+                {
+                    Stamina = 40;
+                    EnterStagger((float)Balance.EnemyGuardBreakStagger);
+                    _game.Hud.PushMessage("Защита сломана!", Palette.Hex("#ffb347"), 0.8f);
+                }
+                break;
+            case MeleeOutcome.GuardBroken:
+                Health -= res.Damage;
+                Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
+                if (Health <= 0)
+                {
+                    Die();
+                    return res;
+                }
+                EnterStagger((float)Balance.PlayerGuardBreakStagger * (float)staggerMult);
+                break;
+            case MeleeOutcome.Parried:
+                break;
+        }
+        return res;
+    }
+
+    public void ReceiveUnblockableDamage(double amount, float stagger, bool magic, string source)
+    {
+        if (_state == EnemyState.Dead) return;
+        _aggro = true;
+        double final = magic ? amount * (1.0 - Def.MagicResist) : amount;
+        Health -= final;
+        if (Health <= 0)
+        {
+            Die();
+            return;
+        }
+        if (stagger > 0f) EnterStagger(stagger);
+    }
+
+    public void ReceiveSpellDamage(double amount, float stagger, string source)
+    {
+        ReceiveUnblockableDamage(amount, stagger, true, source);
+    }
+
+    public void ApplyMark(float seconds) => _markTimer = Mathf.Max(_markTimer, seconds);
+
+    public void ApplyBurn(float seconds, float dps)
+    {
+        _burnTimer = Mathf.Max(_burnTimer, seconds);
+        _burnDps = dps;
+    }
+
+    public void ApplySlow(float multiplier, float seconds)
+    {
+        _slowMult = multiplier;
+        _slowTimer = Mathf.Max(_slowTimer, seconds);
+    }
+
+    public void Die()
+    {
+        if (_state == EnemyState.Dead) return;
+        _state = EnemyState.Dead;
+        _deadTimer = 0f;
+        _aggro = false;
+        Velocity = Vector3.Zero;
+        if (_collider != null) _collider.SetDeferred(CollisionShape3D.PropertyName.Disabled, true);
+        _game.OnEnemyKilled(this);
+    }
+
+    // ===== Отладочная постановка поз для скриншотов =====
+
+    public void DebugPlace(Vector3 pos, float yaw)
+    {
+        GlobalPosition = pos;
+        _yaw = yaw;
+        Velocity = Vector3.Zero;
+        if (_model != null) _model.Rotation = new Vector3(0f, _yaw, 0f);
+        UpdateVisual(0.016f);
+    }
+
+    public void DebugForceChase()
+    {
+        if (!IsAlive) return;
+        _aggro = true;
+        _state = EnemyState.Chase;
+        _staggerTimer = 0f;
+        UpdateVisual(1f);
+    }
+
+    public void DebugForceWindup(AttackDirection dir, float progress, bool ranged = false, bool net = false)
+    {
+        if (!IsAlive) return;
+        _aggro = true;
+        _state = EnemyState.Windup;
+        _pendingDir = dir;
+        _windup = 1f;
+        _windupTimer = Mathf.Clamp(progress, 0.01f, 0.95f);
+        _windupIsRanged = ranged;
+        _windupIsNet = net;
+        UpdateVisual(1f);
+    }
+
+    private void TickDead(float dt)
+    {
+        _deadTimer += dt;
+        if (_model != null)
+        {
+            _model.Rotation = new Vector3(_model.Rotation.X, _yaw, Mathf.Min(1.45f, _deadTimer * 5f));
+            if (_deadTimer > 1.2f)
+            {
+                Position += new Vector3(0, -1.2f * dt, 0);
+            }
+        }
+        if (_deadTimer > 2.2f) QueueFree();
+    }
+
+    private void UpdateVisual(float dt)
+    {
+        if (_model == null) return;
+        _model.Rotation = new Vector3(_model.Rotation.X, _yaw, 0f);
+        _animTime += dt;
+        float targetRaise = 0f;
+        if (_state == EnemyState.Windup) targetRaise = WindupProgress;
+        else if (_state == EnemyState.Recover) targetRaise = Mathf.Clamp(_recoverTimer / 0.38f, 0f, 1f);
+        _animRaise = Mathf.Lerp(_animRaise, targetRaise, Mathf.Clamp(dt * 14f, 0f, 1f));
+        if (_weaponPivot != null)
+        {
+            if (Def.Id == "archer")
+                _weaponPivot.Rotation = new Vector3(-0.2f - _animRaise * 0.5f, _animRaise * 0.4f + 0.5f, 0f);
+            else if (Def.Id == "netter")
+                _weaponPivot.Rotation = new Vector3(-0.3f - _animRaise * 1.7f, 0, 0);
+            else if (Def.Id == "spearman")
+                _weaponPivot.Rotation = new Vector3(-0.1f - _animRaise * 0.15f, 0, 0);
+            else
+                _weaponPivot.Rotation = new Vector3(-0.35f - _animRaise * 1.85f, 0, 0);
+        }
+        if (_state == EnemyState.Blocking && _shieldMesh != null)
+        {
+            _shieldMesh.Position = new Vector3(-0.3f, 1.35f, -0.5f);
+        }
+        else if (_shieldMesh != null)
+        {
+            _shieldMesh.Position = new Vector3(-0.58f, 1.25f, -0.32f);
+        }
+    }
+}
