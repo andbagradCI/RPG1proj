@@ -47,6 +47,8 @@ public partial class Enemy : CharacterBody3D
     };
 
     private GameRoot _game;
+    private CampDef _camp;
+    private CampRamp[] _ramps = Array.Empty<CampRamp>();
     private EnemyState _state = EnemyState.Idle;
     private Vector3 _home;
     private bool _aggro;
@@ -86,6 +88,8 @@ public partial class Enemy : CharacterBody3D
         _game = game;
         Def = def;
         CampId = campId;
+        _camp = ForestLayout.GetCamp(campId);
+        _ramps = ForestLayout.GetCampRamps(_camp);
         _home = home;
         Health = def.MaxHealth;
         Stamina = 100;
@@ -105,9 +109,109 @@ public partial class Enemy : CharacterBody3D
             Position = new Vector3(0, 0.9f, 0),
         };
         AddChild(_collider);
+        FloorSnapLength = 0.45f;
+        FloorMaxAngle = Mathf.DegToRad(47f);
         _model = new Node3D();
         AddChild(_model);
         BuildModel();
+    }
+
+    private static float FlatDist(Vector3 a, Vector3 b)
+    {
+        float dx = a.X - b.X;
+        float dz = a.Z - b.Z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    /// <summary>
+    /// Направление движения к цели с учётом уровней: если цель выше/ниже более чем на 1.15 м,
+    /// ведём через ближайший пандус лагеря (земля ↔ помост/площадки на высоте 2.6 м).
+    /// </summary>
+    private Vector3 NavigateDirection(Vector3 targetPos, Vector3 directDir)
+    {
+        if (_camp == null || _ramps.Length == 0) return directDir;
+        bool targetHigh = targetPos.Y > 1.95f;
+        Vector3 local = ForestLayout.WorldToCampLocal(_camp, GlobalPosition);
+        Vector3 localForward = new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw)); // локальная +Z (вниз с помоста)
+        Vector3 localRight = new Vector3(Mathf.Cos(_camp.Yaw), 0f, -Mathf.Sin(_camp.Yaw)); // локальная +X
+
+        // 1. Если враг уже на пандусе — ведём его строго по центру до выхода на помост или землю.
+        float rampCenterX = (local.X >= 0f ? 1f : -1f) * ForestLayout.RampCenterX;
+        if (Mathf.Abs(local.X - rampCenterX) < ForestLayout.RampHalfWidth + 0.35f
+            && local.Z > ForestLayout.RampTopZ - 0.9f && local.Z < ForestLayout.RampBottomZ + 0.9f)
+        {
+            if (targetHigh && local.Z <= ForestLayout.RampTopZ - 0.45f) return directDir; // уже на помосте
+            if (!targetHigh && local.Z >= ForestLayout.RampBottomZ - 0.1f) return directDir; // уже на земле
+            float lean = Mathf.Clamp((rampCenterX - local.X) * 1.6f, -0.9f, 0.9f);
+            Vector3 along = targetHigh ? -localForward : localForward;
+            Vector3 dir = along + localRight * lean;
+            if (dir.LengthSquared() > 0.0001f) return dir.Normalized();
+        }
+
+        // «Верх» — всё, что выше середины пандуса (помост, площадки, верхняя половина пандуса).
+        bool selfHigh = GlobalPosition.Y > 1.95f;
+        if (selfHigh == targetHigh) return directDir;
+        bool goingUp = targetHigh;
+
+        // 2. Выбираем ближайший удобный пандус.
+        CampRamp best = _ramps[0];
+        float bestScore = float.MaxValue;
+        foreach (CampRamp r in _ramps)
+        {
+            Vector3 entry = goingUp ? ApproachPoint(r) : r.Top;
+            Vector3 exit = goingUp ? r.Top : r.Bottom;
+            float score = FlatDist(GlobalPosition, entry) + FlatDist(exit, targetPos) * 0.25f;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = r;
+            }
+        }
+
+        if (goingUp)
+        {
+            Vector3 lb = ForestLayout.WorldToCampLocal(_camp, best.Bottom);
+            bool aligned = Mathf.Abs(local.X - lb.X) < 0.55f;
+            if (!aligned)
+            {
+                // Сначала выходим на линию перед нижним торцом пандуса (не сбоку от наклонной плиты).
+                if (local.Z < ForestLayout.RampBottomZ + 0.95f)
+                {
+                    return new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw));
+                }
+                // Затем выравниваемся по центру пандуса, оставаясь впереди него.
+                Vector3 frontCenter = ForestLayout.CampLocalToWorld(_camp, new Vector3(lb.X, 0f, ForestLayout.RampBottomZ + 1.9f));
+                Vector3 toCenter = frontCenter - GlobalPosition;
+                toCenter.Y = 0;
+                if (toCenter.LengthSquared() > 0.0001f) return toCenter.Normalized();
+            }
+            // Идём вверх к верхнему торцу пандуса (дальше сработает зона пандуса и поведёт по центру).
+            Vector3 toTop = best.Top - GlobalPosition;
+            toTop.Y = 0;
+            return toTop.LengthSquared() > 0.0001f ? toTop.Normalized() : directDir;
+        }
+
+        // Спуск: подходим к верхнему торцу, затем идём вниз по центру.
+        if (FlatDist(GlobalPosition, best.Top) < 1.0f)
+        {
+            Vector3 along = best.Bottom - best.Top;
+            along.Y = 0;
+            if (along.LengthSquared() > 0.001f) return along.Normalized();
+        }
+        Vector3 toEntry = best.Top - GlobalPosition;
+        toEntry.Y = 0;
+        return toEntry.LengthSquared() > 0.0001f ? toEntry.Normalized() : directDir;
+    }
+
+    /// <summary>Точка перед нижним торцом пандуса, откуда на него можно зайти по центру.</summary>
+    private static Vector3 ApproachPoint(CampRamp r)
+    {
+        Vector3 away = r.Bottom - r.Top;
+        away.Y = 0;
+        if (away.LengthSquared() > 0.0001f) away = away.Normalized();
+        Vector3 p = r.Bottom + away * 1.9f;
+        p.Y = 0f;
+        return p;
     }
 
     private void BuildModel()
@@ -219,7 +323,7 @@ public partial class Enemy : CharacterBody3D
         Vector3 dirToPlayer = dist > 0.001f ? toPlayer / dist : Vector3.Zero;
         float homeDist = new Vector2(GlobalPosition.X - _home.X, GlobalPosition.Z - _home.Z).Length();
 
-        if (_aggro && (dist > (float)Def.DisengageRange || homeDist > 21f))
+        if (_aggro && (dist > (float)Def.DisengageRange || homeDist > 30f))
         {
             _aggro = false;
             _state = EnemyState.Idle;
@@ -261,14 +365,16 @@ public partial class Enemy : CharacterBody3D
     private void TickIdle(PlayerController player, float dist, Vector3 dirToPlayer, float homeDist, bool awayFromHome, float dt)
     {
         float homeDist2d = new Vector2(GlobalPosition.X - _home.X, GlobalPosition.Z - _home.Z).Length();
-        if (homeDist2d > 0.4f)
+        bool sameHomeLevel = Mathf.Abs(GlobalPosition.Y - _home.Y) < 0.9f;
+        if (homeDist2d > 0.4f || !sameHomeLevel)
         {
             Vector3 toHome = _home - GlobalPosition;
             toHome.Y = 0;
-            Vector3 d = toHome.Normalized();
-            FaceDirection(d, dt, 6f);
-            GravityAndSlide(d * (float)Def.MoveSpeed * 0.9f, dt, true);
-            if (homeDist2d < 0.6f)
+            Vector3 directHome = toHome.LengthSquared() > 0.0001f ? toHome.Normalized() : Vector3.Zero;
+            Vector3 navDir = NavigateDirection(_home, directHome);
+            FaceDirection(navDir, dt, 6f);
+            GravityAndSlide(navDir * (float)Def.MoveSpeed * 0.9f, dt, true);
+            if (homeDist2d < 0.6f && Mathf.Abs(GlobalPosition.Y - _home.Y) < 0.9f)
             {
                 Health = MaxHealth;
                 Stamina = 100;
@@ -291,26 +397,32 @@ public partial class Enemy : CharacterBody3D
     private void TickChase(PlayerController player, float dist, Vector3 dirToPlayer, float dt)
     {
         FaceDirection(dirToPlayer, dt, 7f);
+        float dyPlayer = player.GlobalPosition.Y - GlobalPosition.Y;
+        bool sameLevel = (GlobalPosition.Y > 1.95f) == (player.GlobalPosition.Y > 1.95f);
+        Vector3 chaseDir = NavigateDirection(player.GlobalPosition, dirToPlayer);
         float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f);
         Vector3 move = Vector3.Zero;
 
         if (Def.IsRanged)
         {
-            // Лучник: держит дистанцию и стреляет.
-            if (dist < (float)Def.RetreatRange)
+            // Лучник: держит дистанцию и стреляет. С помоста вниз/с земли на помост не спускается — стреляет с места.
+            if (sameLevel)
             {
-                move = -dirToPlayer * speed * 1.05f;
+                if (dist < (float)Def.RetreatRange)
+                {
+                    move = -dirToPlayer * speed * 1.05f;
+                }
+                else if (dist > (float)Def.PreferredMaxRange)
+                {
+                    move = dirToPlayer * speed;
+                }
+                else
+                {
+                    Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
+                    move = side * speed * 0.45f;
+                }
             }
-            else if (dist > (float)Def.PreferredMaxRange)
-            {
-                move = dirToPlayer * speed;
-            }
-            else
-            {
-                Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
-                move = side * speed * 0.45f;
-            }
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 3.0f)
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 2.5f && Mathf.Abs(dyPlayer) < 4.5f)
             {
                 StartWindup(AttackDirection.Thrust, (float)Def.Windup, ranged: true, net: false);
                 return;
@@ -319,20 +431,20 @@ public partial class Enemy : CharacterBody3D
         else if (Def.ThrowsNet && dist > 3.2f)
         {
             // Сеточник на средней дистанции.
-            if (dist > (float)Def.PreferredMaxRange) move = dirToPlayer * speed;
-            else if (dist < (float)Def.PreferredMinRange) move = -dirToPlayer * speed;
+            if (dist > (float)Def.PreferredMaxRange) move = chaseDir * speed;
+            else if (dist < (float)Def.PreferredMinRange) move = -chaseDir * speed;
             else
             {
-                Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir;
+                Vector3 side = new Vector3(-chaseDir.Z, 0, chaseDir.X) * _strafeDir;
                 move = side * speed * 0.4f;
             }
-            if (_netCd <= 0f && dist <= (float)Def.NetRange && dist >= (float)Def.NetMinRange)
+            if (_netCd <= 0f && dist <= (float)Def.NetRange && dist >= (float)Def.NetMinRange && Mathf.Abs(dyPlayer) < 4.5f)
             {
                 _netCd = (float)Def.NetCooldown;
                 StartWindup(AttackDirection.Thrust, (float)Def.NetWindup, ranged: false, net: true);
                 return;
             }
-            if (dist <= (float)Def.AttackRange && _attackCd <= 0f)
+            if (dist <= (float)Def.AttackRange && _attackCd <= 0f && Mathf.Abs(dyPlayer) < 1.8f)
             {
                 StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
                 return;
@@ -340,26 +452,24 @@ public partial class Enemy : CharacterBody3D
         }
         else
         {
-            float preferMin = (float)Def.PreferredMinRange;
-            float preferMax = (float)Def.PreferredMaxRange;
             if (Def.Id == "spearman")
             {
-                if (dist > 3.0f) move = dirToPlayer * speed;
-                else if (dist < 2.1f) move = -dirToPlayer * speed;
+                if (dist > 3.0f) move = chaseDir * speed;
+                else if (dist < 2.1f && sameLevel) move = -dirToPlayer * speed;
                 else
                 {
-                    Vector3 side = new Vector3(-dirToPlayer.Z, 0, dirToPlayer.X) * _strafeDir * 0.3f;
+                    Vector3 side = new Vector3(-chaseDir.Z, 0, chaseDir.X) * _strafeDir * 0.3f;
                     move = side * speed;
                 }
             }
             else
             {
-                if (dist > (float)Def.AttackRange * 0.82f) move = dirToPlayer * speed;
+                if (dist > (float)Def.AttackRange * 0.82f || !sameLevel) move = chaseDir * speed;
                 else move = Vector3.Zero;
             }
 
             // Реакция блоком, пока атака на кулдауне.
-            if (dist <= 4.2f)
+            if (dist <= 4.2f && sameLevel)
             {
                 _blockCycleTimer -= dt;
                 if (_blockCycleTimer <= 0f)
@@ -377,7 +487,7 @@ public partial class Enemy : CharacterBody3D
                 }
             }
 
-            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f)
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f && sameLevel)
             {
                 StartWindup(PickDirection(), (float)Def.Windup, ranged: false, net: false);
                 return;
@@ -442,7 +552,7 @@ public partial class Enemy : CharacterBody3D
         }
         else
         {
-            if (dist <= (float)Def.AttackRange + 0.7f)
+            if (dist <= (float)Def.AttackRange + 0.7f && Mathf.Abs(player.GlobalPosition.Y - GlobalPosition.Y) < 1.8f)
             {
                 Vector3 fwd = Forward();
                 float dot = fwd.Dot(dirToPlayer);

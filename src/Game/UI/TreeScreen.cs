@@ -220,6 +220,7 @@ public partial class TreeScreen : Control
         DrawConnections();
         DrawNodes(font);
         DrawPanel(font, size);
+        DrawTooltip(font, size);
     }
 
     private void DrawBackdrop(Font font, Vector2 size)
@@ -490,7 +491,7 @@ public partial class TreeScreen : Control
 
         float x = PanelX;
         float y = 14f;
-        float h = size.Y - 28f;
+        float h = 486f;
         DrawRect(new Rect2(x, y, PanelW, h), new Color(0.075f, 0.09f, 0.125f, 0.96f));
         DrawRect(new Rect2(x, y, PanelW, h), new Color(0.36f, 0.42f, 0.55f, 0.5f), false, 1.2f);
         DrawString(font, new Vector2(x + 18, y + 32), "ДРЕВО СИЛЫ", HorizontalAlignment.Left, -1, 20, Palette.Hex("#e9dfc8"));
@@ -539,54 +540,6 @@ public partial class TreeScreen : Control
         cy = DrawAbilityRow(font, x + 22, cy, "E", build.Mods.UnlockSpiritBolt ? "Дух-стрела" : null);
         cy = DrawAbilityRow(font, x + 22, cy, "R", build.Abilities.Count > 0 ? AbilityDefs.Get(build.Abilities[0]).Name : null);
 
-        // Блок наведённой ноды.
-        float infoY = y + h - 214f;
-        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 152f), new Color(0.04f, 0.05f, 0.075f, 0.95f));
-        DrawRect(new Rect2(x + 14, infoY, PanelW - 28, 152f), new Color(0.34f, 0.4f, 0.52f, 0.45f), false, 1f);
-        if (_hoverId != null && PassiveTreeDefinition.Exists(_hoverId))
-        {
-            TreeNodeDef def = PassiveTreeDefinition.Get(_hoverId);
-            bool alloc = tree.IsAllocated(def.Id);
-            string kind = def.Kind switch
-            {
-                TreeNodeKind.Center => "Центр",
-                TreeNodeKind.Small => "Малая нода",
-                TreeNodeKind.Medium => "Средняя нода",
-                TreeNodeKind.Final => "Финал ветки · активная способность",
-                TreeNodeKind.IntersectionSmall => "Пересечение · малая нода",
-                TreeNodeKind.IntersectionMedium => "Пересечение · капстоун",
-                _ => "",
-            };
-            Color col = BranchColor(def);
-            DrawString(font, new Vector2(x + 26, infoY + 24), def.Name, HorizontalAlignment.Left, -1, 15, alloc ? col.Lerp(Colors.White, 0.5f) : Palette.Hex("#f0ead9"));
-            DrawString(font, new Vector2(x + 26, infoY + 42), kind, HorizontalAlignment.Left, -1, 11, Palette.Hex("#9aa6bb"));
-            float ty = DrawWrapped(font, def.Description, x + 26, infoY + 61, PanelW - 52, 12, Palette.Hex("#d3d9e4"), 16f);
-            string status;
-            Color statusCol;
-            if (def.Id == PassiveTreeDefinition.CenterId)
-            {
-                status = "Открыто всегда";
-                statusCol = Palette.Hex("#c8b680");
-            }
-            else if (alloc)
-            {
-                status = "Взято  ·  ПКМ — вернуть";
-                statusCol = Palette.Hex("#8fd88f");
-            }
-            else
-            {
-                string reason = tree.GetBlockReason(def.Id);
-                status = reason == null ? "Доступно  ·  ЛКМ — взять" : reason;
-                statusCol = reason == null ? Palette.Hex("#8fd88f") : Palette.Hex("#e7a35a");
-            }
-            DrawString(font, new Vector2(x + 26, infoY + 136), status, HorizontalAlignment.Left, -1, 11, statusCol);
-        }
-        else
-        {
-            DrawString(font, new Vector2(x + 26, infoY + 28), "Наведите на ноду", HorizontalAlignment.Left, -1, 13, Palette.Hex("#9aa6bb"));
-            DrawWrapped(font, "6 веток со своими фигурами: три ответвления сходятся к финалу в центре ветки. Финал открывается, когда взяты все три средние ноды.", x + 26, infoY + 50, PanelW - 52, 11, Palette.Hex("#7f8a9f"), 15f);
-        }
-
         // Кнопка сброса.
         _respecRect = new Rect2(x + 14, y + h - 48f, 150f, 32f);
         bool canRespec = tree.Spent > 0;
@@ -604,6 +557,98 @@ public partial class TreeScreen : Control
         DrawString(font, new Vector2(x, y), key, HorizontalAlignment.Center, 18, 12, keyCol);
         DrawString(font, new Vector2(x + 28, y), unlocked ? name : "не открыто", HorizontalAlignment.Left, -1, 12, unlocked ? Palette.Hex("#eef2f8") : Palette.Hex("#667085"));
         return y + 20;
+    }
+
+    private static List<string> WrapLines(Font font, string text, float width, int fontSize)
+    {
+        var lines = new List<string>();
+        if (string.IsNullOrEmpty(text)) return lines;
+        string line = "";
+        foreach (string word in text.Split(' '))
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fontSize).X > width && line.Length > 0)
+            {
+                lines.Add(line);
+                line = word;
+            }
+            else
+            {
+                line = cand;
+            }
+        }
+        if (line.Length > 0) lines.Add(line);
+        return lines;
+    }
+
+    /// <summary>Всплывающая подсказка у курсора/ноды: название, тип, описание и статус.</summary>
+    private void DrawTooltip(Font font, Vector2 view)
+    {
+        if (_hoverId == null || !PassiveTreeDefinition.Exists(_hoverId)) return;
+        TreeNodeDef def = PassiveTreeDefinition.Get(_hoverId);
+        PassiveTreeState tree = _game.Tree;
+        bool alloc = tree.IsAllocated(def.Id);
+        Color branch = BranchColor(def);
+
+        string kind = def.Kind switch
+        {
+            TreeNodeKind.Center => "Центр",
+            TreeNodeKind.Small => "Малая нода · +1 к стату ветки",
+            TreeNodeKind.Medium => "Средняя нода ветки",
+            TreeNodeKind.Final => "Финал ветки · активная способность (R)",
+            TreeNodeKind.IntersectionSmall => "Пересечение · малая нода · +1 к двум статам",
+            TreeNodeKind.IntersectionMedium => "Пересечение · капстоун",
+            _ => "",
+        };
+        string status;
+        Color statusCol;
+        if (def.Id == PassiveTreeDefinition.CenterId)
+        {
+            status = "Открыто всегда";
+            statusCol = Palette.Hex("#c8b680");
+        }
+        else if (alloc)
+        {
+            status = "Взято  ·  ПКМ — вернуть";
+            statusCol = Palette.Hex("#8fd88f");
+        }
+        else
+        {
+            string reason = tree.GetBlockReason(def.Id);
+            status = reason == null ? "Доступно  ·  ЛКМ — взять (1 очко)" : reason;
+            statusCol = reason == null ? Palette.Hex("#8fd88f") : Palette.Hex("#e7a35a");
+        }
+
+        const float tipW = 320f;
+        const float padX = 14f;
+        List<string> lines = WrapLines(font, def.Description, tipW - padX * 2f, 12);
+        float height = 14f + 18f + 15f + 8f + lines.Count * 16f + 10f + 16f + 10f;
+
+        Vector2 anchor = _debugHoverLock != null
+            ? NodePos(def, _zoom) + new Vector2(26f, 14f)
+            : _lastMousePos;
+        Vector2 pos = anchor + new Vector2(18f, 18f);
+        pos.X = Mathf.Clamp(pos.X, 8f, PanelX - tipW - 10f);
+        pos.Y = Mathf.Clamp(pos.Y, 8f, view.Y - height - 8f);
+        Rect2 rect = new(pos.X, pos.Y, tipW, height);
+
+        DrawRect(rect.Grow(2f), new Color(0f, 0f, 0f, 0.4f));
+        DrawRect(rect, new Color(0.055f, 0.065f, 0.09f, 0.98f));
+        DrawRect(rect, new Color(0.55f, 0.6f, 0.7f, 0.5f), false, 1.2f);
+
+        float tx = pos.X + padX;
+        float ty = pos.Y + 14f + 12f;
+        DrawString(font, new Vector2(tx, ty), def.Name, HorizontalAlignment.Left, tipW - padX * 2f, 15, alloc ? branch.Lerp(Colors.White, 0.5f) : Palette.Hex("#f0ead9"));
+        ty += 17f;
+        DrawString(font, new Vector2(tx, ty), kind, HorizontalAlignment.Left, tipW - padX * 2f, 11, Palette.Hex("#9aa6bb"));
+        ty += 8f;
+        foreach (string line in lines)
+        {
+            ty += 16f;
+            DrawString(font, new Vector2(tx, ty), line, HorizontalAlignment.Left, tipW - padX * 2f, 12, Palette.Hex("#d3d9e4"));
+        }
+        ty += 22f;
+        DrawString(font, new Vector2(tx, ty), status, HorizontalAlignment.Left, tipW - padX * 2f, 11, statusCol);
     }
 
     private float DrawWrapped(Font font, string text, float x, float y, float width, int fontSize, Color color, float lineHeight)

@@ -86,16 +86,16 @@ public partial class Projectile : Node3D
                 break;
             }
             case "fire_bolt":
-                Palette.Sphere(0.17f, Palette.Hex("#ff8a3d"), Vector3.Zero, true, this);
-                Palette.Sphere(0.09f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
+                Palette.Sphere(0.27f, Palette.Hex("#ff8a3d"), Vector3.Zero, true, this);
+                Palette.Sphere(0.15f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
                 break;
             case "spirit_bolt":
-                Palette.Sphere(0.16f, Palette.Hex("#6fe3d0"), Vector3.Zero, true, this);
-                Palette.Sphere(0.08f, Palette.Hex("#e6fff9"), Vector3.Zero, true, this);
+                Palette.Sphere(0.25f, Palette.Hex("#6fe3d0"), Vector3.Zero, true, this);
+                Palette.Sphere(0.13f, Palette.Hex("#e6fff9"), Vector3.Zero, true, this);
                 break;
             case "fire_rune":
-                Palette.Sphere(0.24f, Palette.Hex("#ff7a2f"), Vector3.Zero, true, this);
-                Palette.Sphere(0.12f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
+                Palette.Sphere(0.32f, Palette.Hex("#ff7a2f"), Vector3.Zero, true, this);
+                Palette.Sphere(0.17f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
                 break;
             case "enemy_magic":
                 Palette.Sphere(0.2f, Palette.Hex("#b070ff"), Vector3.Zero, true, this);
@@ -138,9 +138,10 @@ public partial class Projectile : Node3D
             foreach (Enemy e in _game.Enemies)
             {
                 if (e == null || !e.IsAlive) continue;
-                Vector3 d = e.GlobalPosition - p2;
+                Vector3 center = e.GlobalPosition + new Vector3(0, 1.0f, 0);
+                Vector3 d = center - p2;
                 Vector2 flat = new(d.X, d.Z);
-                if (flat.Length() <= _spec.Radius + 0.5f && Mathf.Abs(d.Y - 1.0f) < 2.2f)
+                if (flat.Length() <= _spec.Radius + 0.55f && Mathf.Abs(d.Y) <= 1.3f)
                 {
                     OnHitEnemy(e);
                     return;
@@ -186,6 +187,7 @@ public partial class Projectile : Node3D
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
+            if (Mathf.Abs(e.GlobalPosition.Y - _spec.TargetPoint.Y) > 2.4f) continue;
             Vector3 d = e.GlobalPosition - _spec.TargetPoint;
             d.Y = 0;
             if (d.Length() <= _spec.ExplosionRadius + 0.3f)

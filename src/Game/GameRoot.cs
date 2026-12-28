@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -102,7 +103,11 @@ public partial class GameRoot : Node
             EnterForest();
             if (Player != null)
             {
-                Player.DebugTeleport(new Vector3(-13.2f, 0.15f, -18f), 1.724f, -0.17f);
+                // Ставим тролля на помост лагеря дровосеков: враги с земли должны подняться по пандусам.
+                CampDef camp = ForestLayout.Camps[0];
+                Vector3 deckPos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.4f, 2.85f, -3.2f));
+                float faceYard = Mathf.Atan2(-Mathf.Sin(camp.Yaw), -Mathf.Cos(camp.Yaw));
+                Player.DebugTeleport(deckPos, faceYard, -0.17f);
             }
         }
     }
@@ -113,14 +118,27 @@ public partial class GameRoot : Node
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
-            if (_smokeTimer >= 4.0f)
+            if (_smokeTimer >= 9.0f)
             {
-                int alive = 0;
-                foreach (Enemy e in Enemies) if (e != null && e.IsAlive) alive++;
-                string pos = Player != null ? Player.GlobalPosition.ToString() : "in cave";
+                int alive = 0, elevated = 0, initialElevated = 0;
+                foreach (Enemy e in Enemies)
+                {
+                    if (e == null || !e.IsAlive) continue;
+                    alive++;
+                    if (e.GlobalPosition.Y > 1.3f) elevated++;
+                }
+                foreach (CampDef camp in ForestLayout.Camps)
+                {
+                    foreach (CampSpawn spawn in camp.Spawns)
+                    {
+                        if (spawn.OffsetY > 1f) initialElevated++;
+                    }
+                }
+                float py = Player != null ? Player.GlobalPosition.Y : -1f;
                 float hp = Player != null ? (float)Player.Health : -1f;
-                GD.Print($"[smoke] forest ok: alive enemies={alive}, player hp={hp:0}, player={pos}, screen={Screen}");
-                GetTree().Quit(0);
+                bool ok = alive == ForestLayout.TotalEnemies && elevated > initialElevated && py > 2.0f && hp > 0f;
+                GD.Print($"[smoke] forest ok={ok}: enemies alive={alive}, on upper level={elevated} (climbed by AI: {elevated - initialElevated}), player hp={hp:0}, player y={py:0.00}");
+                GetTree().Quit(ok ? 0 : 1);
             }
             return;
         }
@@ -337,9 +355,9 @@ public partial class GameRoot : Node
     private void SpawnForestEnemies()
     {
         _nextEnemySeed = 1;
-        foreach (var (campId, x, z, spawn) in ForestLayout.EnumerateSpawns())
+        foreach (var (campId, x, y, z, spawn) in ForestLayout.EnumerateSpawns3D())
         {
-            AddEnemy(campId, spawn.ArchetypeId, new Vector3(x, 0.1f, z));
+            AddEnemy(campId, spawn.ArchetypeId, new Vector3(x, y + 0.05f, z));
         }
     }
 

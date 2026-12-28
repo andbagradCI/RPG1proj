@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Godot;
 
 namespace Rpg1.Core;
 
 public sealed class CampSpawn
 {
     public string ArchetypeId { get; init; }
+    /// <summary>Локальные координаты относительно центра лагеря (X — вбок, Z — к воротам, Y — высота над землёй).</summary>
     public float OffsetX { get; init; }
+    public float OffsetY { get; init; }
     public float OffsetZ { get; init; }
 }
 
@@ -17,115 +20,216 @@ public sealed class CampDef
     public string Name { get; init; }
     public float X { get; init; }
     public float Z { get; init; }
+    /// <summary>Поворот лагеря вокруг Y: локальная ось +Z смотрит в сторону ворот (к развилке троп).</summary>
+    public float Yaw { get; internal set; }
     public CampSpawn[] Spawns { get; init; }
     public int XpReward => Spawns.Sum(s => EnemyArchetypes.Get(s.ArchetypeId).XpReward);
 }
 
+public readonly struct CampRamp
+{
+    public Vector3 Top { get; }
+    public Vector3 Bottom { get; }
+    public CampRamp(Vector3 top, Vector3 bottom)
+    {
+        Top = top;
+        Bottom = bottom;
+    }
+}
+
 /// <summary>
-/// География леса: большая зона, горы с севера, запада и востока (в северной — логово тролля),
-/// река с юга (непроходима), за рекой — недостижимый лес. 5 лагерей людей.
+/// География леса: большая зона (примерно втрое больше по площади), горы с севера, запада и востока
+/// (в северной — логово тролля), река с юга (непроходима), за рекой — недостижимый лес.
+/// 5 укреплённых лагерей людей с двухуровневой архитектурой (земля + помост/мостки/площадки на высоте 2.6 м).
 /// Ось X — восток (+), ось Z — юг (+); север — это -Z.
 /// </summary>
 public static class ForestLayout
 {
     // Игровая зона леса (прямоугольник, ограниченный горами и берегом реки).
-    public const float MinX = -48f;
-    public const float MaxX = 48f;
-    public const float MinZ = -42f;
-    public const float MaxZ = 43f;
+    public const float MinX = -82f;
+    public const float MaxX = 82f;
+    public const float MinZ = -72f;
+    public const float MaxZ = 73f;
+
+    // Развилка троп, к которой обращены ворота лагерей.
+    public const float HubX = 0f;
+    public const float HubZ = -40f;
 
     // Логово тролля в северной горе; старт — перед входом, лицом на юг (в лес).
     public const float CaveMouthX = 0f;
-    public const float CaveMouthZ = -45.5f;
+    public const float CaveMouthZ = -76.5f;
     public const float SpawnX = 0f;
-    public const float SpawnZ = -38.5f;
+    public const float SpawnZ = -66.5f;
     public const float ExitX = 0f;
-    public const float ExitZ = -40.5f;
+    public const float ExitZ = -68.5f;
     public const float ExitInteractRadius = 3.5f;
     public const float SpawnYaw = MathF.PI;
 
     // Река на юге: непроходимая полоса, за ней — недостижимый лес.
-    public const float RiverCenterZ = 48f;
-    public const float RiverHalfWidth = 4.5f; // вода: Z от 43.5 до 52.5
+    public const float RiverCenterZ = 78.5f;
+    public const float RiverHalfWidth = 4.5f; // вода: Z от 74.0 до 83.0
     public const float RiverNorthBankZ = RiverCenterZ - RiverHalfWidth;
     public const float RiverSouthBankZ = RiverCenterZ + RiverHalfWidth;
-    public const float BackdropForestMinZ = 56f;
-    public const float BackdropForestMaxZ = 84f;
+    public const float BackdropForestMinZ = 87f;
+    public const float BackdropForestMaxZ = 118f;
 
     // Внешние границы мира (для снарядов и фона).
-    public const float WorldMinX = -68f;
-    public const float WorldMaxX = 68f;
+    public const float WorldMinX = -100f;
+    public const float WorldMaxX = 100f;
 
+    // ===== Архитектура лагерей (локальные координаты, +Z — к воротам, -Z — в глубину, к помосту) =====
+    public const float PalisadeRadius = 17.4f;
+    public const float DeckTopY = 2.6f;
+    public const float DeckHalfWidth = 8f;
+    public const float DeckMinZ = -10.5f;
+    public const float DeckMaxZ = -1.5f;
+    public const float RampCenterX = 5.5f;
+    public const float RampHalfWidth = 1.4f;
+    public const float RampTopZ = -1.5f;
+    public const float RampBottomZ = 3.1f;
+    public const float SidePlatformInnerX = 11.4f;
+    public const float SidePlatformOuterX = 14.8f;
+    public const float SidePlatformMinZ = -7.3f;
+    public const float SidePlatformMaxZ = -3.9f;
+    public const float BridgeCenterZ = -5.6f;
+    public const float BridgeHalfWidth = 1.0f;
+    // Большой командный шатёр на помосте (коллизия).
+    public const float TentHalfWidth = 3.2f;
+    public const float TentMinZ = -10.2f;
+    public const float TentMaxZ = -5.8f;
+
+    // Все координаты лагерей — локальные; разносятся так, чтобы крепости не налезали друг на друга.
     public static readonly CampDef[] Camps =
     {
         new()
         {
-            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -26f, Z = -16f,
+            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -44f, Z = -34f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -2.4f, OffsetZ = 0.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.4f, OffsetZ = -1.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.2f, OffsetZ = 2.6f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.6f, OffsetZ = 0.0f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -2.6f, OffsetZ = 3.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 2.2f, OffsetZ = 2.0f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.0f, OffsetZ = 6.4f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 0.0f, OffsetY = 2.7f, OffsetZ = -3.6f },
             },
         },
         new()
         {
-            Id = "shield_picket", Name = "Пикет латников", X = 25f, Z = -13f,
+            Id = "shield_picket", Name = "Пикет латников", X = 42f, Z = -32f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.2f, OffsetZ = 0.4f },
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = 1.8f, OffsetZ = -1.4f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 0.4f, OffsetZ = 2.6f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.4f, OffsetZ = 4.6f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = 2.6f, OffsetZ = 3.0f },
+                new CampSpawn { ArchetypeId = "spearman", OffsetX = 0.6f, OffsetZ = 6.8f },
             },
         },
         new()
         {
-            Id = "archer_post", Name = "Лучный пост", X = 30f, Z = 17f,
+            Id = "archer_post", Name = "Лучный пост", X = 52f, Z = 38f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "archer", OffsetX = -2.6f, OffsetZ = 1.2f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 2.4f, OffsetZ = 0.4f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 0.0f, OffsetZ = -2.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.6f, OffsetZ = 2.4f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = -13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.8f, OffsetZ = 2.4f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.6f, OffsetZ = 5.6f },
             },
         },
         new()
         {
-            Id = "net_ambush", Name = "Сеточная засада", X = -28f, Z = 19f,
+            Id = "net_ambush", Name = "Сеточная засада", X = -46f, Z = 40f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.2f, OffsetZ = 0.6f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 1.9f, OffsetZ = -0.8f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -0.6f, OffsetZ = -2.4f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.6f, OffsetZ = 2.6f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.6f, OffsetZ = 3.2f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = 2.4f, OffsetZ = 2.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -1.0f, OffsetZ = 6.4f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.8f, OffsetZ = 7.0f },
             },
         },
         new()
         {
-            Id = "palisade", Name = "Частокол", X = 0f, Z = 6f,
+            Id = "palisade", Name = "Частокол", X = 0f, Z = 8f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.0f, OffsetZ = 1.4f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 2.1f, OffsetZ = 1.3f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = -1.6f, OffsetZ = -2.2f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 1.7f, OffsetZ = -2.4f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 3.0f, OffsetZ = 0.4f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -0.6f, OffsetZ = 2.8f },
+                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -4.6f, OffsetY = 2.7f, OffsetZ = -3.6f },
+                new CampSpawn { ArchetypeId = "spearman", OffsetX = 2.4f, OffsetZ = 3.0f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 0.0f, OffsetY = 2.7f, OffsetZ = -3.4f },
+                new CampSpawn { ArchetypeId = "archer", OffsetX = 13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
+                new CampSpawn { ArchetypeId = "netter", OffsetX = 3.2f, OffsetZ = 1.6f },
+                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -1.2f, OffsetZ = 6.2f },
             },
         },
     };
+
+    static ForestLayout()
+    {
+        foreach (CampDef camp in Camps)
+        {
+            camp.Yaw = MathF.Atan2(HubX - camp.X, HubZ - camp.Z);
+        }
+    }
 
     public static int TotalEnemies => Camps.Sum(c => c.Spawns.Length);
 
     public static int TotalXp => Camps.Sum(c => c.XpReward);
 
+    public static CampDef GetCamp(string id) => Camps.First(c => c.Id == id);
+
+    public static Vector3 CampLocalToWorld(CampDef camp, Vector3 local)
+    {
+        float cos = MathF.Cos(camp.Yaw);
+        float sin = MathF.Sin(camp.Yaw);
+        return new Vector3(
+            camp.X + cos * local.X + sin * local.Z,
+            local.Y,
+            camp.Z - sin * local.X + cos * local.Z);
+    }
+
+    public static Vector3 CampLocalToWorld(string campId, float lx, float ly, float lz)
+    {
+        return CampLocalToWorld(GetCamp(campId), new Vector3(lx, ly, lz));
+    }
+
+    public static Vector3 WorldToCampLocal(CampDef camp, Vector3 world)
+    {
+        float cos = MathF.Cos(camp.Yaw);
+        float sin = MathF.Sin(camp.Yaw);
+        float dx = world.X - camp.X;
+        float dz = world.Z - camp.Z;
+        return new Vector3(cos * dx - sin * dz, world.Y, sin * dx + cos * dz);
+    }
+
+    /// <summary>Два пандуса, соединяющие землю с помостом (в мировых координатах).</summary>
+    public static CampRamp[] GetCampRamps(CampDef camp)
+    {
+        var ramps = new CampRamp[2];
+        float[] xs = { -RampCenterX, RampCenterX };
+        for (int i = 0; i < 2; i++)
+        {
+            Vector3 top = CampLocalToWorld(camp, new Vector3(xs[i], DeckTopY, RampTopZ));
+            Vector3 bottom = CampLocalToWorld(camp, new Vector3(xs[i], 0f, RampBottomZ));
+            ramps[i] = new CampRamp(top, bottom);
+        }
+        return ramps;
+    }
+
+    /// <summary>Мировые позиции врагов (X, Z) — для карты, проверок и совместимости.</summary>
     public static IEnumerable<(string campId, float x, float z, CampSpawn spawn)> EnumerateSpawns()
     {
-        foreach (var camp in Camps)
+        foreach (var entry in EnumerateSpawns3D())
         {
-            foreach (var spawn in camp.Spawns)
-                yield return (camp.Id, camp.X + spawn.OffsetX, camp.Z + spawn.OffsetZ, spawn);
+            yield return (entry.campId, entry.x, entry.z, entry.spawn);
+        }
+    }
+
+    /// <summary>Мировые позиции врагов с высотой (Y = 0 — земля, 2.7 — помост/площадка).</summary>
+    public static IEnumerable<(string campId, float x, float y, float z, CampSpawn spawn)> EnumerateSpawns3D()
+    {
+        foreach (CampDef camp in Camps)
+        {
+            foreach (CampSpawn spawn in camp.Spawns)
+            {
+                Vector3 w = CampLocalToWorld(camp, new Vector3(spawn.OffsetX, spawn.OffsetY, spawn.OffsetZ));
+                yield return (camp.Id, w.X, w.Y, w.Z, spawn);
+            }
         }
     }
 

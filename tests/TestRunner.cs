@@ -95,6 +95,7 @@ public partial class TestRunner : Node
         Run("ForestLayout.GeometryAndBounds", ForestLayout_GeometryAndBounds);
         Run("ForestLayout.SpawnsInsidePlayable", ForestLayout_SpawnsInsidePlayable);
         Run("ForestLayout.ClampPlayable", ForestLayout_ClampPlayable);
+        Run("ForestLayout.FortArchitectureAndSpacing", ForestLayout_FortArchitectureAndSpacing);
 
         // 9. AbilityDefs
         Run("AbilityDefs.AllValidAndUnique", AbilityDefs_AllValidAndUnique);
@@ -2094,6 +2095,65 @@ public partial class TestRunner : Node
         AssertFalse(ForestLayout.IsInsidePlayable(ForestLayout.MaxX - 1f, 0f, margin), "margin сужает справа");
         AssertFalse(ForestLayout.IsInsidePlayable(0f, ForestLayout.MinZ + 1f, margin), "margin сужает сверху");
         AssertFalse(ForestLayout.IsInsidePlayable(0f, ForestLayout.MaxZ - 1f, margin), "margin сужает снизу");
+    }
+
+    private static void ForestLayout_FortArchitectureAndSpacing()
+    {
+        // Площадь зоны примерно втрое больше прежней (96×85).
+        float area = (ForestLayout.MaxX - ForestLayout.MinX) * (ForestLayout.MaxZ - ForestLayout.MinZ);
+        AssertTrue(area >= 96f * 85f * 2.7f, $"площадь зоны ~x3: {area:0}");
+
+        // Лагеря-крепости не налезают друг на друга: между центрами больше двух радиусов частокола с запасом.
+        for (int i = 0; i < ForestLayout.Camps.Length; i++)
+        {
+            for (int j = i + 1; j < ForestLayout.Camps.Length; j++)
+            {
+                float dx = ForestLayout.Camps[i].X - ForestLayout.Camps[j].X;
+                float dz = ForestLayout.Camps[i].Z - ForestLayout.Camps[j].Z;
+                float dist = MathF.Sqrt(dx * dx + dz * dz);
+                AssertTrue(dist > ForestLayout.PalisadeRadius * 2f + 10f,
+                    $"лагеря {i} и {j} разнесены: {dist:0.0} м");
+            }
+        }
+
+        // У каждого лагеря два пандуса; верх на высоте помоста, низ на земле; ворота смотрят на развилку.
+        foreach (var camp in ForestLayout.Camps)
+        {
+            Vector3 hubDir = new(ForestLayout.HubX - camp.X, 0f, ForestLayout.HubZ - camp.Z);
+            hubDir = hubDir.Normalized();
+            Vector3 localFwd = new(MathF.Sin(camp.Yaw), 0f, MathF.Cos(camp.Yaw));
+            AssertNear(localFwd.Dot(hubDir), 1f, $"{camp.Id}: локальная +Z смотрит на развилку", 1e-4);
+
+            var ramps = ForestLayout.GetCampRamps(camp);
+            AssertEqual(ramps.Length, 2, $"{camp.Id}: два пандуса");
+            foreach (var ramp in ramps)
+            {
+                var top = ForestLayout.WorldToCampLocal(camp, ramp.Top);
+                var bottom = ForestLayout.WorldToCampLocal(camp, ramp.Bottom);
+                AssertNear(top.Y, ForestLayout.DeckTopY, $"{camp.Id}: верх пандуса на высоте помоста", 1e-3);
+                AssertNear(bottom.Y, 0f, $"{camp.Id}: низ пандуса на земле", 1e-3);
+                AssertNear(top.Z, ForestLayout.RampTopZ, $"{camp.Id}: верх у края помоста", 1e-3);
+                AssertNear(bottom.Z, ForestLayout.RampBottomZ, $"{camp.Id}: низ перед помостом", 1e-3);
+                AssertNear(MathF.Abs(top.X), ForestLayout.RampCenterX, $"{camp.Id}: пандус по центру ответвления", 1e-3);
+            }
+        }
+
+        // Часть врагов изначально стоит на верхнем уровне (помост/площадки).
+        int elevated = 0;
+        foreach (var camp in ForestLayout.Camps)
+            foreach (var spawn in camp.Spawns)
+                if (spawn.OffsetY > 1f) elevated++;
+        AssertEqual(elevated, 6, "врагов на верхнем уровне при спавне");
+
+        var spawns2d = ForestLayout.EnumerateSpawns().ToList();
+        var spawns3d = ForestLayout.EnumerateSpawns3D().ToList();
+        AssertEqual(spawns3d.Count, 21, "EnumerateSpawns3D: 21");
+        for (int i = 0; i < spawns3d.Count; i++)
+        {
+            AssertNear(spawns3d[i].x, spawns2d[i].x, $"спавн {i}: x совпадает с 2D-вариантом", 1e-3);
+            AssertNear(spawns3d[i].z, spawns2d[i].z, $"спавн {i}: z совпадает с 2D-вариантом", 1e-3);
+            AssertNear(spawns3d[i].y, spawns3d[i].spawn.OffsetY, $"спавн {i}: высота = OffsetY", 1e-3);
+        }
     }
 
     // ---------- 9. AbilityDefs ----------

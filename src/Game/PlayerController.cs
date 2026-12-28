@@ -137,6 +137,8 @@ public partial class PlayerController : CharacterBody3D
             Position = new Vector3(0, 1.0f, 0),
         };
         AddChild(shape);
+        FloorSnapLength = 0.45f;
+        FloorMaxAngle = Mathf.DegToRad(47f);
 
         _model = new Node3D();
         AddChild(_model);
@@ -513,6 +515,7 @@ public partial class PlayerController : CharacterBody3D
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
+            if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 1.8f) continue;
             Vector3 to = e.GlobalPosition - GlobalPosition;
             to.Y = 0;
             float dist = to.Length();
@@ -782,15 +785,14 @@ public partial class PlayerController : CharacterBody3D
     {
         Vector3 dir = AimDirectionFlat();
         Vector3 origin = GlobalPosition + new Vector3(0, 1.35f, 0) + dir * 0.8f;
+        // Если цель захвачена — целимся в неё объёмно (в т.ч. на помост или с помоста вниз).
+        Vector3 aim = LockTarget != null && LockTarget.IsAlive
+            ? LockTarget.GlobalPosition + new Vector3(0, 1.1f, 0)
+            : origin + dir * 5f;
+        Vector3 velocity = (aim - origin).Normalized() * (float)def.ProjectileSpeed;
         double dmg = ComputeSpellDamage(def.BaseDamage);
-        if (id == "fire_bolt")
-        {
-            _game.SpawnProjectile(ProjectileSpec.Player("fire_bolt", origin, dir * (float)def.ProjectileSpeed, dmg, AttackDirection.Thrust));
-        }
-        else
-        {
-            _game.SpawnProjectile(ProjectileSpec.Player("spirit_bolt", origin, dir * (float)def.ProjectileSpeed, dmg, AttackDirection.Thrust));
-        }
+        string kind = id == "fire_bolt" ? "fire_bolt" : "spirit_bolt";
+        _game.SpawnProjectile(ProjectileSpec.Player(kind, origin, velocity, dmg, AttackDirection.Thrust));
         _game.Hud.PushMessage(def.Name + "!", Palette.Hex(def.ColorHex), 0.8f);
     }
 
@@ -802,6 +804,7 @@ public partial class PlayerController : CharacterBody3D
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
+            if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 1.8f) continue;
             Vector3 to = e.GlobalPosition - GlobalPosition;
             to.Y = 0;
             float dist = to.Length();
@@ -844,6 +847,7 @@ public partial class PlayerController : CharacterBody3D
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
+            if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
             Vector3 d = e.GlobalPosition - center;
             d.Y = 0;
             if (d.Length() <= 4.5f + 0.3f)
@@ -862,13 +866,15 @@ public partial class PlayerController : CharacterBody3D
         if (LockTarget != null && LockTarget.IsAlive)
         {
             Vector3 d = LockTarget.GlobalPosition - GlobalPosition;
+            float dy = d.Y;
             d.Y = 0;
             float dist = d.Length();
             if (dist > 0.1f) target = GlobalPosition + d / dist * Mathf.Min(8f, dist);
+            target.Y = GlobalPosition.Y + dy;
         }
         ClampPointToZone(ref target);
         _leapStart = GlobalPosition;
-        _leapTarget = new Vector3(target.X, 0f, target.Z);
+        _leapTarget = target;
         _leapTimer = 0f;
         _state = PlayerState.Leap;
         _invulnTimer = 0.2f;
@@ -880,7 +886,6 @@ public partial class PlayerController : CharacterBody3D
         var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 1.2f);
         p.X = cx;
         p.Z = cz;
-        p.Y = 0f;
     }
 
     private void TickLeap(float dt)
@@ -889,7 +894,7 @@ public partial class PlayerController : CharacterBody3D
         float k = Mathf.Clamp(_leapTimer / _leapDuration, 0f, 1f);
         float ease = k * k * (3f - 2f * k);
         Vector3 flat = _leapStart.Lerp(_leapTarget, ease);
-        flat.Y = _leapStart.Y * (1f - ease) + Mathf.Sin(k * Mathf.Pi) * 2.0f;
+        flat.Y = _leapStart.Y * (1f - ease) + _leapTarget.Y * ease + Mathf.Sin(k * Mathf.Pi) * 2.0f;
         GlobalPosition = flat;
         if (k > 0.15f && k < 0.9f) _postDodgeTimer = (float)Balance.PostDodgeWindow;
         if (k >= 1f)
@@ -903,6 +908,7 @@ public partial class PlayerController : CharacterBody3D
             foreach (Enemy e in _game.Enemies)
             {
                 if (e == null || !e.IsAlive) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - _leapTarget.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - _leapTarget;
                 d.Y = 0;
                 if (d.Length() <= 3.0f + 0.3f)
@@ -925,6 +931,7 @@ public partial class PlayerController : CharacterBody3D
             foreach (Enemy e in _game.Enemies)
             {
                 if (e == null || !e.IsAlive) continue;
+                if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - GlobalPosition;
                 d.Y = 0;
                 if (d.Length() <= 3.0f + 0.3f)
