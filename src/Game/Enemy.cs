@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Godot;
 using Rpg1.Core;
 
@@ -20,7 +21,16 @@ public partial class Enemy : CharacterBody3D
     public EnemyArchetypeDef Def { get; private set; }
     public string CampId { get; private set; }
     public double Health { get; private set; }
-    public double MaxHealth => Def.MaxHealth;
+    public double MaxHealth => _captainMaxHealth > 0 ? _captainMaxHealth : Def.MaxHealth;
+    /// <summary>Ключ обычного спавна (для возрождения по дням); -1 у капитанов и свиты.</summary>
+    public int SpawnKey { get; private set; } = -1;
+    /// <summary>Капитан Nemesis, если этот враг — капитан (иначе null).</summary>
+    public CaptainState Captain => _captain;
+    public bool IsCaptain => _captain != null;
+    public bool IsRetreating => _retreating;
+    public bool IsBodyguard => _leader != null;
+    public Enemy Leader => _leader;
+    public string DisplayName => _captain != null ? _captain.Name : (string.IsNullOrEmpty(Def.ShortName) ? Def.Name : Def.ShortName);
     public double Stamina { get; private set; } = 100;
     public double MaxStamina => 100;
     public EnemyState State => _state;
@@ -35,7 +45,7 @@ public partial class Enemy : CharacterBody3D
     public bool IsBurning => _burnTimer > 0f;
     public bool IsSlowed => _slowTimer > 0f;
     public bool IsAggro => _aggro;
-    public string CurrentActionRu => _state switch
+    public string CurrentActionRu => _retreating ? "Отступает" : (_captain != null && _captainActionRu.Length > 0 ? _captainActionRu : _state switch
     {
         EnemyState.Windup => _windupIsNet ? "Готовит сеть" : (_windupIsRanged ? "Натягивает лук" : "Замах"),
         EnemyState.Recover => "Открыт",
@@ -44,7 +54,7 @@ public partial class Enemy : CharacterBody3D
         EnemyState.Chase => "Преследует",
         EnemyState.Idle => "Спокоен",
         _ => "Мёртв",
-    };
+    });
 
     private GameRoot _game;
     private CampDef _camp;
@@ -87,9 +97,9 @@ public partial class Enemy : CharacterBody3D
     {
         _game = game;
         Def = def;
-        CampId = campId;
-        _camp = ForestLayout.GetCamp(campId);
-        _ramps = ForestLayout.GetCampRamps(_camp);
+        CampId = campId ?? "";
+        _camp = string.IsNullOrEmpty(CampId) || !ForestLayout.Camps.Any(c => c.Id == CampId) ? null : ForestLayout.GetCamp(CampId);
+        _ramps = _camp != null ? ForestLayout.GetCampRamps(_camp) : Array.Empty<CampRamp>();
         _home = home;
         Health = def.MaxHealth;
         Stamina = 100;
@@ -100,6 +110,8 @@ public partial class Enemy : CharacterBody3D
         _netCd = 1.0f + _rng.Randf() * 1.0f;
         Position = home;
     }
+
+    public void SetSpawnKey(int key) => SpawnKey = key;
 
     public override void _Ready()
     {
@@ -225,6 +237,11 @@ public partial class Enemy : CharacterBody3D
 
     private void BuildModel()
     {
+        if (_captain != null)
+        {
+            BuildCaptainModel();
+            return;
+        }
         Color cloth = Palette.Hex(Def.ColorHex);
         Color skin = Palette.Hex("#d6a982");
         Color dark = Palette.Hex("#3a3a40");
@@ -282,6 +299,18 @@ public partial class Enemy : CharacterBody3D
                 Palette.Box(new Vector3(0.45f, 0.5f, 0.3f), Palette.Hex("#cfd4de"), new Vector3(-0.58f, 1.25f, -0.28f), false, _model);
                 Palette.Box(new Vector3(0.25f, 0.25f, 0.35f), Palette.Hex("#8f96a6"), new Vector3(-0.66f, 1.25f, -0.36f), false, _model);
                 break;
+            case "acolyte":
+                Palette.Cylinder(0.3f, 0.36f, 0.42f, Palette.Hex("#4a3d78"), new Vector3(0, 2.18f, 0.02f), 8, false, _model);
+                Palette.Cylinder(0.32f, 0.46f, 0.95f, Palette.Hex("#3f3568"), new Vector3(0, 0.55f, 0), 8, false, _model);
+                Palette.Box(new Vector3(0.07f, 0.07f, 2.2f), Palette.Hex("#6d5a3a"), new Vector3(0, -0.25f, -0.95f), false, _weaponPivot);
+                Palette.Sphere(0.17f, Palette.Hex("#b070ff"), new Vector3(0, -0.25f, -2.08f), true, _weaponPivot);
+                break;
+            case "fanatic":
+                Palette.Cylinder(0.3f, 0.35f, 0.3f, Palette.Hex("#a8852f"), new Vector3(0, 2.15f, 0.02f), 8, false, _model);
+                Palette.Cylinder(0.25f, 0.36f, 0.62f, Palette.Hex("#d8c48e"), new Vector3(0, 0.42f, 0), 8, false, _model);
+                Palette.Box(new Vector3(0.09f, 0.09f, 1.05f), Palette.Hex("#e6d49a"), new Vector3(0, -0.35f, -0.6f), false, _weaponPivot);
+                Palette.Box(new Vector3(0.34f, 0.1f, 0.08f), Palette.Hex("#c9a64a"), new Vector3(0, -0.35f, -0.08f), false, _weaponPivot);
+                break;
         }
     }
 
@@ -289,12 +318,14 @@ public partial class Enemy : CharacterBody3D
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
-        if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen) return;
+        if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen || _game.IsDialogueOpen) return;
 
         _attackCd = Mathf.Max(0f, _attackCd - dt);
         _netCd = Mathf.Max(0f, _netCd - dt);
         _markTimer = Mathf.Max(0f, _markTimer - dt);
         _slowTimer = Mathf.Max(0f, _slowTimer - dt);
+        if (_hasteTimer > 0f) _hasteTimer = Mathf.Max(0f, _hasteTimer - dt);
+        if (_damageBuffTimer > 0f) _damageBuffTimer = Mathf.Max(0f, _damageBuffTimer - dt);
 
         if (_state == EnemyState.Dead)
         {
@@ -305,15 +336,43 @@ public partial class Enemy : CharacterBody3D
         if (_burnTimer > 0f)
         {
             _burnTimer -= dt;
-            Health -= _burnDps * dt;
-            if (Health <= 0)
+            if (_captain != null)
             {
-                Die();
-                return;
+                if (!CaptainRules.IgnoresBurn(_captain))
+                {
+                    double burn = _burnDps * dt;
+                    Health -= burn;
+                    RecordCaptainDamage("burn", burn);
+                    if (Health <= 0)
+                    {
+                        CaptainOnLethal("burn", "burn");
+                        return;
+                    }
+                }
+                else
+                {
+                    _burnTimer = 0f;
+                }
+            }
+            else
+            {
+                Health -= _burnDps * dt;
+                if (Health <= 0)
+                {
+                    Die();
+                    return;
+                }
             }
         }
 
         GravityAndSlide(Vector3.Zero, dt, false);
+
+        if (_captain != null)
+        {
+            TickCaptain(dt);
+            UpdateVisual(dt);
+            return;
+        }
 
         PlayerController player = _game.Player;
         if (player == null || player.State == PlayerState.Dead)
@@ -411,7 +470,7 @@ public partial class Enemy : CharacterBody3D
         bool playerUpper = InFort(player.GlobalPosition) && player.GlobalPosition.Y > 1.3f;
         bool sameLevel = selfUpper == playerUpper;
         Vector3 chaseDir = NavigateDirection(player.GlobalPosition, dirToPlayer);
-        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f);
+        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
         Vector3 move = Vector3.Zero;
 
         if (Def.IsRanged)
@@ -551,7 +610,8 @@ public partial class Enemy : CharacterBody3D
             float speed = (float)Def.ProjectileSpeed;
             if (_windupIsRanged)
             {
-                var spec = ProjectileSpec.Enemy("arrow", origin, dir * speed, Def.Damage, AttackDirection.Thrust, 0.55f);
+                string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
+                var spec = ProjectileSpec.Enemy(kind, origin, dir * speed, Def.Damage * (_damageBuffTimer > 0f ? 1.2 : 1.0), AttackDirection.Thrust, kind == "arrow" ? 0.55f : 0.65f);
                 _game.SpawnProjectile(spec);
                 _attackCd = (float)Def.AttackCooldown;
             }
@@ -569,7 +629,7 @@ public partial class Enemy : CharacterBody3D
                 float dot = fwd.Dot(dirToPlayer);
                 if (dot > 0.25f)
                 {
-                    MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, Def.Damage, this);
+                    MeleeResolution res = player.ReceiveMeleeAttack(_pendingDir, Def.Damage * (_damageBuffTimer > 0f ? 1.2 : 1.0), this);
                     if (res.Outcome == MeleeOutcome.Parried)
                     {
                         EnterStagger((float)Balance.ParryStagger);
@@ -629,14 +689,69 @@ public partial class Enemy : CharacterBody3D
     private void EnterStagger(float duration)
     {
         if (_state == EnemyState.Dead) return;
+        if (_retreating) return;
         _aggro = true;
         _state = EnemyState.Stagger;
         _staggerTimer = Mathf.Max(_staggerTimer, duration);
     }
 
+    private void ApplyStaggerHit(double amount, string source, double mult = 1.0)
+    {
+        float st = (float)(amount * mult);
+        if (_captain != null)
+        {
+            // Капитаны крепче обычных людей: короткий флинч от ударов вдвое слабее.
+            if (source == "melee") st *= 0.5f;
+            st = CaptainRules.MitigateStagger(_captain, st, source);
+        }
+        if (st > 0f) EnterStagger(st);
+    }
+
     // ===== Получение урона =====
 
-    public MeleeResolution ReceiveMeleeAttack(AttackDirection dir, double rawDamage, double staggerMult, double guardBreakMult)
+    /// <summary>Наносит урон этому врагу (обычному или капитану) с учётом защиты/адаптаций. Возвращает фактический урон.</summary>
+    private double ApplyIncomingDamage(double raw, bool magic, string source)
+    {
+        double final;
+        if (_captain != null)
+        {
+            final = CaptainRules.MitigateDamage(_captain, raw, magic, source);
+            RecordCaptainDamage(source, final);
+        }
+        else
+        {
+            final = magic ? raw * (1.0 - Def.MagicResist) : raw;
+        }
+        // «Зеркальный щит» Магистра поглощает часть урона.
+        if (_captain != null && _shieldHp > 0f && final > 0)
+        {
+            double absorbed = Math.Min(_shieldHp, final);
+            _shieldHp -= (float)absorbed;
+            final -= absorbed;
+            if (_shieldHp <= 0.01f)
+            {
+                _shieldHp = 0f;
+                if (_shieldMsgCd <= 0f)
+                {
+                    _shieldMsgCd = 0.6f;
+                    _game.Hud.PushMessage("Зеркальный щит разбит!", Palette.Hex("#b070ff"), 0.9f);
+                }
+            }
+        }
+        if (final > 0)
+        {
+            Health -= final;
+            if (_captain != null) _lastHitTime = _captainFightTime;
+        }
+        if (Health <= 0)
+        {
+            if (_captain != null) CaptainOnLethal(source, source);
+            else Die();
+        }
+        return final;
+    }
+
+    public MeleeResolution ReceiveMeleeAttack(AttackDirection dir, double rawDamage, double staggerMult, double guardBreakMult, string source = "melee")
     {
         if (_state == EnemyState.Dead) return new MeleeResolution { Outcome = MeleeOutcome.Hit, Damage = 0 };
         _aggro = true;
@@ -655,33 +770,31 @@ public partial class Enemy : CharacterBody3D
         switch (res.Outcome)
         {
             case MeleeOutcome.Hit:
-                Health -= res.Damage;
-                if (Health <= 0)
-                {
-                    Die();
-                    return res;
-                }
-                EnterStagger((float)res.DefenderStagger * (float)staggerMult);
+            {
+                double applied = ApplyIncomingDamage(res.Damage, false, source);
+                res.Damage = applied;
+                if (_state == EnemyState.Dead || _retreating) break;
+                ApplyStaggerHit(res.DefenderStagger, source, staggerMult);
                 break;
+            }
             case MeleeOutcome.Blocked:
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 if (Stamina <= 0.001)
                 {
                     Stamina = 40;
-                    EnterStagger((float)Balance.EnemyGuardBreakStagger);
+                    ApplyStaggerHit(Balance.EnemyGuardBreakStagger, "guardbreak");
                     _game.Hud.PushMessage("Защита сломана!", Palette.Hex("#ffb347"), 0.8f);
                 }
                 break;
             case MeleeOutcome.GuardBroken:
-                Health -= res.Damage;
+            {
+                double applied = ApplyIncomingDamage(res.Damage, false, source);
+                res.Damage = applied;
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
-                if (Health <= 0)
-                {
-                    Die();
-                    return res;
-                }
-                EnterStagger((float)Balance.PlayerGuardBreakStagger * (float)staggerMult);
+                if (_state == EnemyState.Dead || _retreating) break;
+                ApplyStaggerHit(Balance.PlayerGuardBreakStagger, source, staggerMult);
                 break;
+            }
             case MeleeOutcome.Parried:
                 break;
         }
@@ -692,14 +805,9 @@ public partial class Enemy : CharacterBody3D
     {
         if (_state == EnemyState.Dead) return;
         _aggro = true;
-        double final = magic ? amount * (1.0 - Def.MagicResist) : amount;
-        Health -= final;
-        if (Health <= 0)
-        {
-            Die();
-            return;
-        }
-        if (stagger > 0f) EnterStagger(stagger);
+        double applied = ApplyIncomingDamage(amount, magic, string.IsNullOrEmpty(source) ? "unblockable" : source);
+        if (_state == EnemyState.Dead || _retreating) return;
+        if (applied > 0 && stagger > 0f) ApplyStaggerHit(stagger, source);
     }
 
     public void ReceiveSpellDamage(double amount, float stagger, string source)
@@ -707,18 +815,32 @@ public partial class Enemy : CharacterBody3D
         ReceiveUnblockableDamage(amount, stagger, true, source);
     }
 
-    public void ApplyMark(float seconds) => _markTimer = Mathf.Max(_markTimer, seconds);
+    public void ApplyMark(float seconds)
+    {
+        if (_captain != null && CaptainRules.IgnoresMark(_captain)) return;
+        _markTimer = Mathf.Max(_markTimer, seconds);
+    }
 
     public void ApplyBurn(float seconds, float dps)
     {
+        if (_captain != null && CaptainRules.IgnoresBurn(_captain)) return;
         _burnTimer = Mathf.Max(_burnTimer, seconds);
         _burnDps = dps;
     }
 
     public void ApplySlow(float multiplier, float seconds)
     {
+        if (_captain != null && CaptainRules.IgnoresSlow(_captain)) return;
         _slowMult = multiplier;
         _slowTimer = Mathf.Max(_slowTimer, seconds);
+    }
+
+    /// <summary>Благословение жреца/капитана: ускорение и усиление урона на время.</summary>
+    public void ApplyBlessing(float seconds)
+    {
+        if (_state == EnemyState.Dead) return;
+        _hasteTimer = Mathf.Max(_hasteTimer, seconds);
+        _damageBuffTimer = Mathf.Max(_damageBuffTimer, seconds);
     }
 
     public void Die()
@@ -727,6 +849,7 @@ public partial class Enemy : CharacterBody3D
         _state = EnemyState.Dead;
         _deadTimer = 0f;
         _aggro = false;
+        _retreating = false;
         Velocity = Vector3.Zero;
         if (_collider != null) _collider.SetDeferred(CollisionShape3D.PropertyName.Disabled, true);
         _game.OnEnemyKilled(this);

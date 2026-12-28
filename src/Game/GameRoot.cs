@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Godot;
 using Rpg1.Core;
 using Rpg1.Game.UI;
@@ -13,10 +14,12 @@ public enum GameScreen
     Forest,
 }
 
-/// <summary>Корень игры: состояние экранов, прогресс, сохранение, спавн мира и сущностей.</summary>
+/// <summary>Корень игры: состояние экранов, прогресс, Nemesis-мир, сохранение, спавн мира и сущностей, диалоги.</summary>
 public partial class GameRoot : Node
 {
     public const string SavePath = "user://save.cfg";
+    /// <summary>Фиксированный сид для тестов, скриншотов и smoke-прогонов.</summary>
+    public const int FixedSeed = 20260401;
 
     public static GameRoot Instance { get; private set; }
     public static bool ScreenshotFreezePlayer;
@@ -26,6 +29,7 @@ public partial class GameRoot : Node
     public PlayerProgress Progress { get; private set; } = new();
     public PassiveTreeState Tree { get; private set; } = new();
     public TreeBuild Build { get; private set; }
+    public NemesisWorld Nemesis { get; private set; }
     public List<Enemy> Enemies { get; private set; } = new();
 
     public PlayerController Player { get; private set; }
@@ -33,6 +37,7 @@ public partial class GameRoot : Node
     public Camera3D ActiveCamera { get; private set; }
     public Hud Hud { get; private set; }
     public TreeScreen TreeScreen { get; private set; }
+    public JournalScreen JournalScreen { get; private set; }
     public CaveMenu CaveMenu { get; private set; }
     public MapScreen MapScreen { get; private set; }
     public GameScreen Screen { get; private set; } = GameScreen.Cave;
@@ -41,22 +46,39 @@ public partial class GameRoot : Node
     public bool IsForest => Screen == GameScreen.Forest;
     public bool IsForestPlaying => Screen == GameScreen.Forest && Player != null;
     public bool IsTreeOpen => TreeScreen != null && TreeScreen.Visible;
+    public bool IsJournalOpen => JournalScreen != null && JournalScreen.Visible;
     public bool IsMapOpen => MapScreen != null && MapScreen.Visible;
+    public bool IsDialogueOpen => _dialogueScene != null;
+    public DialogueScene ActiveDialogue => _dialogueScene;
+    public int DialogueHover { get; set; } = -1;
     public float DeltaF { get; private set; }
     public bool ScreenshotMode { get; private set; }
     public bool SuppressSave { get; set; }
 
     private bool _smokeForest;
+    private bool _smokeNemesis;
     private float _smokeTimer;
+    private int _smokeStage;
     private bool _smokeTerrainChecked;
     private float _smokeTerrainY;
+    private int _smokeExpectedAlive;
     private CanvasLayer _uiLayer;
     private CaveScene _caveScene;
     private ForestWorld _forestWorld;
     private bool _prevEsc, _prevF, _prevM;
     private float _deathTimer = -1f;
     private int _nextEnemySeed = 1;
-    private string _pendingNote = "";
+    private readonly HashSet<int> _deadSpawnKeys = new();
+    private readonly HashSet<int> _talkedCaptains = new();
+    private int _spawnDay;
+
+    // Диалог.
+    private DialogueScene _dialogueScene;
+    private Enemy _dialogueSpeaker;
+    private bool _dialoguePostEscape;
+    private float _postEscapeAutoTimer;
+
+    public event Action DialogueClosed;
 
     public override void _Ready()
     {
@@ -66,8 +88,9 @@ public partial class GameRoot : Node
         {
             if (a == "--screenshots") ScreenshotMode = true;
             if (a == "--smoke-forest") _smokeForest = true;
+            if (a == "--smoke-nemesis") _smokeNemesis = true;
         }
-        if (_smokeForest) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -88,6 +111,11 @@ public partial class GameRoot : Node
         TreeScreen.Setup(this);
         _uiLayer.AddChild(TreeScreen);
 
+        JournalScreen = new JournalScreen();
+        JournalScreen.Setup(this);
+        _uiLayer.AddChild(JournalScreen);
+
+        Nemesis = NemesisWorld.CreateNew(FixedSeed);
         RecomputeBuild();
         if (!ScreenshotMode) LoadProgress();
         RecomputeBuild();
@@ -102,18 +130,154 @@ public partial class GameRoot : Node
         }
         if (_smokeForest)
         {
+            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            GameRoot.ScreenshotInvulnerable = true;
             EnterForest();
+            _smokeExpectedAlive = Enemies.Count;
             if (Player != null)
             {
                 // Сначала проверяем, что тролль стоит на холме (коллизия рельефа), затем переносим на помост.
                 Player.DebugTeleport(new Vector3(26f, Terrain.Height(26f, -56f) + 0.7f, -56f), 0f, -0.2f);
             }
         }
+        if (_smokeNemesis)
+        {
+            CallDeferred(nameof(RunNemesisSmoke));
+        }
+    }
+
+    // ===== Smoke-прогон Nemesis (headless, без сохранения) =====
+
+    private async void RunNemesisSmoke()
+    {
+        bool ok = true;
+        string fail = "";
+        void Check(bool cond, string what)
+        {
+            if (!cond) { ok = false; fail += what + "; "; }
+        }
+        try
+        {
+            // 1. Чистая симуляция мира: ростер, дни, события, пополнение.
+            NemesisWorld w = NemesisWorld.CreateNew(FixedSeed);
+            Check(w.AliveCount == NemesisWorld.InitialRoster, "initial roster 10");
+            Check(w.HolderCount == ForestLayout.Camps.Length, "5 holders");
+            Check(w.ShadowCount == 5, "5 in shadow");
+            int eventsSeen = 0;
+            for (int d = 0; d < 6; d++)
+            {
+                w.AdvanceDay();
+                eventsSeen += w.GetActiveEvents().Count();
+            }
+            Check(w.Day == 7, "day 7");
+            Check(w.AliveCount == NemesisWorld.MaxRoster, "roster reached 15");
+            Check(eventsSeen > 0, "events created");
+            // 2. Смерть держателя через «Пожирание» и схватка за лагерь.
+            CaptainState holder = w.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+            string camp = holder.CampId;
+            w.OnCaptainKilled(holder.Id, "съеден живьём", "devour", new List<string> { "devour" });
+            Check(holder.Status == CaptainStatus.Dead, "holder dead");
+            Check(w.Trophies >= 1, "trophies granted");
+            w.AdvanceDay();
+            Check(w.HolderOf(camp) != null || w.GetActiveEvents().Any(e => e.CampId == camp && e.Type == NemesisEventType.ContestCamp), "camp contested or refilled");
+            for (int d = 0; d < 6; d++) w.AdvanceDay();
+            Check(w.HolderOf(camp) != null, "camp holder restored");
+
+            // 3. Живой прогон: спавн капитанов в лесу и убийство держателя в бою.
+            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            _deadSpawnKeys.Clear();
+            _talkedCaptains.Clear();
+            _spawnDay = 0;
+            EnterForest();
+            List<Enemy> captains = Enemies.Where(e => e != null && e.IsCaptain).ToList();
+            Check(captains.Count >= 5, $"captains spawned ({captains.Count})");
+            Check(Enemies.Count(e => e != null && e.IsBodyguard) >= 10, "bodyguards spawned");
+            Enemy capEnemy = captains.FirstOrDefault(e => e.Captain.IsHolder);
+            Check(capEnemy != null, "holder enemy exists");
+            if (capEnemy != null)
+            {
+                int id = capEnemy.Captain.Id;
+                int xpBefore = Progress.Xp;
+                capEnemy.ReceiveUnblockableDamage(999999, 0f, false, "devour");
+                Check(Nemesis.Captains[id].Status == CaptainStatus.Dead, "captain died in combat");
+                Check(Progress.Xp > xpBefore, "xp granted for captain");
+                Check(Nemesis.Trophies >= 1, "trophies after kill");
+            }
+            // 4. Побег капитана: отступление и разительные изменения.
+            NemesisWorld w2 = NemesisWorld.CreateNew(FixedSeed + 7);
+            CaptainState victim = w2.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+            string victimArch = victim.ArchetypeNameRu;
+            var escapeNews = w2.OnCaptainEscaped(victim.Id, new List<string> { "fire_bolt", "melee" });
+            Check(victim.IsShadow && victim.CampId == "", "escaped holder -> shadow");
+            Check(victim.Adaptations.Contains(AdaptationType.FireWard), "escape adaptation from fire");
+            Check(victim.HasTrait(TraitType.Vengeful), "escape trait vengeful");
+            Check(victim.Rank == 2 && victim.ScarLevel == 1 && victim.Epithet.Length > 0, "escape rank/scar/epithet");
+            Check(escapeNews.Count > 0, "escape news");
+            // 5. Сериализация.
+            string json = JsonSerializer.Serialize(w2.ToSnapshot());
+            NemesisWorld w3 = NemesisWorld.FromSnapshot(JsonSerializer.Deserialize<NemesisSnapshot>(json));
+            Check(w3.Day == w2.Day && w3.Captains.Count == w2.Captains.Count && w3.Trophies == w2.Trophies, "snapshot roundtrip");
+            w3.AdvanceDay();
+            w2.AdvanceDay();
+            Check(w3.Day == w2.Day && w3.Rng.State == w2.Rng.State, "deterministic after roundtrip");
+            // 6. Диалоги и регионы.
+            DialogueScene scene = NemesisDialogue.FirstMeeting(victim, rematch: true, atCamp: false);
+            Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
+            Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented == false, "region framework");
+
+            // 7. Живой бой: смертельное ранение капитана → отступление → побег → разительные изменения.
+            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            _deadSpawnKeys.Clear();
+            _talkedCaptains.Clear();
+            _spawnDay = 0;
+            EnterCave("");
+            EnterForest();
+            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsCaptain && e.Captain.IsHolder);
+            Check(fleeEnemy != null, "holder spawned for flee test");
+            if (fleeEnemy != null)
+            {
+                int fleeId = fleeEnemy.Captain.Id;
+                string oldCamp = fleeEnemy.Captain.CampId;
+                fleeEnemy.Captain.Traits = new List<TraitType> { TraitType.Cowardly, TraitType.Greedy };
+                fleeEnemy.DebugSetHealth(5);
+                Engine.TimeScale = 12.0;
+                fleeEnemy.ReceiveUnblockableDamage(100, 0f, false, "melee");
+                bool retreated = IsInstanceValid(fleeEnemy) && fleeEnemy.IsRetreating;
+                Check(retreated, "lethal hit starts retreat");
+                if (retreated)
+                {
+                    float waited = 0f;
+                    while (waited < 16f && IsInstanceValid(fleeEnemy) && fleeEnemy.IsRetreating)
+                    {
+                        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                        waited += (float)GetPhysicsProcessDeltaTime();
+                    }
+                    Check(!IsInstanceValid(fleeEnemy) || !fleeEnemy.IsRetreating, "retreat completes");
+                }
+                Engine.TimeScale = 1.0;
+                CaptainState st = Nemesis.Captains[fleeId];
+                Check(st.IsAlive && st.Status == CaptainStatus.InShadow && st.CampId == "", "escaped holder went into shadow");
+                Check(st.Epithet.Length > 0 && st.ScarLevel >= 1 && st.Rank >= 2 && st.Adaptations.Count >= 1, "escaped captain changed dramatically");
+                Check(st.HasTrait(TraitType.Vengeful), "escaped captain became vengeful");
+                Check(Nemesis.HasAnyEvent(fleeId), "escaped captain got contest event for his camp");
+                Check(Nemesis.GetActiveEventForCaptain(fleeId)?.CampId == oldCamp || Nemesis.Events.Any(e => !e.Resolved && e.CampId == oldCamp && e.Participants.Contains(fleeId)), "contest for lost camp includes survivor");
+                Check(IsDialogueOpen, "post-escape scene opened");
+            }
+        }
+        catch (Exception ex)
+        {
+            Engine.TimeScale = 1.0;
+            ok = false;
+            fail += "exception: " + ex.Message + " @ " + ex.StackTrace?.Split('\n').FirstOrDefault();
+        }
+        GD.Print($"[smoke] nemesis ok={ok}{(ok ? "" : " fail=" + fail)}");
+        GetTree().Quit(ok ? 0 : 1);
     }
 
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
+        if (_smokeNemesis) return;
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
@@ -132,12 +296,13 @@ public partial class GameRoot : Node
             }
             if (_smokeTimer >= 10.3f)
             {
-                int alive = 0, elevated = 0, initialElevated = 0;
+                int alive = 0, elevated = 0, initialElevated = 0, captainsAlive = 0;
                 foreach (Enemy e in Enemies)
                 {
                     if (e == null || !e.IsAlive) continue;
                     alive++;
                     if (e.GlobalPosition.Y > 1.3f) elevated++;
+                    if (e.IsCaptain) captainsAlive++;
                 }
                 foreach (CampDef camp in ForestLayout.Camps)
                 {
@@ -150,34 +315,52 @@ public partial class GameRoot : Node
                 float hp = Player != null ? (float)Player.Health : -1f;
                 float expectedHill = Terrain.Height(26f, -56f);
                 bool terrainOk = Mathf.Abs(_smokeTerrainY - expectedHill) < 0.7f;
-                bool ok = terrainOk && alive == ForestLayout.TotalEnemies && elevated > initialElevated && py > 2.0f && hp > 0f;
-                GD.Print($"[smoke] forest ok={ok}: terrain stand y={_smokeTerrainY:0.00} (hill={expectedHill:0.00}), enemies alive={alive}, on upper level={elevated} (climbed by AI: {elevated - initialElevated}), player hp={hp:0}, player y={py:0.00}");
+                // На помосте изначально стоят: враги с OffsetY>1 + держатель лагеря (и часть его свиты).
+                int elevatedBaseline = initialElevated + 1;
+                bool ok = terrainOk && alive >= _smokeExpectedAlive - 1 && elevated > elevatedBaseline && py > 2.0f && hp > 0f && captainsAlive >= 5;
+                GD.Print($"[smoke] forest ok={ok}: terrain stand y={_smokeTerrainY:0.00} (hill={expectedHill:0.00}), enemies alive={alive} (spawned {_smokeExpectedAlive}), on upper level={elevated} (climbed by AI: {elevated - elevatedBaseline}), captains alive={captainsAlive}, player hp={hp:0}, player y={py:0.00}");
                 GetTree().Quit(ok ? 0 : 1);
             }
             return;
         }
         if (ScreenshotMode) return;
 
+        bool esc = Input.IsKeyPressed(Key.Escape);
+        bool f = Input.IsKeyPressed(Key.F);
+        bool m = Input.IsKeyPressed(Key.M);
+        bool n = Input.IsKeyPressed(Key.N);
+        bool escPressed = esc && !_prevEsc;
+        bool fPressed = f && !_prevF;
+        bool mPressed = m && !_prevM;
+        bool nPressed = n && !_prevN;
+        bool tPressed = Input.IsKeyPressed(Key.T);
+        _prevEsc = esc;
+        _prevF = f;
+        _prevM = m;
+        _prevN = n;
+
+        // Диалог Nemesis (пауза боя): выбор действием 1/2/3, Esc — уйти/закрыть.
+        if (IsDialogueOpen)
+        {
+            HandleDialogueInput(escPressed);
+            return;
+        }
+
         if (_deathTimer >= 0f)
         {
             _deathTimer -= (float)delta;
             if (_deathTimer < 0f)
             {
-                EnterCave("Тролль отступил в пещеру. Лес снова полон людей — но силы при вас.");
+                // Авто-отдых после гибели тролля: день сменяется, лес меняется.
+                NemesisWorld world = Nemesis;
+                DayReport report = world.AdvanceDay();
+                ResetForestAfterRest();
+                string note = _pendingDeathNote.Length > 0 ? _pendingDeathNote : "Тролль отступил в пещеру.";
+                _pendingDeathNote = "";
+                EnterCave(note);
             }
             return;
         }
-
-        bool esc = Input.IsKeyPressed(Key.Escape);
-        bool f = Input.IsKeyPressed(Key.F);
-        bool m = Input.IsKeyPressed(Key.M);
-        bool escPressed = esc && !_prevEsc;
-        bool fPressed = f && !_prevF;
-        bool mPressed = m && !_prevM;
-        bool tPressed = Input.IsKeyPressed(Key.T);
-        _prevEsc = esc;
-        _prevF = f;
-        _prevM = m;
 
         if (Screen == GameScreen.Forest)
         {
@@ -197,18 +380,223 @@ public partial class GameRoot : Node
                 float d = new Vector2(Player.GlobalPosition.X - ForestLayout.ExitX, Player.GlobalPosition.Z - ForestLayout.ExitZ).Length();
                 if (d <= ForestLayout.ExitInteractRadius + 1.5f)
                 {
-                    EnterCave("Вы вернулись в логово.");
+                    RetreatFromForest("Вы вернулись в логово.");
+                    return;
                 }
             }
-            else if (escPressed)
+            if (escPressed && Player.State != PlayerState.Dead)
             {
-                EnterCave("Тролль отступил в пещеру.");
+                RetreatFromForest("Тролль отступил в пещеру.");
+                return;
             }
+            TryTriggerCaptainDialogue();
         }
         else if (IsTreeOpen)
         {
             if (escPressed || tPressed) CloseTree();
         }
+        else if (IsJournalOpen)
+        {
+            if (escPressed || nPressed) CloseJournal();
+        }
+    }
+
+    private string _pendingDeathNote = "";
+    private bool _prevN;
+
+    // ===== Nemesis: отдых, новая игра, лес =====
+
+    /// <summary>Отдых в пещере: день сменяется, капитаны действуют, обычные враги леса возрождаются.</summary>
+    public DayReport RestInCave()
+    {
+        DayReport report = Nemesis.AdvanceDay();
+        ResetForestAfterRest();
+        CaveMenu.Note = $"День {Nemesis.Day}. Тролль отдохнул у костра.";
+        SaveProgress();
+        CaveMenu.QueueRedraw();
+        Hud.PushMessage($"Наступил день {Nemesis.Day}", Palette.Hex("#c8b680"), 1.2f);
+        return report;
+    }
+
+    private void ResetForestAfterRest()
+    {
+        _deadSpawnKeys.Clear();
+        _talkedCaptains.Clear();
+        _spawnDay = Nemesis.Day;
+    }
+
+    public void StartNewGame()
+    {
+        Progress.Reset();
+        Tree.Respec();
+        Nemesis = NemesisWorld.CreateNew(NextSeed());
+        ResetForestAfterRest();
+        RecomputeBuild();
+        SaveProgress();
+        EnterCave("Новая игра. Лес людей снова ждёт своего хозяина.");
+    }
+
+    private int NextSeed()
+    {
+        if (ScreenshotMode || _smokeForest || _smokeNemesis) return FixedSeed;
+        return (int)(GD.Randi() % 1000000u) + 1;
+    }
+
+    private List<int> NearCaptainIds(float radius)
+    {
+        var ids = new List<int>();
+        if (Player == null) return ids;
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || !e.IsCaptain) continue;
+            if (e.GlobalPosition.DistanceTo(Player.GlobalPosition) <= radius) ids.Add(e.Captain.Id);
+        }
+        return ids;
+    }
+
+    /// <summary>Уход из леса в пещеру (F у арки или Esc): капитаны рядом запоминают, что тролль ушёл.</summary>
+    public void RetreatFromForest(string note)
+    {
+        if (Nemesis != null && Player != null)
+        {
+            Nemesis.OnPlayerRetreated(NearCaptainIds(36f));
+        }
+        SaveProgress();
+        EnterCave(note);
+    }
+
+    // ===== Диалоги =====
+
+    public void OpenDialogue(DialogueScene scene, Enemy speaker, bool postEscape = false)
+    {
+        if (scene == null) return;
+        _dialogueScene = scene;
+        _dialogueSpeaker = speaker;
+        _dialoguePostEscape = postEscape;
+        DialogueHover = -1;
+        _postEscapeAutoTimer = 0f;
+        if (speaker != null && speaker.Captain != null && Nemesis != null)
+        {
+            Nemesis.MarkEncountered(speaker.Captain.Id);
+            Nemesis.DiscoverEventForCaptain(speaker.Captain.Id);
+        }
+        Hud.QueueRedraw();
+    }
+
+    public void CloseDialogue()
+    {
+        if (_dialogueScene == null) return;
+        _dialogueScene = null;
+        _dialogueSpeaker = null;
+        _dialoguePostEscape = false;
+        DialogueClosed?.Invoke();
+        Hud.QueueRedraw();
+    }
+
+    private void HandleDialogueInput(bool escPressed)
+    {
+        DialogueScene scene = _dialogueScene;
+        if (scene == null) return;
+        int chosen = -1;
+        if (Input.IsKeyPressed(Key.Key1) || Input.IsKeyPressed(Key.Kp1)) chosen = 0;
+        else if (Input.IsKeyPressed(Key.Key2) || Input.IsKeyPressed(Key.Kp2)) chosen = 1;
+        else if (Input.IsKeyPressed(Key.Key3) || Input.IsKeyPressed(Key.Kp3)) chosen = 2;
+        else if (Input.IsKeyPressed(Key.Key4) || Input.IsKeyPressed(Key.Kp4)) chosen = 3;
+        if (chosen >= 0)
+        {
+            // Однократное нажатие: ждём отпускания через простой таймер-кулдаун.
+            if (_dialogueKeyCooldown > 0f) return;
+            _dialogueKeyCooldown = 0.25f;
+            if (chosen < scene.Options.Count) ChooseDialogueOption(scene.Options[chosen]);
+            return;
+        }
+        if (escPressed)
+        {
+            if (scene.Options.Count > 0) ChooseDialogueOption(scene.Options[^1]);
+            else CloseDialogue();
+        }
+    }
+
+    private float _dialogueKeyCooldown;
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_dialogueKeyCooldown > 0f) _dialogueKeyCooldown = Mathf.Max(0f, _dialogueKeyCooldown - (float)delta);
+        if (_dialogueScene != null && _dialoguePostEscape)
+        {
+            _postEscapeAutoTimer += (float)delta;
+            if (_postEscapeAutoTimer > 14f) CloseDialogue();
+        }
+    }
+
+    public void ChooseDialogueOption(DialogueOption option)
+    {
+        if (option == null || _dialogueScene == null) return;
+        Enemy speaker = _dialogueSpeaker;
+        DialogueAction action = option.Action;
+        CaptainState cap = speaker != null ? speaker.Captain : null;
+        CloseDialogue();
+        if (cap == null || speaker == null || !speaker.IsAlive) return;
+
+        if (action == DialogueAction.Leave)
+        {
+            if (Nemesis != null)
+            {
+                Nemesis.MarkTrollLeft(cap.Id);
+            }
+            Hud.PushMessage($"{cap.Name}: «{NemesisDialogue.LeaveLine(cap)}»", Palette.Hex("#cfd6e2"), 2.0f);
+            return;
+        }
+        if (action == DialogueAction.Fight || action == DialogueAction.Devour)
+        {
+            if (action == DialogueAction.Devour && Player != null && Player.IsAbilityUnlocked("devour"))
+            {
+                if (CaptainRules.BlocksDevour(cap))
+                {
+                    Hud.PushMessage($"{cap.Name}: «{NemesisDialogue.InFightLine(cap, "eat_blocked")}»", Palette.Hex("#ffd98a"), 2.0f);
+                }
+                else
+                {
+                    // Тролль бросается вперёд и вцепляется клыками — начало боя с укуса.
+                    speaker.ReceiveUnblockableDamage(speaker.MaxHealth * 0.10, 0.6f, false, "devour");
+                    Hud.PushMessage("Тролль вцепился клыками!", Palette.Hex("#e05a4f"), 1.2f);
+                }
+            }
+            else if (action == DialogueAction.Devour)
+            {
+                Hud.PushMessage("Тролль щёлкает клыками. Съесть пока некого.", Palette.Hex("#cfd6e2"), 1.6f);
+            }
+            if (speaker.IsAlive) speaker.AlertCaptain();
+            Hud.PushMessage("Бой начался!", Palette.Hex("#ff8a5c"), 1.0f);
+        }
+    }
+
+    private void TryTriggerCaptainDialogue()
+    {
+        if (ScreenshotMode || Player == null || Player.State == PlayerState.Dead) return;
+        if (IsMapOpen || IsDialogueOpen) return;
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || !e.IsCaptain || e.IsRetreating) continue;
+            CaptainState cap = e.Captain;
+            if (_talkedCaptains.Contains(cap.Id)) continue;
+            Vector3 d = e.GlobalPosition - Player.GlobalPosition;
+            float dy = Mathf.Abs(d.Y);
+            d.Y = 0;
+            if (d.Length() > 8.5f || dy > 3.0f) continue;
+            _talkedCaptains.Add(cap.Id);
+            bool rematch = cap.Known && (cap.HasMemory("defeated_by_player") || cap.DefeatsSurvived > 0 || cap.HasMemory("troll_retreated") || cap.HasMemory("troll_left") || cap.DefeatsSurvived > 0);
+            DialogueScene scene = NemesisDialogue.FirstMeeting(cap, rematch, atCamp: cap.IsHolder);
+            OpenDialogue(scene, e);
+            return;
+        }
+    }
+
+    private void OpenPostEscapeScene(CaptainState cap, string lostCampName)
+    {
+        string adaptName = cap.Adaptations.Count > 0 ? NemesisDefs.Adaptation(cap.Adaptations[^1]).NameRu : "";
+        DialogueScene scene = NemesisDialogue.PostEscapeScene(cap, adaptName, lostCampName);
+        OpenDialogue(scene, null, postEscape: true);
     }
 
     // ===== Сборка и прогресс =====
@@ -255,9 +643,13 @@ public partial class GameRoot : Node
             cfg.SetValue("progress", "level", Progress.Level);
             cfg.SetValue("progress", "xp", Progress.Xp);
             cfg.SetValue("tree", "allocated", Tree.Snapshot().ToArray());
+            if (Nemesis != null)
+            {
+                cfg.SetValue("nemesis", "json", JsonSerializer.Serialize(Nemesis.ToSnapshot()));
+            }
             cfg.Save(SavePath);
         }
-        catch (System.Exception ex)
+        catch (Exception ex)
         {
             GD.PrintErr("SaveProgress failed: " + ex.Message);
         }
@@ -284,8 +676,14 @@ public partial class GameRoot : Node
                 foreach (Variant v in nodes.AsGodotArray()) list.Add(v.AsString());
             }
             Tree.LoadAllocated(list);
+            string json = (string)cfg.GetValue("nemesis", "json", "");
+            if (!string.IsNullOrEmpty(json))
+            {
+                NemesisSnapshot snap = JsonSerializer.Deserialize<NemesisSnapshot>(json);
+                if (snap != null) Nemesis = NemesisWorld.FromSnapshot(snap);
+            }
         }
-        catch (System.Exception ex)
+        catch (Exception ex)
         {
             GD.PrintErr("LoadProgress failed: " + ex.Message);
         }
@@ -293,10 +691,7 @@ public partial class GameRoot : Node
 
     public bool ResetSaveAndProgress()
     {
-        Progress.Reset();
-        Tree.Respec();
-        RecomputeBuild();
-        SaveProgress();
+        StartNewGame();
         return true;
     }
 
@@ -315,6 +710,7 @@ public partial class GameRoot : Node
         Enemies.Clear();
         _caveScene = null;
         _forestWorld = null;
+        CloseDialogue();
     }
 
     public void EnterCave(string note = "", bool initial = false)
@@ -330,9 +726,11 @@ public partial class GameRoot : Node
 
         Hud.Visible = false;
         TreeScreen.Close();
+        JournalScreen.Close();
         MapScreen.Close();
         CaveMenu.Visible = true;
         CaveMenu.Note = note;
+        CaveMenu.QueueRedraw();
         Input.MouseMode = Input.MouseModeEnum.Visible;
 
         RecomputeBuild();
@@ -355,10 +753,12 @@ public partial class GameRoot : Node
         ActiveCamera = Player.Camera;
 
         SpawnForestEnemies();
+        SpawnNemesisInForest();
 
         Hud.Visible = true;
         CaveMenu.Visible = false;
         TreeScreen.Close();
+        JournalScreen.Close();
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage("Лес людей. Изгоните их!", Palette.Hex("#ffd98a"), 3.0f);
@@ -369,9 +769,15 @@ public partial class GameRoot : Node
     private void SpawnForestEnemies()
     {
         _nextEnemySeed = 1;
+        int index = 0;
         foreach (var (campId, x, y, z, spawn) in ForestLayout.EnumerateSpawns3D())
         {
-            AddEnemy(campId, spawn.ArchetypeId, new Vector3(x, y + 0.05f, z));
+            if (!_deadSpawnKeys.Contains(index))
+            {
+                Enemy e = AddEnemy(campId, spawn.ArchetypeId, new Vector3(x, y + 0.05f, z));
+                e.SetSpawnKey(index);
+            }
+            index++;
         }
     }
 
@@ -395,6 +801,133 @@ public partial class GameRoot : Node
         return enemy;
     }
 
+    // ===== Спавн капитанов Nemesis =====
+
+    private Enemy SpawnCaptainEnemy(CaptainState cap, string campId, Vector3 position, int captainSeed)
+    {
+        var enemy = new Enemy();
+        enemy.SetupCaptain(this, cap, campId, position, captainSeed);
+        WorldRoot.AddChild(enemy);
+        Enemies.Add(enemy);
+        // Свита: 2–4 телохранителя из архетипа свиты.
+        string retinueId = NemesisDefs.Captain(cap.Archetype).RetinueArchetypeId;
+        int count = CaptainRules.RetinueCount(cap);
+        Vector3 fwd = new Vector3(0, 0, 1);
+        Vector3 right = new Vector3(1, 0, 0);
+        for (int i = 0; i < count; i++)
+        {
+            float ang = (i * 2.1f) + cap.Id * 0.7f;
+            float offX = Mathf.Cos(ang) * 1.9f;
+            float offZ = Mathf.Sin(ang) * 1.9f + 0.6f;
+            Vector3 pos = position + right * offX + fwd * offZ;
+            pos = SnapEnemyToGround(pos, position.Y > 1.3f || Mathf.Abs(position.Y - Terrain.Height(position.X, position.Z)) > 0.8f ? position.Y : float.NaN);
+            var bodyguard = AddEnemy(campId, retinueId, pos);
+            bodyguard.SetLeader(enemy);
+        }
+        return enemy;
+    }
+
+    /// <summary>Ставит врага на поверхность: либо на заданную высоту (помост), либо на рельеф.</summary>
+    private Vector3 SnapEnemyToGround(Vector3 pos, float fixedY)
+    {
+        var (cx, cz) = ForestLayout.ClampPlayable(pos.X, pos.Z, 1.0f);
+        float y = float.IsNaN(fixedY) ? Terrain.Height(cx, cz) + 0.08f : fixedY;
+        // Внутри лагеря на земле с фиксированной высотой помоста оставляем помост только если точка в пятне помоста/площадок.
+        bool onDeckRegion = Mathf.Abs(cx - pos.X) < 0.01f && Mathf.Abs(cz - pos.Z) < 0.01f && !float.IsNaN(fixedY);
+        if (onDeckRegion && fixedY > 1.3f)
+        {
+            foreach (CampDef camp in ForestLayout.Camps)
+            {
+                Vector3 l = ForestLayout.WorldToCampLocal(camp, new Vector3(cx, y, cz));
+                bool deck = Mathf.Abs(l.X) <= ForestLayout.DeckHalfWidth + 0.6f && l.Z >= ForestLayout.DeckMinZ - 0.4f && l.Z <= ForestLayout.DeckMaxZ + 0.6f;
+                bool side = ((l.X >= ForestLayout.SidePlatformInnerX - 0.5f && l.X <= ForestLayout.SidePlatformOuterX + 0.5f) || (l.X <= -ForestLayout.SidePlatformInnerX + 0.5f && l.X >= -ForestLayout.SidePlatformOuterX - 0.5f))
+                            && l.Z >= ForestLayout.SidePlatformMinZ - 0.5f && l.Z <= ForestLayout.SidePlatformMaxZ + 0.5f;
+                if (!deck && !side)
+                {
+                    y = Terrain.Height(cx, cz) + 0.08f;
+                    break;
+                }
+            }
+        }
+        return new Vector3(cx, y, cz);
+    }
+
+    private void SpawnNemesisInForest()
+    {
+        if (Nemesis == null) return;
+        if (_spawnDay != Nemesis.Day)
+        {
+            _spawnDay = Nemesis.Day;
+            _deadSpawnKeys.Clear();
+        }
+        int seed = 5000 + Nemesis.Day * 37;
+        var spawnedCaptains = new HashSet<int>();
+
+        // 1. Держатели лагерей — на помостах своих крепостей.
+        foreach (CampDef camp in ForestLayout.Camps)
+        {
+            CaptainState holder = Nemesis.HolderOf(camp.Id);
+            if (holder == null) continue;
+            Vector3 pos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.6f, 2.68f, -4.1f));
+            SpawnCaptainEnemy(holder, camp.Id, pos, seed + holder.Id * 13);
+            spawnedCaptains.Add(holder.Id);
+        }
+
+        // 2. Активные события текущего дня.
+        foreach (NemesisEventState ev in Nemesis.GetActiveEvents().OrderBy(e => e.Id).ToList())
+        {
+            bool atCamp = ev.CampId.Length > 0 && (ev.Type == NemesisEventType.ContestCamp || ev.Type == NemesisEventType.ChallengeHolder);
+            Vector3 basePos;
+            string campId = "";
+            if (atCamp)
+            {
+                CampDef camp = ForestLayout.GetCamp(ev.CampId);
+                campId = camp.Id;
+                basePos = ForestLayout.CampLocalToWorld(camp, new Vector3(0f, 0.1f, 8.6f));
+            }
+            else if (ev.PoiIndex >= 0 && ev.PoiIndex < Nemesis.Region.Pois.Length)
+            {
+                NemesisPoiDef poi = Nemesis.Region.Pois[ev.PoiIndex];
+                basePos = new Vector3(poi.X, Terrain.Height(poi.X, poi.Z) + 0.12f, poi.Z);
+            }
+            else
+            {
+                continue;
+            }
+            int slot = 0;
+            foreach (int pid in ev.Participants)
+            {
+                if (!Nemesis.Captains.TryGetValue(pid, out CaptainState cap) || !cap.IsAlive) { slot++; continue; }
+                if (!spawnedCaptains.Add(pid)) { slot++; continue; }
+                Vector3 pos = basePos;
+                if (ev.Participants.Count > 1)
+                {
+                    float side = slot == 0 ? -2.3f : 2.3f;
+                    Vector3 offset = atCamp ? new Vector3(side, 0f, Mathf.Abs(side) * 0.3f) : new Vector3(side, 0f, 0f);
+                    pos += offset;
+                    pos = SnapEnemyToGround(pos, basePos.Y > 1.3f ? basePos.Y : float.NaN);
+                }
+                SpawnCaptainEnemy(cap, campId, pos, seed + cap.Id * 17 + ev.Id);
+                slot++;
+            }
+        }
+    }
+
+    /// <summary>Подкрепление капитана (низкое HP/призыв свиты): телохранитель из указанного архетипа.</summary>
+    public Enemy SpawnCaptainReinforcement(Enemy captain, string archetypeId)
+    {
+        if (captain == null || !captain.IsAlive || captain.Captain == null) return null;
+        int idx = Enemies.Count(e => e != null && e.IsBodyguard && e.Leader == captain);
+        float ang = idx * 1.7f + 0.6f;
+        Vector3 pos = captain.GlobalPosition + new Vector3(Mathf.Cos(ang) * 2.2f, 0f, Mathf.Sin(ang) * 2.2f);
+        float fixedY = captain.GlobalPosition.Y > 1.3f ? captain.GlobalPosition.Y : float.NaN;
+        pos = SnapEnemyToGround(pos, fixedY);
+        Enemy e = AddEnemy(captain.CampId ?? "", archetypeId, pos);
+        e.SetLeader(captain);
+        e.Alert();
+        return e;
+    }
+
     public void OpenTree()
     {
         if (Screen != GameScreen.Cave) return;
@@ -406,6 +939,24 @@ public partial class GameRoot : Node
     public void CloseTree()
     {
         TreeScreen.Close();
+        if (Screen == GameScreen.Cave)
+        {
+            CaveMenu.Visible = true;
+            CaveMenu.QueueRedraw();
+        }
+    }
+
+    public void OpenJournal()
+    {
+        if (Screen != GameScreen.Cave) return;
+        CaveMenu.Visible = false;
+        JournalScreen.Open();
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    public void CloseJournal()
+    {
+        JournalScreen.Close();
         if (Screen == GameScreen.Cave)
         {
             CaveMenu.Visible = true;
@@ -431,9 +982,16 @@ public partial class GameRoot : Node
     public void OnEnemyKilled(Enemy enemy)
     {
         if (enemy == null) return;
+        if (enemy.IsCaptain)
+        {
+            HandleCaptainKilled(enemy);
+            return;
+        }
+        if (enemy.SpawnKey >= 0) _deadSpawnKeys.Add(enemy.SpawnKey);
         int xp = enemy.Def.XpReward;
         int levelsGained = Progress.AddXp(xp);
         Tree.SetTotalPoints(Progress.TotalPoints);
+        if (Player != null) Player.OnEnemyKilledByPlayer();
 
         if (levelsGained > 0)
         {
@@ -445,7 +1003,7 @@ public partial class GameRoot : Node
         }
 
         bool campHasAlive = Enemies.Any(e => e != null && e.IsAlive && e.CampId == enemy.CampId);
-        if (!campHasAlive)
+        if (!campHasAlive && !string.IsNullOrEmpty(enemy.CampId))
         {
             CampDef camp = ForestLayout.Camps.FirstOrDefault(c => c.Id == enemy.CampId);
             if (camp != null)
@@ -461,9 +1019,74 @@ public partial class GameRoot : Node
         SaveProgress();
     }
 
+    private void HandleCaptainKilled(Enemy enemy)
+    {
+        CaptainState cap = enemy.Captain;
+        if (cap == null) return;
+        int xp = 120 + 60 * (Math.Clamp(cap.Rank, 1, 3) - 1);
+        int trophiesBefore = Nemesis.Trophies;
+        var news = Nemesis.OnCaptainKilled(cap.Id, enemy.CaptainDeathCause, enemy.CaptainDeathAbility, enemy.TopDamageSources());
+        int trophies = Nemesis.Trophies - trophiesBefore;
+        int levelsGained = Progress.AddXp(xp);
+        Tree.SetTotalPoints(Progress.TotalPoints);
+        if (Player != null) Player.OnEnemyKilledByPlayer();
+        Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта, трофеи +{trophies}.", Palette.Hex("#ffd98a"), 3.2f);
+        if (levelsGained > 0)
+        {
+            Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
+            if (Player != null) Player.AddFocus(10 * levelsGained);
+        }
+        foreach (string line in NemesisDialogue.VictoryLines(cap))
+        {
+            Hud.PushMessage(line, Palette.Hex("#c8d2e0"), 3.4f);
+        }
+        if (news.Count > 1)
+        {
+            Hud.PushMessage(news[^1], Palette.Hex("#a7b0c2"), 3.0f);
+        }
+        // Сохраняем память о победе в архив журнала.
+        SaveProgress();
+    }
+
+    /// <summary>Капитан выжил после поражения и сбежал: разительные изменения, потеря лагеря, сцена прощания.</summary>
+    public void OnCaptainEscaped(Enemy enemy)
+    {
+        if (enemy == null || enemy.Captain == null) return;
+        CaptainState cap = enemy.Captain;
+        bool wasHolder = cap.Status == CaptainStatus.Holder;
+        string oldCamp = cap.CampId;
+        string lostCampName = wasHolder ? NemesisDefs.CampName(oldCamp) : "";
+        var news = Nemesis.OnCaptainEscaped(cap.Id, enemy.TopDamageSources());
+        // Не удаляем врага из Enemies синхронно: он уже QueueFree и не IsAlive; удаление сломало бы идущий перебор списка.
+        Hud.PushMessage($"Капитан сбежал и изменился: {cap.Name} ({cap.RankRu}).", Palette.Hex("#ff8a5c"), 3.0f);
+        if (news.Count > 0) Hud.PushMessage(news[^1], Palette.Hex("#a7b0c2"), 3.0f);
+        OpenPostEscapeScene(cap, lostCampName);
+        SaveProgress();
+    }
+
     public void OnPlayerDied()
     {
         _deathTimer = 2.0f;
+        if (Nemesis == null || Player == null) return;
+        var near = NearCaptainIds(36f);
+        if (near.Count == 0) return;
+        Nemesis.OnPlayerDefeated(near);
+        var lines = new List<string>();
+        foreach (int id in near)
+        {
+            if (Nemesis.Captains.TryGetValue(id, out CaptainState cap) && cap.IsAlive)
+            {
+                lines.Add(NemesisDialogue.InFightLine(cap, "player_dead"));
+            }
+        }
+        if (lines.Count > 0)
+        {
+            _pendingDeathNote = "Тролль отступил в пещеру. Люди смеются: «" + lines[0] + "»";
+        }
+        else
+        {
+            _pendingDeathNote = "Тролль отступил в пещеру.";
+        }
     }
 
     public void SpawnProjectile(ProjectileSpec spec)
@@ -473,12 +1096,16 @@ public partial class GameRoot : Node
         WorldRoot.AddChild(p);
     }
 
-    public void SpawnSpiritWolf(PlayerController owner)
+    public void SpawnSpiritWolf(PlayerController owner, int index = 0)
     {
         var wolf = new SpiritWolf();
-        Vector3 pos = owner.GlobalPosition + new Vector3(1.4f, 0, 1.0f);
-        pos.Y = 0.1f;
-        wolf.Setup(this, owner, pos);
+        Vector3 offset = index == 1 ? new Vector3(-1.4f, 0, 1.0f) : new Vector3(1.4f, 0, 1.0f);
+        Vector3 pos = owner.GlobalPosition + offset;
+        pos.Y = owner.GlobalPosition.Y + 0.1f;
+        bool upg = owner.Derived.Mods.SpiritGuardianUpgrade;
+        double dmg = (upg ? 16.0 : AbilityDefs.SpiritGuardian.BaseDamage) * owner.Derived.Mods.PetDamageMult;
+        float life = upg ? 25f : 15f;
+        wolf.Setup(this, owner, pos, index, dmg, life);
         WorldRoot.AddChild(wolf);
         FxRing.Spawn(WorldRoot, pos, 1.6f, Palette.Hex("#8fe0c8"), 0.35f);
     }

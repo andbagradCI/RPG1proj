@@ -35,6 +35,8 @@ public sealed class EnemyArchetypeDef
     public AttackDirection[] Directions { get; init; } = AttackDirectionInfo.All;
     public string ColorHex { get; init; } = "#bbbbbb";
     public string TacticHint { get; init; } = "";
+    /// <summary>Вид снаряда для дальнобойных врагов: arrow | enemy_magic | holy_bolt.</summary>
+    public string ProjectileKind { get; init; } = "arrow";
 }
 
 public sealed class BossArchetypeDef
@@ -102,16 +104,83 @@ public static class EnemyArchetypes
         TacticHint = "Сеть летит «Уколом» и обездвиживает. Рывок с неуязвимостью спасает от сети.",
     };
 
+    // Служители Магистра и Жреца: встречаются в свитах капитанов и на событиях Nemesis.
+    public static readonly EnemyArchetypeDef Acolyte = new()
+    {
+        Id = "acolyte", Name = "Послушник", ShortName = "Послушник",
+        Description = "Слабый боевой маг: обстреливает магическими снарядами с 12 м и отходит от тролля.",
+        MaxHealth = 40, MoveSpeed = 2.9, Damage = 9, AttackRange = 12, Windup = 1.1, AttackCooldown = 2.2,
+        IsRanged = true, ProjectileKind = "enemy_magic", ProjectileSpeed = 12, PreferredMinRange = 7, PreferredMaxRange = 11, RetreatRange = 4.5,
+        BlockChance = 0, XpReward = 28, MagicResist = 0.25, ColorHex = "#7b63c9",
+        Directions = new[] { AttackDirection.Thrust },
+        TacticHint = "Магический снаряд медленный, но больно бьёт. Сбивайте послушников первыми.",
+    };
+
+    public static readonly EnemyArchetypeDef Fanatic = new()
+    {
+        Id = "fanatic", Name = "Фанатик", ShortName = "Фанатик",
+        Description = "Одержимый сектант с освящённым клинком: быстрые удары во все стороны, не отступает.",
+        MaxHealth = 60, MoveSpeed = 3.4, Damage = 11, AttackRange = 2.2, Windup = 0.55, AttackCooldown = 1.25,
+        BlockChance = 0.1, BlockCycle = 0.9, XpReward = 34, MagicResist = 0.15, ColorHex = "#c8a34a",
+        Directions = AttackDirectionInfo.All,
+        TacticHint = "Быстрый и злой. Хорош для парирования, но не для «Пожирания» в лоб.",
+    };
+
     public static readonly EnemyArchetypeDef[] Regular =
     {
         Woodcutter, Shieldman, Spearman, Archer, Netter,
     };
 
-    private static readonly Dictionary<string, EnemyArchetypeDef> ById = Regular.ToDictionary(a => a.Id);
+    public static readonly EnemyArchetypeDef[] Extra =
+    {
+        Acolyte, Fanatic,
+    };
+
+    private static readonly Dictionary<string, EnemyArchetypeDef> ById = Regular.Concat(Extra).ToDictionary(a => a.Id);
+    private static readonly Dictionary<CaptainArchetype, EnemyArchetypeDef> CaptainCache = new();
 
     public static EnemyArchetypeDef Get(string id) => ById[id];
 
-    /// <summary>Архетипы суббоссов Nemesis-пакета (M4). Пока только спецификация.</summary>
+    public static bool Exists(string id) => ById.ContainsKey(id);
+
+    /// <summary>Боевой профиль капитана Nemesis (архетипы суббоссов M4).</summary>
+    public static EnemyArchetypeDef CaptainDef(CaptainArchetype arch)
+    {
+        if (CaptainCache.TryGetValue(arch, out EnemyArchetypeDef def)) return def;
+        CaptainArchetypeDef c = NemesisDefs.Captain(arch);
+        def = new EnemyArchetypeDef
+        {
+            Id = "captain_" + c.Id,
+            Name = c.NameRu,
+            ShortName = c.ShortNameRu,
+            Description = c.Description,
+            MaxHealth = c.BaseHealth,
+            MoveSpeed = c.MoveSpeed,
+            Damage = c.BaseDamage,
+            AttackRange = c.AttackRange,
+            Windup = c.Windup,
+            AttackCooldown = c.AttackCooldown,
+            BlockChance = arch == CaptainArchetype.Knight ? 0.6 : arch == CaptainArchetype.Duelist ? 0.25 : 0.1,
+            BlockCycle = 0.9,
+            IsRanged = c.IsRanged,
+            ProjectileKind = arch == CaptainArchetype.Mage ? "enemy_magic" : arch == CaptainArchetype.Priest ? "holy_bolt" : "arrow",
+            ProjectileSpeed = 15,
+            PreferredMinRange = arch == CaptainArchetype.Knight || arch == CaptainArchetype.Duelist ? 0 : 8,
+            PreferredMaxRange = arch == CaptainArchetype.Knight ? 2.2 : arch == CaptainArchetype.Duelist ? 3.0 : 12,
+            RetreatRange = 4.5,
+            AggroRange = 16,
+            DisengageRange = 34,
+            MagicResist = 0,
+            XpReward = 0,
+            ColorHex = c.ColorHex,
+            TacticHint = c.TacticsHint,
+            Directions = AttackDirectionInfo.All,
+        };
+        CaptainCache[arch] = def;
+        return def;
+    }
+
+    /// <summary>Архетипы суббоссов Nemesis (M4).</summary>
     public static readonly BossArchetypeDef[] Bosses =
     {
         new() { Id = "knight", Name = "Рыцарь", Description = "Меч и щит. Стойкий, гордый, любит честный поединок." },

@@ -12,6 +12,8 @@ public enum TreeNodeKind
     Final,
     IntersectionSmall,
     IntersectionMedium,
+    GrandFinal,
+    IntersectionFinal,
 }
 
 public sealed class TreeNodeDef
@@ -37,19 +39,22 @@ public sealed class TreeNodeDef
 }
 
 /// <summary>
-/// Дерево пассивок: центр, 6 веток-фигур (по 12 нод: 1 вход, 3 ответвления с малыми нодами
-/// и средней нодой в конце каждого, финал в центре ветки) и 6 подветок-пересечений по 3 ноды.
+/// Дерево пассивок: центр, 6 веток-фигур (по 25 нод: 1 вход, 3 ответвления с малыми нодами
+/// и средней нодой в конце каждого, финал в центре ветки, два крыла мастерства по 6 нод
+/// и великий финал) и 6 подветок-пересечений по 6 нод.
 /// </summary>
 public static class PassiveTreeDefinition
 {
     public const string CenterId = "center";
-    public const int RayNodes = 12;
-    public const int IntersectionNodes = 3;
+    public const int RayNodes = 25;
+    public const int IntersectionNodes = 6;
     public const int IntersectionGatePoints = 4;
     public const int MaxPoints = 19;
 
     private sealed record MediumInfo(string Name, string Description, string EffectId);
     private sealed record FinalInfo(string Name, string Description, string AbilityId, string EffectId);
+    private sealed record WingInfo(MediumInfo[] Left, MediumInfo[] Right, string GrandName, string GrandDescription, string GrandEffectId);
+    private sealed record IntersectionExtensionInfo(string MediumName, string MediumDescription, string MediumEffectId, string FinalName, string FinalDescription, string FinalEffectId);
 
     private static readonly Dictionary<StatType, MediumInfo[]> Mediums = new()
     {
@@ -119,6 +124,99 @@ public static class PassiveTreeDefinition
             "spirit_guardian", "final_wis"),
     };
 
+    private static readonly Dictionary<StatType, WingInfo> Wings = new()
+    {
+        [StatType.Endurance] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Живучесть", "Макс. здоровье +10%.", "end_w1m1"),
+                new MediumInfo("Регенерация", "Регенерация здоровья +1.5/с.", "end_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Запас сил", "Макс. выносливость +20%.", "end_w2m1"),
+                new MediumInfo("Толстокожесть", "Получаемый урон −10%.", "end_w2m2"),
+            },
+            "Вечный голод",
+            "Усиливает „Пожирание живьём“: добивает цель при HP ниже 50%, лечит 50 HP; обычный укус — 60 урона и +15 HP; КД 10 с.",
+            "grand_end"),
+
+        [StatType.Strength] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Тяжёлый замах", "Урон ближнего боя +12%.", "str_w1m1"),
+                new MediumInfo("Кровопийца", "8% урона ближнего боя возвращается здоровьем.", "str_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Костолом", "Оглушение от ваших ударов +30%.", "str_w2m1"),
+                new MediumInfo("Упоение боем", "Убийство врага лечит 12 HP.", "str_w2m2"),
+            },
+            "Сотрясение земли",
+            "Усиливает „Удар с шоквейвом“: радиус 6 м, 2.0× урона, КД 8 с.",
+            "grand_str"),
+
+        [StatType.Agility] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Быстроногость", "Скорость перемещения +8%.", "agi_w1m1"),
+                new MediumInfo("Скольжение", "Кулдаун рывка −20%.", "agi_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Лёгкая поступь", "Стоимость рывка −40%.", "agi_w2m1"),
+                new MediumInfo("Ветер в спину", "Скорость атаки +8%.", "agi_w2m2"),
+            },
+            "Полёт хищника",
+            "Усиливает „Звериный прыжок“: дальность 11 м, радиус 4 м, 1.6× урона; убийство при приземлении сбрасывает кулдаун.",
+            "grand_agi"),
+
+        [StatType.Dexterity] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Мастерство клинка", "Скорость атаки +10%.", "dex_w1m1"),
+                new MediumInfo("Экономия сил", "Атаки стоят на 25% меньше выносливости.", "dex_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Хлёсткие удары", "Урон ближнего боя +10%.", "dex_w2m1"),
+                new MediumInfo("Жажда крови", "Убийство врага восстанавливает 15 выносливости.", "dex_w2m2"),
+            },
+            "Буря клинков",
+            "Усиливает „Вихрь ударов“: 8 тиков по 0.5× урона, радиус 3.8 м, КД 10 с.",
+            "grand_dex"),
+
+        [StatType.Intellect] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Пронзающий разум", "Урон магии +15%.", "int_w1m1"),
+                new MediumInfo("Поток маны", "Регенерация Фокуса +30%.", "int_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Быстрые чары", "Кулдауны способностей −12%.", "int_w2m1"),
+                new MediumInfo("Магический резерв", "Макс. Фокус +15%.", "int_w2m2"),
+            },
+            "Пекло",
+            "Усиливает „Огненную руну“: радиус 6 м, 65× силу магии, горение 10 урона/с (4 с), КД 12 с.",
+            "grand_int"),
+
+        [StatType.Wisdom] = new WingInfo(
+            new[]
+            {
+                new MediumInfo("Внутренний источник", "Регенерация Фокуса +25%.", "wis_w1m1"),
+                new MediumInfo("Стойкость", "Сопротивление магии +8%.", "wis_w1m2"),
+            },
+            new[]
+            {
+                new MediumInfo("Предвидение", "Макс. Фокус +15%.", "wis_w2m1"),
+                new MediumInfo("Связь с духами", "Урон и сила духа-хранителя +30%.", "wis_w2m2"),
+            },
+            "Совет духов",
+            "Усиливает „Дух-хранителя“: 2 духа-волка, 16 урона, длительность 25 с, КД 16 с.",
+            "grand_wis"),
+    };
+
     private sealed record IntersectionInfo(string Name, string Description, string EffectId);
     private static readonly IntersectionInfo[] Intersections =
     {
@@ -128,6 +226,22 @@ public static class PassiveTreeDefinition
         new("Рунный росчерк", "Удары ближнего боя метят цель на 5 с; магия по помеченной цели +20% урона.", "inter_3"),
         new("Шаманское зрение", "Полная информация о враге (выносливость, кулдауны) +10% урона магии.", "inter_4"),
         new("Корни леса", "15% урона магии возвращается здоровьем; реген 1.5 HP/с в бою.", "inter_5"),
+    };
+
+    private static readonly IntersectionExtensionInfo[] IntersectionExtensions =
+    {
+        new("Несгибаемый", "Получаемый урон −8%.", "inter0_m2",
+            "Живая скала", "Макс. здоровье +15%, оглушение от ваших ударов +20%.", "inter0_f2"),
+        new("Натиск", "Скорость перемещения +6%.", "inter1_m2",
+            "Вихрь стали", "Урон ближнего боя +15%, скорость атаки +6%.", "inter1_f2"),
+        new("Реакция", "Кулдаун рывка −15%.", "inter2_m2",
+            "Неуловимость", "Кулдауны способностей −10%, стоимость рывка −30%.", "inter2_f2"),
+        new("Рунная ковка", "Урон магии +10%.", "inter3_m2",
+            "Клинок и руна", "Урон ближнего боя +10%, урон магии +15%.", "inter3_f2"),
+        new("Глубокий резерв", "Макс. Фокус +15%.", "inter4_m2",
+            "Единство духа", "Урон магии +20%, регенерация Фокуса +25%.", "inter4_f2"),
+        new("Живой корень", "Регенерация здоровья +1.5/с.", "inter5_m2",
+            "Древо жизни", "Макс. здоровье +12%, всё лечение +25%.", "inter5_f2"),
     };
 
     // ===== Геометрия веток =====
@@ -198,7 +312,7 @@ public static class PassiveTreeDefinition
     private static readonly Dictionary<string, TreeNodeDef> ById;
     private static readonly float[] RayAngles;
     private static readonly float[] InterAngles;
-    private static readonly float[] InterRadii = { 0.90f, 1.01f, 1.12f };
+    private static readonly float[] InterRadii = { 0.90f, 1.02f, 1.14f, 1.28f, 1.42f, 1.60f };
 
     static PassiveTreeDefinition()
     {
@@ -297,7 +411,49 @@ public static class PassiveTreeDefinition
 
             // Финал в центре ветки: требует все три средние ноды.
             var final = Finals[stat];
-            Make("final", final.Name, final.Description, TreeNodeKind.Final, shape.Final, new[] { mA.Id, mB.Id, mC.Id }, final.EffectId, final.AbilityId);
+            var finalNode = Make("final", final.Name, final.Description, TreeNodeKind.Final, shape.Final, new[] { mA.Id, mB.Id, mC.Id }, final.EffectId, final.AbilityId);
+
+            // Крылья мастерства: по 6 нод слева и справа от финала.
+            WingInfo wing = Wings[stat];
+            (float du, float dv)[] leftOffsets =
+            {
+                (0.14f, -0.13f), (0.25f, -0.22f), (0.36f, -0.28f),
+                (0.47f, -0.32f), (0.59f, -0.33f), (0.70f, -0.29f),
+            };
+            (float du, float dv)[] rightOffsets =
+            {
+                (0.14f, 0.13f), (0.25f, 0.22f), (0.36f, 0.28f),
+                (0.47f, 0.32f), (0.59f, 0.33f), (0.70f, 0.29f),
+            };
+            var finalPos = shape.Final;
+            string leftM2Id = null;
+            string rightM2Id = null;
+            for (int side = 0; side < 2; side++)
+            {
+                string letter = side == 0 ? "L" : "R";
+                var offsets = side == 0 ? leftOffsets : rightOffsets;
+                var infos = side == 0 ? wing.Left : wing.Right;
+                string wingPrev = finalNode.Id;
+
+                (float u, float v) WingPos(int idx) => (finalPos.u + offsets[idx].du, finalPos.v + offsets[idx].dv);
+
+                for (int k = 1; k <= 3; k++)
+                {
+                    var node = Make($"w{letter}{k}", smallName, smallDesc, TreeNodeKind.Small, WingPos(k - 1), new[] { wingPrev });
+                    wingPrev = node.Id;
+                }
+                var wm1 = Make($"w{letter}m1", infos[0].Name, infos[0].Description, TreeNodeKind.Medium, WingPos(3), new[] { wingPrev }, infos[0].EffectId);
+                wingPrev = wm1.Id;
+                var w4 = Make($"w{letter}4", smallName, smallDesc, TreeNodeKind.Small, WingPos(4), new[] { wingPrev });
+                wingPrev = w4.Id;
+                var wm2 = Make($"w{letter}m2", infos[1].Name, infos[1].Description, TreeNodeKind.Medium, WingPos(5), new[] { wingPrev }, infos[1].EffectId);
+                if (side == 0) leftM2Id = wm2.Id;
+                else rightM2Id = wm2.Id;
+            }
+
+            // Великий финал: требует обе средние ноды крыльев.
+            Make("grand", wing.GrandName, wing.GrandDescription, TreeNodeKind.GrandFinal,
+                (finalPos.u + 0.74f, finalPos.v), new[] { leftM2Id, rightM2Id }, wing.GrandEffectId);
         }
 
         for (int i = 0; i < order.Length; i++)
@@ -306,17 +462,45 @@ public static class PassiveTreeDefinition
             StatType b = order[(i + 1) % order.Length];
             float angle = InterAngles[i];
             string prev = null;
+            IntersectionExtensionInfo ext = IntersectionExtensions[i];
+            string smallName = $"+1 {StatInfo.RuName(a)} / {StatInfo.RuName(b)}";
+            string smallDesc = $"+1 к «{StatInfo.RuName(a)}» и +1 к «{StatInfo.RuName(b)}».";
 
             for (int pos = 1; pos <= IntersectionNodes; pos++)
             {
                 string id = $"inter_{i}_{pos}";
-                TreeNodeKind kind = pos == IntersectionNodes ? TreeNodeKind.IntersectionMedium : TreeNodeKind.IntersectionSmall;
-                string name = pos == IntersectionNodes
-                    ? Intersections[i].Name
-                    : $"+1 {StatInfo.RuName(a)} / {StatInfo.RuName(b)}";
-                string desc = pos == IntersectionNodes
-                    ? Intersections[i].Description
-                    : $"+1 к «{StatInfo.RuName(a)}» и +1 к «{StatInfo.RuName(b)}».";
+                TreeNodeKind kind;
+                string name;
+                string desc;
+                string effectId = null;
+                switch (pos)
+                {
+                    case 1:
+                    case 2:
+                    case 4:
+                        kind = TreeNodeKind.IntersectionSmall;
+                        name = smallName;
+                        desc = smallDesc;
+                        break;
+                    case 3:
+                        kind = TreeNodeKind.IntersectionMedium;
+                        name = Intersections[i].Name;
+                        desc = Intersections[i].Description;
+                        effectId = Intersections[i].EffectId;
+                        break;
+                    case 5:
+                        kind = TreeNodeKind.IntersectionMedium;
+                        name = ext.MediumName;
+                        desc = ext.MediumDescription;
+                        effectId = ext.MediumEffectId;
+                        break;
+                    default:
+                        kind = TreeNodeKind.IntersectionFinal;
+                        name = ext.FinalName;
+                        desc = ext.FinalDescription;
+                        effectId = ext.FinalEffectId;
+                        break;
+                }
                 float r = InterRadii[pos - 1];
 
                 var def = new TreeNodeDef
@@ -331,7 +515,7 @@ public static class PassiveTreeDefinition
                     IntersectionIndex = i,
                     Position = pos,
                     PrereqAll = prev == null ? Array.Empty<string>() : new[] { prev },
-                    EffectId = pos == IntersectionNodes ? Intersections[i].EffectId : null,
+                    EffectId = effectId,
                     X = MathF.Cos(angle) * r,
                     Y = MathF.Sin(angle) * r,
                 };
@@ -354,7 +538,7 @@ public static class PassiveTreeDefinition
     public static float RayAngle(int rayIndex) => RayAngles[rayIndex];
     public static float IntersectionAngle(int intersectionIndex) => InterAngles[intersectionIndex];
 
-    /// <summary>Все 12 нод ветки в порядке определения.</summary>
+    /// <summary>Все 25 нод ветки в порядке определения.</summary>
     public static IEnumerable<TreeNodeDef> BranchNodes(StatType stat)
     {
         int ray = Array.IndexOf(StatInfo.Order, stat);
@@ -560,6 +744,8 @@ public static class PassiveTreeRules
                     break;
                 case TreeNodeKind.Medium:
                 case TreeNodeKind.IntersectionMedium:
+                case TreeNodeKind.GrandFinal:
+                case TreeNodeKind.IntersectionFinal:
                     effects.Add(def.EffectId);
                     ApplyEffect(def.EffectId, mods);
                     break;
@@ -629,6 +815,82 @@ public static class PassiveTreeRules
             case "inter_5":
                 mods.SpellLifesteal += 0.15;
                 mods.InCombatRegen += 1.5;
+                break;
+
+            // Крылья мастерства: Выносливость.
+            case "end_w1m1": mods.MaxHealthMult *= 1.10; break;
+            case "end_w1m2": mods.HealthRegen += 1.5; break;
+            case "end_w2m1": mods.MaxStaminaMult *= 1.20; break;
+            case "end_w2m2": mods.DamageTakenMult *= 0.9; break;
+
+            // Крылья мастерства: Сила.
+            case "str_w1m1": mods.MeleeDamageMult *= 1.12; break;
+            case "str_w1m2": mods.LifeStealMelee += 0.08; break;
+            case "str_w2m1": mods.StaggerPowerMult *= 1.3; break;
+            case "str_w2m2": mods.KillHeal += 12; break;
+
+            // Крылья мастерства: Ловкость.
+            case "agi_w1m1": mods.MoveSpeedMult *= 1.08; break;
+            case "agi_w1m2": mods.DodgeCooldownMult *= 0.8; break;
+            case "agi_w2m1": mods.DodgeStaminaMult *= 0.6; break;
+            case "agi_w2m2": mods.AttackSpeedMult *= 1.08; break;
+
+            // Крылья мастерства: Сноровка.
+            case "dex_w1m1": mods.AttackSpeedMult *= 1.1; break;
+            case "dex_w1m2": mods.AttackStaminaMult *= 0.75; break;
+            case "dex_w2m1": mods.MeleeDamageMult *= 1.1; break;
+            case "dex_w2m2": mods.KillStamina += 15; break;
+
+            // Крылья мастерства: Интеллект.
+            case "int_w1m1": mods.SpellDamageMult *= 1.15; break;
+            case "int_w1m2": mods.FocusRegenMult *= 1.3; break;
+            case "int_w2m1": mods.CooldownMult *= 0.88; break;
+            case "int_w2m2": mods.FocusMaxMult *= 1.15; break;
+
+            // Крылья мастерства: Мудрость.
+            case "wis_w1m1": mods.FocusRegenMult *= 1.25; break;
+            case "wis_w1m2": mods.MagicResistFlat += 0.08; break;
+            case "wis_w2m1": mods.FocusMaxMult *= 1.15; break;
+            case "wis_w2m2": mods.PetDamageMult *= 1.3; break;
+
+            // Великие финалы веток.
+            case "grand_end": mods.DevourUpgrade = true; break;
+            case "grand_str": mods.ShockwaveUpgrade = true; break;
+            case "grand_agi": mods.FeralLeapUpgrade = true; break;
+            case "grand_dex": mods.FlurryUpgrade = true; break;
+            case "grand_int": mods.FireRuneUpgrade = true; break;
+            case "grand_wis": mods.SpiritGuardianUpgrade = true; break;
+
+            // Расширения пересечений.
+            case "inter0_m2": mods.DamageTakenMult *= 0.92; break;
+            case "inter0_f2":
+                mods.MaxHealthMult *= 1.15;
+                mods.StaggerPowerMult *= 1.2;
+                break;
+            case "inter1_m2": mods.MoveSpeedMult *= 1.06; break;
+            case "inter1_f2":
+                mods.MeleeDamageMult *= 1.15;
+                mods.AttackSpeedMult *= 1.06;
+                break;
+            case "inter2_m2": mods.DodgeCooldownMult *= 0.85; break;
+            case "inter2_f2":
+                mods.CooldownMult *= 0.9;
+                mods.DodgeStaminaMult *= 0.7;
+                break;
+            case "inter3_m2": mods.SpellDamageMult *= 1.1; break;
+            case "inter3_f2":
+                mods.MeleeDamageMult *= 1.1;
+                mods.SpellDamageMult *= 1.15;
+                break;
+            case "inter4_m2": mods.FocusMaxMult *= 1.15; break;
+            case "inter4_f2":
+                mods.SpellDamageMult *= 1.2;
+                mods.FocusRegenMult *= 1.25;
+                break;
+            case "inter5_m2": mods.HealthRegen += 1.5; break;
+            case "inter5_f2":
+                mods.MaxHealthMult *= 1.12;
+                mods.HealingMult *= 1.25;
                 break;
         }
     }

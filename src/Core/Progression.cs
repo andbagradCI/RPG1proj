@@ -5,7 +5,8 @@ namespace Rpg1.Core;
 /// <summary>Опыт, уровни и очки пассивок.</summary>
 public static class Progression
 {
-    public const int MaxLevel = 20;
+    /// <summary>Потолок уровня: полное ×2 к прежнему капу (20 → 40, 39 очков пассивок).</summary>
+    public const int MaxLevel = 40;
 
     /// <summary>Сколько опыта нужно для перехода с уровня level на level+1.</summary>
     public static int XpToNext(int level) => 9 + 3 * (level - 1);

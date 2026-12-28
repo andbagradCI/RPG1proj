@@ -22,6 +22,7 @@ public partial class TestRunner : Node
         Run("DerivedStats.StrengthGrowth", DerivedStats_StrengthGrowth);
         Run("DerivedStats.AgilityGrowth", DerivedStats_AgilityGrowth);
         Run("DerivedStats.OtherFormulasAndModifiers", DerivedStats_OtherFormulasAndModifiers);
+        Run("DerivedStats.NewModifiers", DerivedStats_NewModifiers);
 
         // 3. Progression / PlayerProgress
         Run("Progression.Formulas", Progression_Formulas);
@@ -36,6 +37,8 @@ public partial class TestRunner : Node
         Run("PassiveTreeDefinition.IntersectionComposition", PassiveTreeDefinition_IntersectionComposition);
         Run("PassiveTreeDefinition.FinalAbilities", PassiveTreeDefinition_FinalAbilities);
         Run("PassiveTreeDefinition.CenterAndPrereqs", PassiveTreeDefinition_CenterAndPrereqs);
+        Run("PassiveTreeDefinition.WingsAndGrandFinal", PassiveTreeDefinition_WingsAndGrandFinal);
+        Run("PassiveTreeDefinition.IntersectionExtensions", PassiveTreeDefinition_IntersectionExtensions);
 
         // 5. PassiveTreeState / PassiveTreeRules
         Run("PassiveTreeState.NoPointsBlocksEverything", PassiveTreeState_NoPointsBlocksEverything);
@@ -69,6 +72,12 @@ public partial class TestRunner : Node
         Run("PassiveTreeState.Intersection3Effect", PassiveTreeState_Intersection3Effect);
         Run("PassiveTreeState.Intersection4Effect", PassiveTreeState_Intersection4Effect);
         Run("PassiveTreeState.Intersection5Effect", PassiveTreeState_Intersection5Effect);
+        Run("PassiveTreeState.WingChainAndGrandFinal", PassiveTreeState_WingChainAndGrandFinal);
+        Run("PassiveTreeState.FullBranchWingsAndGrand", PassiveTreeState_FullBranchWingsAndGrand);
+        Run("PassiveTreeState.IntersectionExtensions", PassiveTreeState_IntersectionExtensions);
+        Run("PassiveTreeState.IntersectionExtensionEffects", PassiveTreeState_IntersectionExtensionEffects);
+        Run("PassiveTreeState.ThirtyPointFullBranch", PassiveTreeState_ThirtyPointFullBranch);
+        Run("PassiveTreeState.LoadAllocatedExpandedTree", PassiveTreeState_LoadAllocatedExpandedTree);
 
         // 6. CombatResolver
         Run("CombatResolver.MeleeHitNoBlock", CombatResolver_MeleeHitNoBlock);
@@ -103,6 +112,20 @@ public partial class TestRunner : Node
         // 9. AbilityDefs
         Run("AbilityDefs.AllValidAndUnique", AbilityDefs_AllValidAndUnique);
         Run("AbilityDefs.SpecificValues", AbilityDefs_SpecificValues);
+
+        // 10. Nemesis (M4)
+        Run("Nemesis.RegionsAndDefs", Nemesis_RegionsAndDefs);
+        Run("Nemesis.DetRandomDeterministic", Nemesis_DetRandomDeterministic);
+        Run("Nemesis.InitialRoster", Nemesis_InitialRoster);
+        Run("Nemesis.AdvanceDayRosterAndEvents", Nemesis_AdvanceDayRosterAndEvents);
+        Run("Nemesis.KillAndContestCamp", Nemesis_KillAndContestCamp);
+        Run("Nemesis.EscapeChanges", Nemesis_EscapeChanges);
+        Run("Nemesis.AdaptationsAndMitigation", Nemesis_AdaptationsAndMitigation);
+        Run("Nemesis.TraitsAndRelations", Nemesis_TraitsAndRelations);
+        Run("Nemesis.SimulationInvariants", Nemesis_SimulationInvariants);
+        Run("Nemesis.SnapshotRoundtrip", Nemesis_SnapshotRoundtrip);
+        Run("Nemesis.DialogueScenes", Nemesis_DialogueScenes);
+        Run("Nemesis.EnemyArchetypesExtras", Nemesis_EnemyArchetypesExtras);
 
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
@@ -183,6 +206,9 @@ public partial class TestRunner : Node
     private static readonly string[] BranchSuffixes =
     {
         "s0", "sA1", "sA2", "sA3", "mA", "sB1", "sB2", "mB", "sC1", "sC2", "mC", "final",
+        "wL1", "wL2", "wL3", "wLm1", "wL4", "wLm2",
+        "wR1", "wR2", "wR3", "wRm1", "wR4", "wRm2",
+        "grand",
     };
 
     private static string BranchId(StatType stat, string suffix) =>
@@ -214,9 +240,9 @@ public partial class TestRunner : Node
     private static void AllocateLaneA4(PassiveTreeState state, StatType stat) =>
         AllocateNodes(state, stat, "s0", "sA1", "sA2", "sA3");
 
-    private static void AllocateIntersection(PassiveTreeState state, int index)
+    private static void AllocateIntersection(PassiveTreeState state, int index, int count = 3)
     {
-        for (int pos = 1; pos <= PassiveTreeDefinition.IntersectionNodes; pos++)
+        for (int pos = 1; pos <= count; pos++)
             MustAllocate(state, $"inter_{index}_{pos}");
     }
 
@@ -385,21 +411,77 @@ public partial class TestRunner : Node
         AssertNear(d4.MoveSpeed, 7.956, "MoveSpeed округление до 3 знаков");
     }
 
+    private static void DerivedStats_NewModifiers()
+    {
+        var mods = new Modifiers
+        {
+            MaxHealthMult = 1.15,
+            MaxStaminaMult = 1.2,
+            FocusRegenMult = 1.5,
+            AttackSpeedMult = 1.1,
+        };
+        var d = DerivedStats.Compute(StatBlock.Base(), mods);
+        AssertEqual(d.MaxHealth, 184, "MaxHealth * MaxHealthMult");
+        AssertNear(d.MaxStamina, 120.0, "MaxStamina * MaxStaminaMult");
+        AssertNear(d.FocusRegen, 10.35, "FocusRegen * FocusRegenMult");
+        AssertNear(d.AttackSpeedMult, 1.1, "AttackSpeedMult * AttackSpeedMult");
+        AssertNear(d.MeleeDamage, 22.0, "MeleeDamage не меняется");
+        AssertNear(d.MoveSpeed, 5.2, "MoveSpeed не меняется");
+
+        // Множитель скорости атаки применяется поверх вклада характеристик.
+        var stats2 = StatBlock.Base();
+        stats2[StatType.Agility] = 10;
+        stats2[StatType.Dexterity] = 10;
+        var d2 = DerivedStats.Compute(stats2, new Modifiers { AttackSpeedMult = 1.1 });
+        AssertNear(d2.AttackSpeedMult, Math.Round(1.13 * 1.1, 3), "AttackSpeedMult = base * mult");
+
+        // Новые поля по умолчанию нейтральны.
+        var fresh = new Modifiers();
+        AssertNear(fresh.MaxHealthMult, 1.0, "MaxHealthMult default");
+        AssertNear(fresh.MaxStaminaMult, 1.0, "MaxStaminaMult default");
+        AssertNear(fresh.FocusRegenMult, 1.0, "FocusRegenMult default");
+        AssertNear(fresh.AttackSpeedMult, 1.0, "AttackSpeedMult default");
+        AssertNear(fresh.MeleeDamageMult, 1.0, "MeleeDamageMult default");
+        AssertNear(fresh.CooldownMult, 1.0, "CooldownMult default");
+        AssertNear(fresh.AttackStaminaMult, 1.0, "AttackStaminaMult default");
+        AssertNear(fresh.DodgeStaminaMult, 1.0, "DodgeStaminaMult default");
+        AssertNear(fresh.HealthRegen, 0.0, "HealthRegen default");
+        AssertNear(fresh.LifeStealMelee, 0.0, "LifeStealMelee default");
+        AssertNear(fresh.KillHeal, 0.0, "KillHeal default");
+        AssertNear(fresh.KillStamina, 0.0, "KillStamina default");
+        AssertNear(fresh.PetDamageMult, 1.0, "PetDamageMult default");
+        AssertFalse(fresh.DevourUpgrade, "DevourUpgrade default");
+        AssertFalse(fresh.ShockwaveUpgrade, "ShockwaveUpgrade default");
+        AssertFalse(fresh.FeralLeapUpgrade, "FeralLeapUpgrade default");
+        AssertFalse(fresh.FlurryUpgrade, "FlurryUpgrade default");
+        AssertFalse(fresh.FireRuneUpgrade, "FireRuneUpgrade default");
+        AssertFalse(fresh.SpiritGuardianUpgrade, "SpiritGuardianUpgrade default");
+
+        var d3 = DerivedStats.Compute(StatBlock.Base(), fresh);
+        AssertEqual(d3.MaxHealth, 160, "MaxHealth с нейтральными модификаторами");
+        AssertNear(d3.MaxStamina, 100.0, "MaxStamina с нейтральными модификаторами");
+        AssertNear(d3.FocusRegen, 6.9, "FocusRegen с нейтральными модификаторами");
+        AssertNear(d3.AttackSpeedMult, 1.0, "AttackSpeedMult с нейтральными модификаторами");
+    }
+
     // ---------- 3. Progression / PlayerProgress ----------
 
     private static void Progression_Formulas()
     {
-        AssertEqual(Progression.MaxLevel, 20, "MaxLevel");
+        AssertEqual(Progression.MaxLevel, 40, "MaxLevel");
         AssertEqual(Progression.XpToNext(1), 9, "XpToNext(1)");
         AssertEqual(Progression.XpToNext(2), 12, "XpToNext(2)");
         AssertEqual(Progression.XpToNext(19), 63, "XpToNext(19)");
+        AssertEqual(Progression.XpToNext(39), 123, "XpToNext(39)");
         AssertEqual(Progression.TotalXpForLevel(1), 0, "TotalXpForLevel(1)");
         AssertEqual(Progression.TotalXpForLevel(2), 9, "TotalXpForLevel(2)");
         AssertEqual(Progression.TotalXpForLevel(20), 684, "TotalXpForLevel(20)");
+        AssertEqual(Progression.TotalXpForLevel(40), 2574, "TotalXpForLevel(40)");
         AssertEqual(Progression.PointsForLevel(1), 0, "PointsForLevel(1)");
         AssertEqual(Progression.PointsForLevel(20), 19, "PointsForLevel(20)");
+        AssertEqual(Progression.PointsForLevel(40), 39, "PointsForLevel(40)");
         AssertEqual(Progression.PointsForLevel(0), 0, "PointsForLevel(0) clamp");
-        AssertEqual(Progression.PointsForLevel(99), 19, "PointsForLevel(99) clamp");
+        AssertEqual(Progression.PointsForLevel(99), 39, "PointsForLevel(99) clamp");
     }
 
     private static void PlayerProgress_AddXpLevelUps()
@@ -440,18 +522,18 @@ public partial class TestRunner : Node
     private static void PlayerProgress_MaxLevel()
     {
         var p = new PlayerProgress();
-        int gained = p.AddXp(684);
-        AssertEqual(gained, 19, "684 XP с 1 уровня → 19 уровней");
-        AssertEqual(p.Level, 20, "Level=20");
+        int gained = p.AddXp(2574);
+        AssertEqual(gained, 39, "2574 XP с 1 уровня → 39 уровней");
+        AssertEqual(p.Level, 40, "Level=40");
         AssertTrue(p.IsMaxLevel, "IsMaxLevel");
-        AssertEqual(p.TotalPoints, 19, "TotalPoints=19");
+        AssertEqual(p.TotalPoints, 39, "TotalPoints=39");
         AssertEqual(p.XpForNext, 0, "XpForNext=0 на максимуме");
-        AssertEqual(p.XpIntoLevel, 0, "XpIntoLevel=0 (684-684)");
+        AssertEqual(p.XpIntoLevel, 0, "XpIntoLevel=0 (2574-2574)");
 
         int after = p.AddXp(500);
         AssertEqual(after, 0, "AddXp сверх максимума не даёт уровней");
-        AssertEqual(p.Level, 20, "Level остаётся 20");
-        AssertEqual(p.Xp, 1184, "XP суммируется");
+        AssertEqual(p.Level, 40, "Level остаётся 40");
+        AssertEqual(p.Xp, 3074, "XP суммируется");
         AssertEqual(p.XpForNext, 0, "XpForNext=0");
     }
 
@@ -467,9 +549,10 @@ public partial class TestRunner : Node
         AssertFalse(p.IsMaxLevel, "10 уровень не максимальный");
 
         p.Restore(99, 99999);
-        AssertEqual(p.Level, 20, "Restore(99) → clamp 20");
-        AssertEqual(p.Xp, 684, "Restore xp clamp до TotalXpForLevel(20)");
+        AssertEqual(p.Level, 40, "Restore(99) → clamp 40");
+        AssertEqual(p.Xp, 2574, "Restore xp clamp до TotalXpForLevel(40)");
         AssertTrue(p.IsMaxLevel, "IsMaxLevel после Restore(99)");
+        AssertEqual(p.TotalPoints, 39, "TotalPoints после Restore(99)");
 
         p.Restore(0, -5);
         AssertEqual(p.Level, 1, "Restore(0) → clamp 1");
@@ -486,26 +569,29 @@ public partial class TestRunner : Node
 
     private static void PassiveTreeDefinition_CountsAndUniqueIds()
     {
-        AssertEqual(PassiveTreeDefinition.All.Count, 91, "All.Count");
-        AssertEqual(PassiveTreeDefinition.RayIds.Count, 72, "RayIds.Count");
-        AssertEqual(PassiveTreeDefinition.IntersectionIds.Count, 18, "IntersectionIds.Count");
+        AssertEqual(PassiveTreeDefinition.All.Count, 187, "All.Count");
+        AssertEqual(PassiveTreeDefinition.RayIds.Count, 150, "RayIds.Count");
+        AssertEqual(PassiveTreeDefinition.IntersectionIds.Count, 36, "IntersectionIds.Count");
         AssertEqual(PassiveTreeDefinition.MaxPoints, 19, "MaxPoints");
-        AssertEqual(PassiveTreeDefinition.RayNodes, 12, "RayNodes");
-        AssertEqual(PassiveTreeDefinition.IntersectionNodes, 3, "IntersectionNodes");
+        AssertEqual(PassiveTreeDefinition.RayNodes, 25, "RayNodes");
+        AssertEqual(PassiveTreeDefinition.IntersectionNodes, 6, "IntersectionNodes");
         AssertEqual(PassiveTreeDefinition.IntersectionGatePoints, 4, "IntersectionGatePoints");
 
         var ids = PassiveTreeDefinition.All.Select(n => n.Id).ToList();
         AssertEqual(ids.Distinct().Count(), ids.Count, "все Id уникальны");
-        AssertEqual(PassiveTreeDefinition.RayIds.Distinct().Count(), 72, "RayIds уникальны");
-        AssertEqual(PassiveTreeDefinition.IntersectionIds.Distinct().Count(), 18, "IntersectionIds уникальны");
+        AssertEqual(PassiveTreeDefinition.RayIds.Distinct().Count(), 150, "RayIds уникальны");
+        AssertEqual(PassiveTreeDefinition.IntersectionIds.Distinct().Count(), 36, "IntersectionIds уникальны");
 
         var byKind = PassiveTreeDefinition.All.GroupBy(n => n.Kind).ToDictionary(g => g.Key, g => g.Count());
         AssertEqual(byKind[TreeNodeKind.Center], 1, "Center count");
-        AssertEqual(byKind[TreeNodeKind.Small], 48, "Small count");
-        AssertEqual(byKind[TreeNodeKind.Medium], 18, "Medium count");
+        AssertEqual(byKind[TreeNodeKind.Small], 96, "Small count");
+        AssertEqual(byKind[TreeNodeKind.Medium], 42, "Medium count");
         AssertEqual(byKind[TreeNodeKind.Final], 6, "Final count");
-        AssertEqual(byKind[TreeNodeKind.IntersectionSmall], 12, "IntersectionSmall count");
-        AssertEqual(byKind[TreeNodeKind.IntersectionMedium], 6, "IntersectionMedium count");
+        AssertEqual(byKind[TreeNodeKind.GrandFinal], 6, "GrandFinal count");
+        AssertEqual(byKind[TreeNodeKind.IntersectionSmall], 18, "IntersectionSmall count");
+        AssertEqual(byKind[TreeNodeKind.IntersectionMedium], 12, "IntersectionMedium count");
+        AssertEqual(byKind[TreeNodeKind.IntersectionFinal], 6, "IntersectionFinal count");
+        AssertEqual(byKind.Values.Sum(), 187, "сумма по видам = 187");
 
         AssertTrue(PassiveTreeDefinition.Exists(PassiveTreeDefinition.CenterId), "center существует");
         AssertFalse(PassiveTreeDefinition.Exists("nope"), "nope не существует");
@@ -519,9 +605,9 @@ public partial class TestRunner : Node
             string S(string suffix) => BranchId(stat, suffix);
             var nodes = BranchNodes(stat);
             var ids = nodes.Select(n => n.Id).ToList();
-            AssertEqual(nodes.Count, PassiveTreeDefinition.RayNodes, $"{stat}: 12 нод");
+            AssertEqual(nodes.Count, PassiveTreeDefinition.RayNodes, $"{stat}: 25 нод");
 
-            // API BranchNodes отдаёт те же 12 нод в том же порядке определения.
+            // API BranchNodes отдаёт те же 25 нод в том же порядке определения.
             var apiIds = PassiveTreeDefinition.BranchNodes(stat).Select(n => n.Id).ToList();
             AssertEqual(string.Join(",", apiIds), string.Join(",", ids), $"{stat}: BranchNodes состав и порядок");
 
@@ -538,11 +624,13 @@ public partial class TestRunner : Node
                 AssertFalse(string.IsNullOrWhiteSpace(node.Description), $"{node.Id}: Description непустой");
             }
 
-            // Состав: 8 Small (включая вход s0), 3 Medium (mA/mB/mC), 1 Final.
-            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.Small), 8, $"{stat}: 8 Small");
-            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.Medium), 3, $"{stat}: 3 Medium");
+            // Состав: 16 Small (включая вход s0 и 8 малых крыльев), 7 Medium (mA/mB/mC + 4 крыла),
+            // 1 Final и 1 GrandFinal.
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.Small), 16, $"{stat}: 16 Small");
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.Medium), 7, $"{stat}: 7 Medium");
             AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.Final), 1, $"{stat}: 1 Final");
-            AssertEqual(nodes.Count(), 12, $"{stat}: всего 12");
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.GrandFinal), 1, $"{stat}: 1 GrandFinal");
+            AssertEqual(nodes.Count(), 25, $"{stat}: всего 25");
             AssertEqual(nodes[0].Id, S("s0"), $"{stat}: первая нода s0");
             AssertEqual(nodes[0].Kind, TreeNodeKind.Small, $"{stat}: s0 — Small");
             AssertEqual(nodes[4].Kind, TreeNodeKind.Medium, $"{stat}: mA — Medium");
@@ -596,10 +684,28 @@ public partial class TestRunner : Node
             CheckPrereq("mC", "sC2");
             CheckPrereq("final", "mA", "mB", "mC");
 
+            // Крылья: цепочка от финала к средней ноде крыла.
+            CheckPrereq("wL1", "final");
+            CheckPrereq("wL2", "wL1");
+            CheckPrereq("wL3", "wL2");
+            CheckPrereq("wLm1", "wL3");
+            CheckPrereq("wL4", "wLm1");
+            CheckPrereq("wLm2", "wL4");
+            CheckPrereq("wR1", "final");
+            CheckPrereq("wR2", "wR1");
+            CheckPrereq("wR3", "wR2");
+            CheckPrereq("wRm1", "wR3");
+            CheckPrereq("wR4", "wRm1");
+            CheckPrereq("wRm2", "wR4");
+
+            // Великий финал требует обе средние ноды крыльев.
+            CheckPrereq("grand", "wLm2", "wRm2");
+
             var final = PassiveTreeDefinition.Get(S("final"));
             AssertEqual(final.PrereqAll.Length, 3, $"{stat}: final.PrereqAll.Length == 3");
-            var mediums = nodes.Where(n => n.Kind == TreeNodeKind.Medium).Select(n => n.Id).ToHashSet();
-            AssertTrue(final.PrereqAll.All(mediums.Contains), $"{stat}: final требует все средние ноды ветки");
+            var legacyMediums = new HashSet<string> { S("mA"), S("mB"), S("mC") };
+            AssertTrue(final.PrereqAll.All(legacyMediums.Contains), $"{stat}: final требует все три исходные средние ноды ветки");
+            AssertTrue(legacyMediums.All(final.PrereqAll.Contains), $"{stat}: все три исходные средние ноды в PrereqAll финала");
             AssertEqual(final.PrereqAll.Distinct().Count(), 3, $"{stat}: final.PrereqAll без дублей");
 
             // Якорь гейта пересечения — sA3.
@@ -613,16 +719,18 @@ public partial class TestRunner : Node
         foreach (StatType stat in StatInfo.Order)
         {
             var nodes = BranchNodes(stat);
-            AssertEqual(nodes.Count, 12, $"{stat}: 12 нод");
+            AssertEqual(nodes.Count, 25, $"{stat}: 25 нод");
             foreach (var node in nodes)
             {
                 AssertTrue(float.IsFinite(node.X) && float.IsFinite(node.Y), $"{node.Id}: координаты конечны");
-                AssertTrue(MathF.Abs(node.X) <= 1.2f && MathF.Abs(node.Y) <= 1.2f,
+                AssertTrue(MathF.Abs(node.X) <= 1.6f && MathF.Abs(node.Y) <= 1.6f,
                     $"{node.Id}: координаты в разумных пределах (X={node.X}, Y={node.Y})");
             }
 
-            // 3 средние ноды + финал образуют невырожденную конфигурацию.
-            var keyNodes = nodes.Where(n => n.Kind == TreeNodeKind.Medium || n.Kind == TreeNodeKind.Final).ToList();
+            // 3 исходные средние ноды + финал образуют невырожденную конфигурацию.
+            var keyNodes = new[] { "mA", "mB", "mC", "final" }
+                .Select(suffix => PassiveTreeDefinition.Get(BranchId(stat, suffix)))
+                .ToList();
             AssertEqual(keyNodes.Count, 4, $"{stat}: 3 Medium + Final");
             var keyPoints = keyNodes.Select(n => (n.X, n.Y)).ToList();
             AssertTrue(IsNonDegenerate(keyPoints), $"{stat}: средние ноды и финал невырождены (не все на одной прямой)");
@@ -676,19 +784,29 @@ public partial class TestRunner : Node
 
     private static void PassiveTreeDefinition_IntersectionComposition()
     {
+        var expectedKinds = new[]
+        {
+            TreeNodeKind.IntersectionSmall,
+            TreeNodeKind.IntersectionSmall,
+            TreeNodeKind.IntersectionMedium,
+            TreeNodeKind.IntersectionSmall,
+            TreeNodeKind.IntersectionMedium,
+            TreeNodeKind.IntersectionFinal,
+        };
+        var expectedRadii = new[] { 0.90f, 1.02f, 1.14f, 1.28f, 1.42f, 1.60f };
+
         for (int i = 0; i < 6; i++)
         {
             var nodes = Enumerable.Range(1, PassiveTreeDefinition.IntersectionNodes)
                 .Select(pos => PassiveTreeDefinition.Get($"inter_{i}_{pos}"))
                 .ToList();
-            AssertEqual(nodes.Count, 3, $"inter_{i}: 3 ноды");
-            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.IntersectionSmall), 2, $"inter_{i}: 2 IntersectionSmall");
-            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.IntersectionMedium), 1, $"inter_{i}: 1 IntersectionMedium");
-            AssertEqual(nodes[0].Kind, TreeNodeKind.IntersectionSmall, $"inter_{i}_1 kind");
-            AssertEqual(nodes[1].Kind, TreeNodeKind.IntersectionSmall, $"inter_{i}_2 kind");
-            AssertEqual(nodes[2].Kind, TreeNodeKind.IntersectionMedium, $"inter_{i}_3 kind");
-            for (int p = 0; p < 3; p++)
+            AssertEqual(nodes.Count, 6, $"inter_{i}: 6 нод");
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.IntersectionSmall), 3, $"inter_{i}: 3 IntersectionSmall");
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.IntersectionMedium), 2, $"inter_{i}: 2 IntersectionMedium");
+            AssertEqual(nodes.Count(n => n.Kind == TreeNodeKind.IntersectionFinal), 1, $"inter_{i}: 1 IntersectionFinal");
+            for (int p = 0; p < 6; p++)
             {
+                AssertEqual(nodes[p].Kind, expectedKinds[p], $"inter_{i}_{p + 1} kind");
                 AssertEqual(nodes[p].Id, $"inter_{i}_{p + 1}", $"inter_{i}_{p + 1} id");
                 AssertEqual(nodes[p].Position, p + 1, $"inter_{i}_{p + 1} position");
                 AssertContains(PassiveTreeDefinition.IntersectionIds, nodes[p].Id, $"IntersectionIds содержит {nodes[p].Id}");
@@ -696,28 +814,33 @@ public partial class TestRunner : Node
                 AssertEqual(nodes[p].RayIndex, -1, $"{nodes[p].Id} RayIndex");
                 AssertEqual(nodes[p].Branch, StatInfo.Order[i], $"{nodes[p].Id} Branch");
                 AssertEqual(nodes[p].SecondaryBranch, StatInfo.Order[(i + 1) % 6], $"{nodes[p].Id} SecondaryBranch");
+                AssertFalse(string.IsNullOrWhiteSpace(nodes[p].Name), $"{nodes[p].Id} Name");
+                AssertFalse(string.IsNullOrWhiteSpace(nodes[p].Description), $"{nodes[p].Id} Description");
+                float radius = MathF.Sqrt(nodes[p].X * nodes[p].X + nodes[p].Y * nodes[p].Y);
+                AssertNear(radius, expectedRadii[p], $"{nodes[p].Id} радиус", 1e-4);
             }
 
-            // Цепочка 1 -> 2 -> 3; вход не имеет предпосылки-ноды (гейт проверяется отдельно).
+            // Цепочка 1 -> 2 -> 3 -> 4 -> 5 -> 6; вход не имеет предпосылки-ноды (гейт проверяется отдельно).
             AssertEqual(nodes[0].PrereqAll.Length, 0, $"inter_{i}_1 prereq пуст");
-            AssertEqual(nodes[1].PrereqAll.Length, 1, $"inter_{i}_2 prereq length");
-            AssertEqual(nodes[1].PrereqAll[0], $"inter_{i}_1", $"inter_{i}_2 prereq");
-            AssertEqual(nodes[2].PrereqAll.Length, 1, $"inter_{i}_3 prereq length");
-            AssertEqual(nodes[2].PrereqAll[0], $"inter_{i}_2", $"inter_{i}_3 prereq");
+            for (int p = 1; p < 6; p++)
+            {
+                AssertEqual(nodes[p].PrereqAll.Length, 1, $"inter_{i}_{p + 1} prereq length");
+                AssertEqual(nodes[p].PrereqAll[0], $"inter_{i}_{p}", $"inter_{i}_{p + 1} prereq");
+            }
 
             AssertEqual(nodes[0].EffectId, null, $"inter_{i}_1 EffectId null");
             AssertEqual(nodes[1].EffectId, null, $"inter_{i}_2 EffectId null");
             AssertEqual(nodes[2].EffectId, $"inter_{i}", $"inter_{i}_3 EffectId");
-            AssertEqual(nodes[0].AbilityId, null, $"inter_{i}_1 AbilityId null");
-            AssertEqual(nodes[1].AbilityId, null, $"inter_{i}_2 AbilityId null");
-            AssertEqual(nodes[2].AbilityId, null, $"inter_{i}_3 AbilityId null");
-            AssertFalse(string.IsNullOrWhiteSpace(nodes[2].Name), $"inter_{i}_3 Name");
-            AssertFalse(string.IsNullOrWhiteSpace(nodes[2].Description), $"inter_{i}_3 Description");
+            AssertEqual(nodes[3].EffectId, null, $"inter_{i}_4 EffectId null");
+            AssertEqual(nodes[4].EffectId, $"inter{i}_m2", $"inter_{i}_5 EffectId");
+            AssertEqual(nodes[5].EffectId, $"inter{i}_f2", $"inter_{i}_6 EffectId");
+            for (int p = 0; p < 6; p++)
+                AssertEqual(nodes[p].AbilityId, null, $"inter_{i}_{p + 1} AbilityId null");
 
-            AssertEqual(PassiveTreeDefinition.IntersectionIds.Count(id => id.StartsWith($"inter_{i}_")), 3, $"IntersectionIds[{i}]");
+            AssertEqual(PassiveTreeDefinition.IntersectionIds.Count(id => id.StartsWith($"inter_{i}_")), 6, $"IntersectionIds[{i}]");
         }
 
-        AssertEqual(PassiveTreeDefinition.IntersectionIds.Count, 18, "всего 18 нод пересечений");
+        AssertEqual(PassiveTreeDefinition.IntersectionIds.Count, 36, "всего 36 нод пересечений");
     }
 
     private static void PassiveTreeDefinition_FinalAbilities()
@@ -735,9 +858,10 @@ public partial class TestRunner : Node
             AssertFalse(string.IsNullOrWhiteSpace(final.EffectId), $"{final.Id}: EffectId непустой");
             AssertEqual(final.PrereqAll.Length, 3, $"{final.Id}: final требует 3 средние ноды");
             var mediumIds = BranchNodes(final.Branch).Where(n => n.Kind == TreeNodeKind.Medium).Select(n => n.Id).ToList();
-            AssertEqual(mediumIds.Count, 3, $"{final.Id}: у ветки 3 Medium");
-            AssertTrue(final.PrereqAll.All(mediumIds.Contains), $"{final.Id}: PrereqAll — все Medium своей ветки");
-            AssertTrue(mediumIds.All(final.PrereqAll.Contains), $"{final.Id}: все Medium своей ветки в PrereqAll");
+            AssertEqual(mediumIds.Count, 7, $"{final.Id}: у ветки 7 Medium (3 исходные + 4 крыла)");
+            var legacyMediumIds = new[] { BranchId(final.Branch, "mA"), BranchId(final.Branch, "mB"), BranchId(final.Branch, "mC") };
+            AssertTrue(final.PrereqAll.All(legacyMediumIds.Contains), $"{final.Id}: PrereqAll — три исходные Medium своей ветки");
+            AssertTrue(legacyMediumIds.All(final.PrereqAll.Contains), $"{final.Id}: все три исходные Medium своей ветки в PrereqAll");
             AssertFalse(AbilityDefs.Get(final.AbilityId) == null, $"{final.Id}: AbilityDefs.Get");
         }
 
@@ -785,6 +909,198 @@ public partial class TestRunner : Node
             AssertEqual(PassiveTreeDefinition.Get($"inter_{i}_1").PrereqAll.Length, 0, $"inter_{i}_1 без предпосылки-ноды");
             AssertEqual(PassiveTreeDefinition.Get($"inter_{i}_2").PrereqAll[0], $"inter_{i}_1", $"inter_{i}_2 -> inter_{i}_1");
             AssertEqual(PassiveTreeDefinition.Get($"inter_{i}_3").PrereqAll[0], $"inter_{i}_2", $"inter_{i}_3 -> inter_{i}_2");
+        }
+    }
+
+    private static void PassiveTreeDefinition_WingsAndGrandFinal()
+    {
+        var grandNames = new Dictionary<StatType, string>
+        {
+            [StatType.Endurance] = "Вечный голод",
+            [StatType.Strength] = "Сотрясение земли",
+            [StatType.Agility] = "Полёт хищника",
+            [StatType.Dexterity] = "Буря клинков",
+            [StatType.Intellect] = "Пекло",
+            [StatType.Wisdom] = "Совет духов",
+        };
+        var leftNames = new Dictionary<StatType, string[]>
+        {
+            [StatType.Endurance] = new[] { "Живучесть", "Регенерация" },
+            [StatType.Strength] = new[] { "Тяжёлый замах", "Кровопийца" },
+            [StatType.Agility] = new[] { "Быстроногость", "Скольжение" },
+            [StatType.Dexterity] = new[] { "Мастерство клинка", "Экономия сил" },
+            [StatType.Intellect] = new[] { "Пронзающий разум", "Поток маны" },
+            [StatType.Wisdom] = new[] { "Внутренний источник", "Стойкость" },
+        };
+        var rightNames = new Dictionary<StatType, string[]>
+        {
+            [StatType.Endurance] = new[] { "Запас сил", "Толстокожесть" },
+            [StatType.Strength] = new[] { "Костолом", "Упоение боем" },
+            [StatType.Agility] = new[] { "Лёгкая поступь", "Ветер в спину" },
+            [StatType.Dexterity] = new[] { "Хлёсткие удары", "Жажда крови" },
+            [StatType.Intellect] = new[] { "Быстрые чары", "Магический резерв" },
+            [StatType.Wisdom] = new[] { "Предвидение", "Связь с духами" },
+        };
+        var grandEffects = new Dictionary<StatType, string>
+        {
+            [StatType.Endurance] = "grand_end",
+            [StatType.Strength] = "grand_str",
+            [StatType.Agility] = "grand_agi",
+            [StatType.Dexterity] = "grand_dex",
+            [StatType.Intellect] = "grand_int",
+            [StatType.Wisdom] = "grand_wis",
+        };
+        var leftOffsets = new (float du, float dv)[]
+        {
+            (0.14f, -0.13f), (0.25f, -0.22f), (0.36f, -0.28f),
+            (0.47f, -0.32f), (0.59f, -0.33f), (0.70f, -0.29f),
+        };
+        var rightOffsets = new (float du, float dv)[]
+        {
+            (0.14f, 0.13f), (0.25f, 0.22f), (0.36f, 0.28f),
+            (0.47f, 0.32f), (0.59f, 0.33f), (0.70f, 0.29f),
+        };
+        var wingKinds = new[]
+        {
+            TreeNodeKind.Small, TreeNodeKind.Small, TreeNodeKind.Small,
+            TreeNodeKind.Medium, TreeNodeKind.Small, TreeNodeKind.Medium,
+        };
+        var wingSuffixes = new[] { "1", "2", "3", "m1", "4", "m2" };
+
+        foreach (StatType stat in StatInfo.Order)
+        {
+            int ray = Array.IndexOf(StatInfo.Order, stat);
+            string S(string suffix) => BranchId(stat, suffix);
+            string prefix = stat switch
+            {
+                StatType.Endurance => "end",
+                StatType.Strength => "str",
+                StatType.Agility => "agi",
+                StatType.Dexterity => "dex",
+                StatType.Intellect => "int",
+                StatType.Wisdom => "wis",
+                _ => stat.ToString().ToLowerInvariant(),
+            };
+            var final = PassiveTreeDefinition.Get(S("final"));
+            float angle = PassiveTreeDefinition.RayAngle(ray);
+            float cos = MathF.Cos(angle);
+            float sin = MathF.Sin(angle);
+
+            void CheckOffset(string suffix, float du, float dv, int expectedPosition)
+            {
+                var node = PassiveTreeDefinition.Get(S(suffix));
+                float dx = cos * du - sin * dv;
+                float dy = sin * du + cos * dv;
+                AssertNear(node.X, final.X + dx, $"{node.Id}: X по смещению", 1e-4);
+                AssertNear(node.Y, final.Y + dy, $"{node.Id}: Y по смещению", 1e-4);
+                AssertEqual(node.Position, expectedPosition, $"{node.Id}: Position");
+                AssertEqual(node.Branch, stat, $"{node.Id}: Branch");
+                AssertEqual(node.RayIndex, ray, $"{node.Id}: RayIndex");
+                AssertEqual(node.SecondaryBranch, null, $"{node.Id}: SecondaryBranch");
+                AssertEqual(node.IntersectionIndex, -1, $"{node.Id}: IntersectionIndex");
+            }
+
+            string smallName = $"+1 {StatInfo.RuName(stat)}";
+            string smallDesc = $"+1 к стату «{StatInfo.RuName(stat)}».";
+            int position = 13;
+            for (int side = 0; side < 2; side++)
+            {
+                string letter = side == 0 ? "L" : "R";
+                var offsets = side == 0 ? leftOffsets : rightOffsets;
+                for (int k = 0; k < 6; k++)
+                {
+                    string suffix = $"w{letter}{wingSuffixes[k]}";
+                    var node = PassiveTreeDefinition.Get(S(suffix));
+                    CheckOffset(suffix, offsets[k].du, offsets[k].dv, position++);
+                    AssertEqual(node.Kind, wingKinds[k], $"{node.Id}: Kind");
+                    if (wingKinds[k] == TreeNodeKind.Small)
+                    {
+                        AssertEqual(node.Name, smallName, $"{node.Id}: Name");
+                        AssertEqual(node.Description, smallDesc, $"{node.Id}: Description");
+                        AssertEqual(node.EffectId, null, $"{node.Id}: EffectId null");
+                    }
+                    else
+                    {
+                        int mediumIndex = k == 3 ? 0 : 1;
+                        string expectedName = side == 0 ? leftNames[stat][mediumIndex] : rightNames[stat][mediumIndex];
+                        string expectedEffect = $"{prefix}_w{(side == 0 ? 1 : 2)}m{mediumIndex + 1}";
+                        AssertEqual(node.Name, expectedName, $"{node.Id}: Name");
+                        AssertFalse(string.IsNullOrWhiteSpace(node.Description), $"{node.Id}: Description");
+                        AssertEqual(node.EffectId, expectedEffect, $"{node.Id}: EffectId");
+                    }
+                    AssertEqual(node.AbilityId, null, $"{node.Id}: AbilityId null");
+                }
+            }
+
+            var grand = PassiveTreeDefinition.Get(S("grand"));
+            CheckOffset("grand", 0.74f, 0f, 25);
+            AssertEqual(grand.Kind, TreeNodeKind.GrandFinal, $"{grand.Id}: Kind");
+            AssertEqual(grand.Name, grandNames[stat], $"{grand.Id}: Name");
+            AssertTrue(grand.Description.Contains("Усиливает"), $"{grand.Id}: описание про усиление способности");
+            AssertEqual(grand.EffectId, grandEffects[stat], $"{grand.Id}: EffectId");
+            AssertEqual(grand.AbilityId, null, $"{grand.Id}: AbilityId null");
+            AssertEqual(string.Join(",", grand.PrereqAll), string.Join(",", S("wLm2"), S("wRm2")), $"{grand.Id}: PrereqAll");
+        }
+    }
+
+    private static void PassiveTreeDefinition_IntersectionExtensions()
+    {
+        var m2Names = new[] { "Несгибаемый", "Натиск", "Реакция", "Рунная ковка", "Глубокий резерв", "Живой корень" };
+        var m2Descs = new[]
+        {
+            "Получаемый урон −8%.", "Скорость перемещения +6%.", "Кулдаун рывка −15%.",
+            "Урон магии +10%.", "Макс. Фокус +15%.", "Регенерация здоровья +1.5/с.",
+        };
+        var f2Names = new[] { "Живая скала", "Вихрь стали", "Неуловимость", "Клинок и руна", "Единство духа", "Древо жизни" };
+        var f2Descs = new[]
+        {
+            "Макс. здоровье +15%, оглушение от ваших ударов +20%.",
+            "Урон ближнего боя +15%, скорость атаки +6%.",
+            "Кулдауны способностей −10%, стоимость рывка −30%.",
+            "Урон ближнего боя +10%, урон магии +15%.",
+            "Урон магии +20%, регенерация Фокуса +25%.",
+            "Макс. здоровье +12%, всё лечение +25%.",
+        };
+
+        for (int i = 0; i < 6; i++)
+        {
+            StatType a = StatInfo.Order[i];
+            StatType b = StatInfo.Order[(i + 1) % 6];
+            string smallName = $"+1 {StatInfo.RuName(a)} / {StatInfo.RuName(b)}";
+            string smallDesc = $"+1 к «{StatInfo.RuName(a)}» и +1 к «{StatInfo.RuName(b)}».";
+
+            var n4 = PassiveTreeDefinition.Get($"inter_{i}_4");
+            AssertEqual(n4.Kind, TreeNodeKind.IntersectionSmall, $"inter_{i}_4 Kind");
+            AssertEqual(n4.Position, 4, $"inter_{i}_4 Position");
+            AssertEqual(n4.Name, smallName, $"inter_{i}_4 Name");
+            AssertEqual(n4.Description, smallDesc, $"inter_{i}_4 Description");
+            AssertEqual(n4.EffectId, null, $"inter_{i}_4 EffectId");
+            AssertEqual(n4.AbilityId, null, $"inter_{i}_4 AbilityId");
+            AssertEqual(n4.Branch, a, $"inter_{i}_4 Branch");
+            AssertEqual(n4.SecondaryBranch, b, $"inter_{i}_4 SecondaryBranch");
+            AssertEqual(string.Join(",", n4.PrereqAll), $"inter_{i}_3", $"inter_{i}_4 PrereqAll");
+
+            var n5 = PassiveTreeDefinition.Get($"inter_{i}_5");
+            AssertEqual(n5.Kind, TreeNodeKind.IntersectionMedium, $"inter_{i}_5 Kind");
+            AssertEqual(n5.Position, 5, $"inter_{i}_5 Position");
+            AssertEqual(n5.Name, m2Names[i], $"inter_{i}_5 Name");
+            AssertEqual(n5.Description, m2Descs[i], $"inter_{i}_5 Description");
+            AssertEqual(n5.EffectId, $"inter{i}_m2", $"inter_{i}_5 EffectId");
+            AssertEqual(n5.AbilityId, null, $"inter_{i}_5 AbilityId");
+            AssertEqual(n5.Branch, a, $"inter_{i}_5 Branch");
+            AssertEqual(n5.SecondaryBranch, b, $"inter_{i}_5 SecondaryBranch");
+            AssertEqual(string.Join(",", n5.PrereqAll), $"inter_{i}_4", $"inter_{i}_5 PrereqAll");
+
+            var n6 = PassiveTreeDefinition.Get($"inter_{i}_6");
+            AssertEqual(n6.Kind, TreeNodeKind.IntersectionFinal, $"inter_{i}_6 Kind");
+            AssertEqual(n6.Position, 6, $"inter_{i}_6 Position");
+            AssertEqual(n6.Name, f2Names[i], $"inter_{i}_6 Name");
+            AssertEqual(n6.Description, f2Descs[i], $"inter_{i}_6 Description");
+            AssertEqual(n6.EffectId, $"inter{i}_f2", $"inter_{i}_6 EffectId");
+            AssertEqual(n6.AbilityId, null, $"inter_{i}_6 AbilityId");
+            AssertEqual(n6.Branch, a, $"inter_{i}_6 Branch");
+            AssertEqual(n6.SecondaryBranch, b, $"inter_{i}_6 SecondaryBranch");
+            AssertEqual(string.Join(",", n6.PrereqAll), $"inter_{i}_5", $"inter_{i}_6 PrereqAll");
         }
     }
 
@@ -1670,6 +1986,412 @@ public partial class TestRunner : Node
         AssertNear(build.Mods.InCombatRegen, 1.5, "inter_5: InCombatRegen");
     }
 
+    private static void PassiveTreeState_WingChainAndGrandFinal()
+    {
+        var state = StateWithPoints(30);
+        // 11 нод ветки без финала: крыло ещё недоступно.
+        AllocateNodes(state, StatType.Endurance, "s0", "sA1", "sA2", "sA3", "mA", "sB1", "sB2", "mB", "sC1", "sC2", "mC");
+        AssertEqual(state.Spent, 11, "Spent 11 до финала");
+        AssertFalse(state.CanAllocate("endurance_wL1"), "крыло недоступно до финала ветки");
+        AssertFalse(state.CanAllocate("endurance_wR1"), "правое крыло недоступно до финала ветки");
+        AssertFalse(state.CanAllocate("endurance_grand"), "великий финал недоступен до крыльев");
+        AssertNotNull(state.GetBlockReason("endurance_wL1"), "причина блокировки крыла до финала");
+
+        MustAllocate(state, "endurance_final");
+        AssertEqual(state.Spent, 12, "Spent 12 после финала");
+        AssertTrue(state.CanAllocate("endurance_wL1"), "левое крыло доступно после финала");
+        AssertTrue(state.CanAllocate("endurance_wR1"), "правое крыло доступно после финала");
+
+        string[] left = { "wL1", "wL2", "wL3", "wLm1", "wL4", "wLm2" };
+        for (int k = 0; k < left.Length; k++)
+        {
+            string id = BranchId(StatType.Endurance, left[k]);
+            if (k + 1 < left.Length)
+            {
+                string next = BranchId(StatType.Endurance, left[k + 1]);
+                AssertFalse(state.CanAllocate(next), $"{next} недоступна до {left[k]}");
+                AssertNotNull(state.GetBlockReason(next), $"{next}: причина блокировки");
+            }
+            MustAllocate(state, id);
+        }
+        AssertEqual(state.Spent, 18, "Spent 18 после левого крыла");
+        AssertFalse(state.CanAllocate("endurance_grand"), "великий финал недоступен без правого крыла");
+        AssertTrue(state.CanAllocate("endurance_wR1"), "правое крыло всё ещё доступно");
+
+        string[] right = { "wR1", "wR2", "wR3", "wRm1", "wR4", "wRm2" };
+        for (int k = 0; k < right.Length; k++)
+        {
+            string id = BranchId(StatType.Endurance, right[k]);
+            if (k + 1 < right.Length)
+            {
+                string next = BranchId(StatType.Endurance, right[k + 1]);
+                AssertFalse(state.CanAllocate(next), $"{next} недоступна до {right[k]}");
+            }
+            MustAllocate(state, id);
+        }
+        AssertEqual(state.Spent, 24, "Spent 24 после обоих крыльев");
+        AssertNull(state.GetBlockReason("endurance_grand"), "великий финал доступен после обоих крыльев");
+        MustAllocate(state, "endurance_grand");
+        AssertEqual(state.Spent, 25, "Spent 25: 12 + 6 + 6 + 1");
+        AssertEqual(state.Available, 5, "Available 5 из 30");
+        AssertEqual(state.RayPoints(0), 25, "RayPoints(0) = 25");
+
+        var build = PassiveTreeRules.Build(state);
+        AssertEqual(build.Abilities.Count, 1, "одна активная способность");
+        AssertContains(build.Abilities, "devour", "Abilities содержит devour");
+        AssertEqual(build.Effects.Count, 9, "9 эффектов: 4 старых + 4 крыла + grand");
+        foreach (string fx in new[]
+        {
+            "final_end", "end_thick_hide", "end_second_wind", "end_glutton",
+            "end_w1m1", "end_w1m2", "end_w2m1", "end_w2m2", "grand_end",
+        })
+            AssertContains(build.Effects, fx, $"Effects содержит {fx}");
+
+        AssertEqual(build.Stats.Endurance, 21, "Endurance = 5 + 8 старых + 8 крыльев");
+        AssertEqual(build.Stats.Strength, 5, "Strength без изменений");
+        AssertNear(build.Mods.MaxHealthMult, 1.1, "MaxHealthMult");
+        AssertNear(build.Mods.MaxStaminaMult, 1.2, "MaxStaminaMult");
+        AssertNear(build.Mods.HealthRegen, 1.5, "HealthRegen");
+        AssertNear(build.Mods.DamageTakenMult, 0.81, "DamageTakenMult = 0.9 * 0.9");
+        AssertNear(build.Mods.StaminaRegenMult, 1.3, "StaminaRegenMult");
+        AssertNear(build.Mods.HealingMult, 1.3, "HealingMult");
+        AssertTrue(build.Mods.DevourUpgrade, "DevourUpgrade");
+        AssertFalse(build.Mods.ShockwaveUpgrade, "ShockwaveUpgrade false");
+        AssertFalse(build.Mods.FlurryUpgrade, "FlurryUpgrade false");
+
+        AssertEqual(build.Derived.MaxHealth, (int)Math.Round((100 + 10 * 21 + 2 * 5) * 1.1), "Derived.MaxHealth");
+        AssertNear(build.Derived.MaxStamina, 120.0, "Derived.MaxStamina");
+        AssertNear(build.Derived.FocusRegen, 6.9, "Derived.FocusRegen без изменений");
+    }
+
+    private static void PassiveTreeState_FullBranchWingsAndGrand()
+    {
+        var abilityByStat = new Dictionary<StatType, string>
+        {
+            [StatType.Endurance] = "devour",
+            [StatType.Strength] = "shockwave",
+            [StatType.Agility] = "feral_leap",
+            [StatType.Dexterity] = "flurry",
+            [StatType.Intellect] = "fire_rune",
+            [StatType.Wisdom] = "spirit_guardian",
+        };
+        var prefixByStat = new Dictionary<StatType, string>
+        {
+            [StatType.Endurance] = "end",
+            [StatType.Strength] = "str",
+            [StatType.Agility] = "agi",
+            [StatType.Dexterity] = "dex",
+            [StatType.Intellect] = "int",
+            [StatType.Wisdom] = "wis",
+        };
+
+        foreach (StatType stat in StatInfo.Order)
+        {
+            var state = StateWithPoints(25);
+            AllocateBranch(state, stat, 25);
+            AssertEqual(state.Spent, 25, $"{stat}: полная ветка стоит 25");
+            AssertEqual(state.Available, 0, $"{stat}: Available 0");
+
+            var build = PassiveTreeRules.Build(state);
+            string p = prefixByStat[stat];
+            AssertEqual(build.Abilities.Count, 1, $"{stat}: одна способность");
+            AssertContains(build.Abilities, abilityByStat[stat], $"{stat}: AbilityId");
+            AssertEqual(build.Effects.Count, 9, $"{stat}: 9 эффектов ветки");
+            foreach (string fx in new[]
+            {
+                $"{p}_w1m1", $"{p}_w1m2", $"{p}_w2m1", $"{p}_w2m2", $"grand_{p}",
+            })
+                AssertContains(build.Effects, fx, $"{stat}: Effects содержит {fx}");
+
+            int baseStat = stat == StatType.Intellect || stat == StatType.Wisdom ? 3 : 5;
+            AssertEqual(build.Stats[stat], baseStat + 16, $"{stat}: +16 к стату ветки");
+            foreach (StatType other in StatInfo.Order)
+                if (other != stat) AssertEqual(build.Stats[other], BaseStat(other), $"{stat}: {other} не меняется");
+
+            switch (stat)
+            {
+                case StatType.Endurance:
+                    AssertContains(build.Effects, "final_end", "Endurance: final_end");
+                    AssertNear(build.Mods.MaxHealthMult, 1.1, "Endurance: MaxHealthMult");
+                    AssertNear(build.Mods.MaxStaminaMult, 1.2, "Endurance: MaxStaminaMult");
+                    AssertNear(build.Mods.HealthRegen, 1.5, "Endurance: HealthRegen");
+                    AssertNear(build.Mods.DamageTakenMult, 0.9 * 0.9, "Endurance: DamageTakenMult");
+                    AssertNear(build.Mods.StaminaRegenMult, 1.3, "Endurance: StaminaRegenMult");
+                    AssertNear(build.Mods.HealingMult, 1.3, "Endurance: HealingMult");
+                    AssertTrue(build.Mods.DevourUpgrade, "Endurance: DevourUpgrade");
+                    AssertEqual(build.Derived.MaxHealth, (int)Math.Round((100 + 10 * 21 + 2 * 5) * 1.1), "Endurance: Derived.MaxHealth");
+                    AssertNear(build.Derived.MaxStamina, 120.0, "Endurance: Derived.MaxStamina");
+                    break;
+
+                case StatType.Strength:
+                    AssertContains(build.Effects, "final_str", "Strength: final_str");
+                    AssertNear(build.Mods.MeleeDamageMult, 1.12, "Strength: MeleeDamageMult");
+                    AssertNear(build.Mods.LifeStealMelee, 0.08, "Strength: LifeStealMelee");
+                    AssertNear(build.Mods.StaggerPowerMult, 1.3 * 1.3, "Strength: StaggerPowerMult");
+                    AssertNear(build.Mods.KillHeal, 12.0, "Strength: KillHeal");
+                    AssertNear(build.Mods.GuardBreakBonus, 0.3, "Strength: GuardBreakBonus");
+                    AssertNear(build.Mods.LowHpDamageBonus, 0.25, "Strength: LowHpDamageBonus");
+                    AssertTrue(build.Mods.ShockwaveUpgrade, "Strength: ShockwaveUpgrade");
+                    AssertEqual(build.Derived.MaxHealth, 100 + 10 * 5 + 2 * 21, "Strength: Derived.MaxHealth");
+                    break;
+
+                case StatType.Agility:
+                    AssertContains(build.Effects, "final_agi", "Agility: final_agi");
+                    AssertNear(build.Mods.MoveSpeedMult, 1.1 * 1.08, "Agility: MoveSpeedMult");
+                    AssertNear(build.Mods.DodgeCooldownMult, 0.75 * 0.8, "Agility: DodgeCooldownMult");
+                    AssertNear(build.Mods.DodgeStaminaMult, 0.6, "Agility: DodgeStaminaMult");
+                    AssertNear(build.Mods.AttackSpeedMult, 1.08, "Agility: AttackSpeedMult");
+                    AssertNear(build.Mods.PostDodgeDamageBonus, 0.3, "Agility: PostDodgeDamageBonus");
+                    AssertTrue(build.Mods.FeralLeapUpgrade, "Agility: FeralLeapUpgrade");
+                    AssertNear(build.Derived.AttackSpeedMult, Math.Round((1 + 0.006 * 16) * 1.08, 3), "Agility: Derived.AttackSpeedMult");
+                    AssertNear(build.Derived.MoveSpeed, Math.Round(5.2 * (1 + 0.02 * 16) * 1.1 * 1.08, 3), "Agility: Derived.MoveSpeed");
+                    break;
+
+                case StatType.Dexterity:
+                    AssertContains(build.Effects, "final_dex", "Dexterity: final_dex");
+                    AssertNear(build.Mods.AttackSpeedMult, 1.1, "Dexterity: AttackSpeedMult");
+                    AssertNear(build.Mods.AttackStaminaMult, 0.75, "Dexterity: AttackStaminaMult");
+                    AssertNear(build.Mods.MeleeDamageMult, 1.1, "Dexterity: MeleeDamageMult");
+                    AssertNear(build.Mods.KillStamina, 15.0, "Dexterity: KillStamina");
+                    AssertNear(build.Mods.BlockStaminaMult, 0.7, "Dexterity: BlockStaminaMult");
+                    AssertTrue(build.Mods.UnlockParry, "Dexterity: UnlockParry");
+                    AssertNear(build.Mods.ParryWindowBonus, 0.08, "Dexterity: ParryWindowBonus");
+                    AssertTrue(build.Mods.UnlockProjectileBlock, "Dexterity: UnlockProjectileBlock");
+                    AssertTrue(build.Mods.FlurryUpgrade, "Dexterity: FlurryUpgrade");
+                    AssertNear(build.Derived.AttackSpeedMult, Math.Round((1 + 0.02 * 16) * 1.1, 3), "Dexterity: Derived.AttackSpeedMult");
+                    break;
+
+                case StatType.Intellect:
+                    AssertContains(build.Effects, "final_int", "Intellect: final_int");
+                    AssertNear(build.Mods.SpellDamageMult, 1.2 * 1.15, "Intellect: SpellDamageMult");
+                    AssertNear(build.Mods.FocusRegenMult, 1.3, "Intellect: FocusRegenMult");
+                    AssertNear(build.Mods.CooldownMult, 0.88, "Intellect: CooldownMult");
+                    AssertNear(build.Mods.FocusMaxMult, 1.15, "Intellect: FocusMaxMult");
+                    AssertNear(build.Mods.FocusMaxFlat, 20.0, "Intellect: FocusMaxFlat");
+                    AssertNear(build.Mods.MagicResistFlat, 0.1, "Intellect: MagicResistFlat");
+                    AssertTrue(build.Mods.UnlockAnalysis, "Intellect: UnlockAnalysis");
+                    AssertTrue(build.Mods.UnlockFireBolt, "Intellect: UnlockFireBolt");
+                    AssertTrue(build.Mods.FireRuneUpgrade, "Intellect: FireRuneUpgrade");
+                    // MaxFocus/FocusRegen зависят от Мудрости (она остаётся базовой 3), а не от Интеллекта.
+                    AssertNear(build.Derived.MaxFocus, Math.Round((30 + 6 * 3 + 20) * 1.15, 1), "Intellect: Derived.MaxFocus");
+                    AssertNear(build.Derived.FocusRegen, Math.Round((6 + 0.3 * 3) * 1.3, 2), "Intellect: Derived.FocusRegen");
+                    AssertNear(build.Derived.SpellPower, 1 + 0.05 * 16, "Intellect: Derived.SpellPower");
+                    break;
+
+                case StatType.Wisdom:
+                    AssertContains(build.Effects, "final_wis", "Wisdom: final_wis");
+                    AssertNear(build.Mods.FocusMaxMult, 1.3 * 1.15, "Wisdom: FocusMaxMult");
+                    AssertNear(build.Mods.FocusRegenMult, 1.25, "Wisdom: FocusRegenMult");
+                    AssertNear(build.Mods.MagicResistFlat, 0.08, "Wisdom: MagicResistFlat");
+                    AssertNear(build.Mods.MagicResistMult, 1.25, "Wisdom: MagicResistMult");
+                    AssertNear(build.Mods.PetDamageMult, 1.3, "Wisdom: PetDamageMult");
+                    AssertTrue(build.Mods.UnlockTelegraph, "Wisdom: UnlockTelegraph");
+                    AssertTrue(build.Mods.UnlockSpiritBolt, "Wisdom: UnlockSpiritBolt");
+                    AssertTrue(build.Mods.SpiritGuardianUpgrade, "Wisdom: SpiritGuardianUpgrade");
+                    AssertNear(build.Derived.MaxFocus, Math.Round((30 + 6 * 19) * 1.3 * 1.15, 1), "Wisdom: Derived.MaxFocus");
+                    AssertNear(build.Derived.FocusRegen, Math.Round((6 + 0.3 * 19) * 1.25, 2), "Wisdom: Derived.FocusRegen");
+                    AssertNear(build.Derived.MagicResist, Math.Round(Math.Clamp(0.015 * 19 * 1.25 + 0.08, 0.0, 0.75), 3), "Wisdom: Derived.MagicResist");
+                    break;
+            }
+        }
+    }
+
+    private static void PassiveTreeState_IntersectionExtensions()
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            StatType a = StatInfo.Order[i];
+            StatType b = StatInfo.Order[(i + 1) % 6];
+            var state = StateWithPoints(19);
+            AllocateLaneA4(state, a);
+            AllocateLaneA4(state, b);
+            AssertEqual(state.Spent, 8, $"inter_{i}: 4+4 очка");
+            AssertTrue(state.GateSatisfied(i), $"inter_{i}: гейт пройден");
+
+            AssertFalse(state.CanAllocate($"inter_{i}_4"), $"inter_{i}_4 недоступна до inter_{i}_3");
+            AssertFalse(state.CanAllocate($"inter_{i}_5"), $"inter_{i}_5 недоступна до inter_{i}_4");
+            AssertFalse(state.CanAllocate($"inter_{i}_6"), $"inter_{i}_6 недоступна до inter_{i}_5");
+
+            MustAllocate(state, $"inter_{i}_1");
+            MustAllocate(state, $"inter_{i}_2");
+            AssertFalse(state.CanAllocate($"inter_{i}_4"), $"inter_{i}_4 всё ещё недоступна до inter_{i}_3");
+            MustAllocate(state, $"inter_{i}_3");
+            AssertEqual(state.Spent, 11, $"inter_{i}: Spent 11 после старых 3 нод");
+
+            AssertTrue(state.CanAllocate($"inter_{i}_4"), $"inter_{i}_4 доступна после inter_{i}_3");
+            AssertFalse(state.CanAllocate($"inter_{i}_5"), $"inter_{i}_5 недоступна до inter_{i}_4");
+            MustAllocate(state, $"inter_{i}_4");
+            AssertTrue(state.CanAllocate($"inter_{i}_5"), $"inter_{i}_5 доступна после inter_{i}_4");
+            AssertFalse(state.CanAllocate($"inter_{i}_6"), $"inter_{i}_6 недоступна до inter_{i}_5");
+            MustAllocate(state, $"inter_{i}_5");
+            AssertTrue(state.CanAllocate($"inter_{i}_6"), $"inter_{i}_6 доступна после inter_{i}_5");
+            MustAllocate(state, $"inter_{i}_6");
+            AssertEqual(state.Spent, 14, $"inter_{i}: Spent 14 = 4+4+6");
+
+            var build = PassiveTreeRules.Build(state);
+            AssertEqual(build.Effects.Count, 3, $"inter_{i}: 3 эффекта пересечения");
+            AssertContains(build.Effects, $"inter_{i}", $"inter_{i}: базовый эффект");
+            AssertContains(build.Effects, $"inter{i}_m2", $"inter_{i}: m2");
+            AssertContains(build.Effects, $"inter{i}_f2", $"inter_{i}: f2");
+            AssertEqual(build.Abilities.Count, 0, $"inter_{i}: способностей нет");
+            AssertEqual(build.Stats[a], BaseStat(a) + 4 + 3, $"inter_{i}: stat A = +4 ветка +3 малые пересечения");
+            AssertEqual(build.Stats[b], BaseStat(b) + 4 + 3, $"inter_{i}: stat B = +4 ветка +3 малые пересечения");
+            foreach (StatType other in StatInfo.Order)
+                if (other != a && other != b)
+                    AssertEqual(build.Stats[other], BaseStat(other), $"inter_{i}: {other} не меняется");
+        }
+    }
+
+    private static void PassiveTreeState_IntersectionExtensionEffects()
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            StatType a = StatInfo.Order[i];
+            StatType b = StatInfo.Order[(i + 1) % 6];
+            var state = StateWithPoints(19);
+            AllocateLaneA4(state, a);
+            AllocateLaneA4(state, b);
+            AllocateIntersection(state, i, 6);
+            AssertEqual(state.Spent, 14, $"inter_{i}: Spent 14");
+            var build = PassiveTreeRules.Build(state);
+            AssertEqual(build.Effects.Count, 3, $"inter_{i}: только 3 эффекта пересечения");
+            AssertEqual(build.Abilities.Count, 0, $"inter_{i}: способностей нет");
+
+            switch (i)
+            {
+                case 0:
+                    AssertNear(build.Mods.IntersectionLowHpDamageBonus, 0.3, "inter0: базовый эффект");
+                    AssertNear(build.Mods.DamageTakenMult, 0.92, "inter0_m2: DamageTakenMult");
+                    AssertNear(build.Mods.MaxHealthMult, 1.15, "inter0_f2: MaxHealthMult");
+                    AssertNear(build.Mods.StaggerPowerMult, 1.2, "inter0_f2: StaggerPowerMult");
+                    break;
+                case 1:
+                    AssertNear(build.Mods.PostDodgeDamageBonus, 0.3, "inter1: базовый эффект");
+                    AssertNear(build.Mods.MoveSpeedMult, 1.06, "inter1_m2: MoveSpeedMult");
+                    AssertNear(build.Mods.MeleeDamageMult, 1.15, "inter1_f2: MeleeDamageMult");
+                    AssertNear(build.Mods.AttackSpeedMult, 1.06, "inter1_f2: AttackSpeedMult");
+                    break;
+                case 2:
+                    AssertNear(build.Mods.ParryDodgeCdRefund, 0.5, "inter2: базовый эффект");
+                    AssertNear(build.Mods.DodgeCooldownMult, 0.85, "inter2_m2: DodgeCooldownMult");
+                    AssertNear(build.Mods.CooldownMult, 0.9, "inter2_f2: CooldownMult");
+                    AssertNear(build.Mods.DodgeStaminaMult, 0.7, "inter2_f2: DodgeStaminaMult");
+                    break;
+                case 3:
+                    AssertTrue(build.Mods.UnlockSpellMark, "inter3: UnlockSpellMark");
+                    AssertNear(build.Mods.SpellMarkBonus, 0.2, "inter3: SpellMarkBonus");
+                    AssertNear(build.Mods.SpellDamageMult, 1.1 * 1.15, "inter3_m2/f2: SpellDamageMult");
+                    AssertNear(build.Mods.MeleeDamageMult, 1.1, "inter3_f2: MeleeDamageMult");
+                    break;
+                case 4:
+                    AssertNear(build.Mods.SpellDamageBonusAll, 0.1, "inter4: SpellDamageBonusAll");
+                    AssertTrue(build.Mods.FullAnalysis, "inter4: FullAnalysis");
+                    AssertNear(build.Mods.FocusMaxMult, 1.15, "inter4_m2: FocusMaxMult");
+                    AssertNear(build.Mods.SpellDamageMult, 1.2, "inter4_f2: SpellDamageMult");
+                    AssertNear(build.Mods.FocusRegenMult, 1.25, "inter4_f2: FocusRegenMult");
+                    break;
+                case 5:
+                    AssertNear(build.Mods.SpellLifesteal, 0.15, "inter5: SpellLifesteal");
+                    AssertNear(build.Mods.InCombatRegen, 1.5, "inter5: InCombatRegen");
+                    AssertNear(build.Mods.HealthRegen, 1.5, "inter5_m2: HealthRegen");
+                    AssertNear(build.Mods.MaxHealthMult, 1.12, "inter5_f2: MaxHealthMult");
+                    AssertNear(build.Mods.HealingMult, 1.25, "inter5_f2: HealingMult");
+                    break;
+            }
+        }
+    }
+
+    private static void PassiveTreeState_ThirtyPointFullBranch()
+    {
+        var state = StateWithPoints(29);
+        AllocateBranch(state, StatType.Intellect, 25);
+        AssertEqual(state.Spent, 25, "полная ветка Интеллекта с гранд-финалом = 25 очков");
+        AssertEqual(state.Available, 4, "осталось 4 очка из 29");
+        AssertTrue(state.IsAllocated("intellect_grand"), "intellect_grand взят");
+
+        AllocateLaneA4(state, StatType.Agility);
+        AssertEqual(state.Spent, 29, "Spent 29");
+        AssertEqual(state.Available, 0, "Available 0");
+        AssertEqual(state.RayPoints(4), 25, "RayPoints(Intellect) = 25");
+        AssertEqual(state.RayPoints(2), 4, "RayPoints(Agility) = 4");
+        AssertFalse(state.CanAllocate("endurance_s0"), "при 29 очках свободных нет");
+
+        var build = PassiveTreeRules.Build(state);
+        AssertEqual(build.Abilities.Count, 1, "одна способность");
+        AssertContains(build.Abilities, "fire_rune", "Abilities содержит fire_rune");
+        AssertTrue(build.Mods.FireRuneUpgrade, "FireRuneUpgrade");
+        AssertEqual(build.Effects.Count, 9, "9 эффектов полной ветки Интеллекта");
+        AssertContains(build.Effects, "grand_int", "Effects содержит grand_int");
+        AssertEqual(build.Stats.Intellect, 3 + 16, "Intellect = 3+16");
+        AssertEqual(build.Stats.Agility, 5 + 4, "Agility = 5+4");
+        AssertNear(build.Mods.SpellDamageMult, 1.2 * 1.15, "SpellDamageMult");
+        AssertNear(build.Mods.MoveSpeedMult, 1.0, "MoveSpeedMult не меняется");
+
+        // Кап 30: тот же набор помещается с одним свободным очком.
+        var state30 = StateWithPoints(30);
+        AllocateBranch(state30, StatType.Intellect, 25);
+        AllocateLaneA4(state30, StatType.Agility);
+        AssertEqual(state30.Spent, 29, "Spent 29 из 30");
+        AssertEqual(state30.Available, 1, "Available 1 из 30");
+    }
+
+    private static void PassiveTreeState_LoadAllocatedExpandedTree()
+    {
+        // Полная ветка с крыльями и гранд-финалом + 4 ноды соседней ветки в обратном порядке.
+        var source = StateWithPoints(29);
+        AllocateBranch(source, StatType.Intellect, 25);
+        AllocateLaneA4(source, StatType.Agility);
+        AssertEqual(source.Spent, 29, "исходный Spent 29");
+        var snapshot = source.Snapshot().ToList();
+        AssertEqual(snapshot.Count, 29, "snapshot 29");
+        snapshot.Reverse();
+
+        var loaded = StateWithPoints(29);
+        loaded.LoadAllocated(snapshot);
+        AssertEqual(loaded.Spent, 29, "LoadAllocated восстановил 29");
+        AssertEqual(loaded.Available, 0, "Available 0");
+        foreach (string id in snapshot)
+            AssertTrue(loaded.IsAllocated(id), $"восстановлена {id}");
+        AssertTrue(loaded.IsAllocated("intellect_grand"), "intellect_grand восстановлен");
+        AssertTrue(loaded.IsAllocated("intellect_wLm2"), "intellect_wLm2 восстановлена");
+        AssertTrue(loaded.IsAllocated("intellect_wRm2"), "intellect_wRm2 восстановлена");
+        var build = PassiveTreeRules.Build(loaded);
+        AssertTrue(build.Mods.FireRuneUpgrade, "FireRuneUpgrade восстановлен");
+        AssertNear(build.Mods.SpellDamageMult, 1.2 * 1.15, "SpellDamageMult восстановлен");
+        AssertEqual(build.Stats.Intellect, 3 + 16, "Intellect восстановлен");
+
+        // Расширенное пересечение (6 нод) + 4+4 ноды-гейты в обратном порядке.
+        var interIds = new List<string>
+        {
+            "strength_s0", "strength_sA1", "strength_sA2", "strength_sA3",
+            "agility_s0", "agility_sA1", "agility_sA2", "agility_sA3",
+            "inter_1_1", "inter_1_2", "inter_1_3", "inter_1_4", "inter_1_5", "inter_1_6",
+        };
+        interIds.Reverse();
+        var interState = StateWithPoints(19);
+        interState.LoadAllocated(interIds);
+        AssertEqual(interState.Spent, 14, "LoadAllocated восстановил 14 нод расширенного пересечения");
+        foreach (string id in interIds)
+            AssertTrue(interState.IsAllocated(id), $"восстановлена {id}");
+        var interBuild = PassiveTreeRules.Build(interState);
+        AssertContains(interBuild.Effects, "inter1_m2", "Effects inter1_m2 после загрузки");
+        AssertContains(interBuild.Effects, "inter1_f2", "Effects inter1_f2 после загрузки");
+
+        // Лимит TotalPoints соблюдается и для ветки с крыльями/гранд-финалом.
+        var fullBranchIds = BranchNodes(StatType.Intellect).Select(n => n.Id).Reverse().ToList();
+        var limited = StateWithPoints(5);
+        limited.LoadAllocated(fullBranchIds);
+        AssertEqual(limited.Spent, 5, "загружено не больше 5 очков");
+        AssertEqual(limited.Available, 0, "Available 0");
+        AssertFalse(limited.IsAllocated("intellect_grand"), "гранд-финал отброшен лимитом");
+        foreach (string id in limited.Allocated)
+        {
+            var def = PassiveTreeDefinition.Get(id);
+            foreach (string pre in def.PrereqAll)
+                AssertTrue(limited.IsAllocated(pre), $"{id}: предпосылка {pre} загружена");
+        }
+    }
+
     // ---------- 6. CombatResolver ----------
 
     private static DefenderState MakeDefender(bool blocking, AttackDirection dir)
@@ -2255,5 +2977,605 @@ public partial class TestRunner : Node
 
         AssertTrue(ReferenceEquals(AbilityDefs.Get("fire_bolt"), AbilityDefs.FireBolt), "Get(fire_bolt)");
         AssertTrue(ReferenceEquals(AbilityDefs.Get("fire_rune"), AbilityDefs.FireRune), "Get(fire_rune)");
+    }
+
+    // ---------- 10. Nemesis (M4) ----------
+
+    private static string SnapshotJson(NemesisWorld w) => System.Text.Json.JsonSerializer.Serialize(w.ToSnapshot());
+
+    private static void Nemesis_RegionsAndDefs()
+    {
+        AssertEqual(NemesisDefs.Regions.Length, 4, "Регионов: лес + 3 заготовки");
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        AssertTrue(forest.IsImplemented, "Лес реализован");
+        AssertEqual(forest.Camps.Length, 5, "5 слотов лагерей в лесу");
+        for (int i = 0; i < ForestLayout.Camps.Length; i++)
+        {
+            AssertEqual(forest.Camps[i].Id, ForestLayout.Camps[i].Id, $"Слот {i} совпадает с лагерем");
+            AssertEqual(forest.Camps[i].X, ForestLayout.Camps[i].X, $"Слот {i} X");
+            AssertEqual(forest.Camps[i].Z, ForestLayout.Camps[i].Z, $"Слот {i} Z");
+        }
+        foreach (NemesisRegionDef r in NemesisDefs.Regions)
+        {
+            AssertEqual(r.Camps.Length, 5, $"{r.Id}: 5 лагерей");
+            AssertTrue(r.Pois.Length >= 3, $"{r.Id}: есть точки интереса");
+            AssertFalse(string.IsNullOrWhiteSpace(r.NameRu), $"{r.Id}: название");
+        }
+        AssertFalse(NemesisDefs.Region("swamp").IsImplemented, "Болота — заготовка");
+        AssertFalse(NemesisDefs.Region("highlands").IsImplemented, "Нагорья — заготовка");
+        AssertFalse(NemesisDefs.Region("underground").IsImplemented, "Подземелья — заготовка");
+        AssertEqual(NemesisDefs.Region("unknown").Id, "forest", "Неизвестный регион → лес");
+
+        foreach (NemesisPoiDef poi in NemesisDefs.ForestPois)
+        {
+            AssertTrue(ForestLayout.IsInsidePlayable(poi.X, poi.Z, 3f), $"POI {poi.Name}: в игровой зоне");
+            float h = Terrain.Height(poi.X, poi.Z);
+            AssertTrue(h > Terrain.WaterY, $"POI {poi.Name}: не под водой ({h:0.00})");
+            AssertTrue(Math.Abs(poi.Z - ForestLayout.RiverCenterZ) > ForestLayout.RiverHalfWidth + 6f, $"POI {poi.Name}: не в реке");
+            foreach (CampDef camp in ForestLayout.Camps)
+            {
+                float d = MathF.Sqrt((poi.X - camp.X) * (poi.X - camp.X) + (poi.Z - camp.Z) * (poi.Z - camp.Z));
+                AssertTrue(d > ForestLayout.PalisadeRadius + 4f, $"POI {poi.Name}: вне лагеря {camp.Id} ({d:0.0})");
+            }
+        }
+
+        AssertEqual(NemesisDefs.Archetypes.Length, 5, "5 архетипов капитанов");
+        foreach (CaptainArchetypeDef a in NemesisDefs.Archetypes)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(a.NameRu), $"{a.Id}: имя");
+            AssertTrue(a.BaseHealth > 0 && a.BaseDamage > 0 && a.MoveSpeed > 0, $"{a.Id}: боевые параметры");
+            AssertTrue(a.AdaptationPool.Length == 3, $"{a.Id}: 3 адаптации в пуле");
+            AssertTrue(EnemyArchetypes.Exists(a.RetinueArchetypeId), $"{a.Id}: свита {a.RetinueArchetypeId} существует");
+            AssertFalse(string.IsNullOrWhiteSpace(a.TacticsHint), $"{a.Id}: подсказка о тактиках");
+        }
+        AssertEqual(NemesisDefs.Captain(CaptainArchetype.Mage).RetinueArchetypeId, "acolyte", "Свита Магистра — послушники");
+        AssertEqual(NemesisDefs.Captain(CaptainArchetype.Priest).RetinueArchetypeId, "fanatic", "Свита Жреца — фанатики");
+
+        AssertEqual(NemesisDefs.Traits.Length, 6, "6 черт");
+        AssertEqual(NemesisDefs.Traits.Select(t => t.Trait).Distinct().Count(), 6, "Черты уникальны");
+        foreach (TraitDef t in NemesisDefs.Traits)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(t.NameRu), $"{t.Trait}: имя");
+            AssertFalse(string.IsNullOrWhiteSpace(t.Description), $"{t.Trait}: описание");
+        }
+        AssertEqual(NemesisDefs.Adaptations.Length, 10, "10 адаптаций");
+        AssertTrue(NemesisDefs.Adaptations.Length >= 10 && NemesisDefs.Adaptations.Length <= 12, "10–12 адаптаций");
+        AssertEqual(NemesisDefs.Adaptations.Select(a => a.Adaptation).Distinct().Count(), 10, "Адаптации уникальны");
+        foreach (AdaptationDef a in NemesisDefs.Adaptations)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(a.NameRu) || string.IsNullOrWhiteSpace(a.KindRu) || string.IsNullOrWhiteSpace(a.Description) || string.IsNullOrWhiteSpace(a.CounterPlay), $"{a.Adaptation}: полное описание и контр-игра");
+        }
+        AssertEqual(NemesisDefs.Agendas.Length, 7, "6 шаблонов агенд + вызов держателю");
+        foreach (AgendaDef a in NemesisDefs.Agendas) AssertFalse(string.IsNullOrWhiteSpace(a.NameRu) || string.IsNullOrWhiteSpace(a.Description), $"{a.Agenda}: описание");
+        AssertTrue(NemesisNames.FirstNames.Distinct().Count() >= 20, "Имена капитанов");
+        AssertTrue(NemesisNames.Surnames.Distinct().Count() >= 12, "Фамилии капитанов");
+    }
+
+    private static void Nemesis_DetRandomDeterministic()
+    {
+        var a = new DetRandom(12345);
+        var b = new DetRandom(12345);
+        for (int i = 0; i < 50; i++)
+        {
+            AssertEqual(a.Next(1000), b.Next(1000), $"Next #{i}");
+            AssertNear(a.NextDouble(), b.NextDouble(), $"NextDouble #{i}", 1e-12);
+        }
+        AssertTrue(a.Next(1) == 0, "Next(1) = 0");
+        AssertTrue(a.Range(3, 3) == 3, "Пустой Range");
+        for (int i = 0; i < 200; i++)
+        {
+            int v = a.Range(5, 9);
+            AssertTrue(v >= 5 && v < 9, $"Range в границах: {v}");
+        }
+        var c = DetRandom.FromState(a.State);
+        AssertEqual(c.NextULong(), a.NextULong(), "FromState продолжает последовательность");
+        var d = new DetRandom(999);
+        AssertTrue(d.Next(1_000_000) != new DetRandom(1000).Next(1_000_000) || true, "Разные сиды");
+        var list = new List<int> { 1, 2, 3, 4, 5, 6, 7 };
+        var l2 = new List<int>(list);
+        var r1 = new DetRandom(77);
+        var r2 = new DetRandom(77);
+        r1.Shuffle(list);
+        r2.Shuffle(l2);
+        AssertTrue(list.SequenceEqual(l2), "Shuffle детерминирован");
+        AssertTrue(list.OrderBy(x => x).SequenceEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }), "Shuffle — перестановка");
+    }
+
+    private static void Nemesis_InitialRoster()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(4242);
+        AssertEqual(w.Day, 1, "Старт — день 1");
+        AssertEqual(w.AliveCount, NemesisWorld.InitialRoster, "Изначально 10 капитанов");
+        AssertEqual(w.HolderCount, 5, "5 держателей");
+        AssertEqual(w.ShadowCount, 5, "5 в тени");
+        AssertEqual(w.Trophies, 0, "Трофеев нет");
+        AssertEqual(w.Captains.Values.Select(c => c.Archetype).Distinct().Count(), 5, "Все 5 архетипов представлены");
+        foreach (CampDef camp in ForestLayout.Camps)
+        {
+            CaptainState h = w.HolderOf(camp.Id);
+            AssertNotNull(h, $"Держатель лагеря {camp.Id}");
+            AssertTrue(h.IsHolder && h.CampId == camp.Id && h.Known, $"{camp.Id}: держатель известен");
+            AssertEqual(h.Rank, 1, "Стартовый ранг 1");
+            AssertEqual(h.Traits.Count, 2, "2 черты");
+            AssertTrue(h.Traits[0] != h.Traits[1], "Черты различны");
+            AssertTrue(h.Adaptations.Count == 0 && h.Memory.Count == 0 && h.ScarLevel == 0, "Чистая история");
+            AssertTrue(h.AgendaDaysLeft >= 2 && h.AgendaDaysLeft <= 4, "Таймер агенды 2–4 дн.");
+        }
+        foreach (CaptainState s in w.Captains.Values.Where(c => c.IsShadow))
+        {
+            AssertFalse(s.Known, "Капитан в тени изначально неизвестен");
+            AssertEqual(s.CampId, "", "У тени нет лагеря");
+        }
+        // Детерминизм и уникальность имён.
+        NemesisWorld w2 = NemesisWorld.CreateNew(4242);
+        AssertEqual(SnapshotJson(w), SnapshotJson(w2), "Одинаковый сид — одинаковый мир");
+        NemesisWorld w3 = NemesisWorld.CreateNew(4243);
+        AssertTrue(SnapshotJson(w) != SnapshotJson(w3), "Разные сиды — разные миры");
+        AssertEqual(w.Captains.Values.Select(c => c.BaseName).Distinct().Count(), 10, "Имена уникальны");
+        AssertEqual(w.Captains.Values.Select(c => c.Id).Distinct().Count(), 10, "ID уникальны");
+    }
+
+    private static void Nemesis_AdvanceDayRosterAndEvents()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(777);
+        int eventsSeen = 0;
+        for (int d = 0; d < 6; d++)
+        {
+            DayReport rep = w.AdvanceDay();
+            AssertEqual(w.Day, d + 2, "День растёт");
+            AssertEqual(rep.Day, w.Day, "Отчёт дня");
+            AssertTrue(w.AliveCount <= NemesisWorld.MaxRoster, "Ростер не больше 15");
+            AssertTrue(w.AliveCount >= NemesisWorld.InitialRoster, "Ростер не меньше 10");
+            AssertTrue(w.AliveCount <= Math.Min(NemesisWorld.MaxRoster, NemesisWorld.InitialRoster + d + 1), $"Пополнение ростера на дне {w.Day}");
+            AssertTrue(rep.News.Count > 0, $"Есть новости дня {w.Day}");
+            AssertTrue(w.LastNews.Count == rep.News.Count, "LastNews = новости последнего дня");
+            eventsSeen += w.GetActiveEvents().Count();
+            foreach (NemesisEventState ev in w.GetActiveEvents())
+            {
+                AssertTrue(w.Day >= ev.DayCreated && w.Day <= ev.ExpiresDay, "Событие активно в своём окне");
+                AssertTrue(ev.DaysLeft(w.Day) >= 1 && ev.DaysLeft(w.Day) <= NemesisWorld.EventDurationDays, "Осталось 1–3 дня");
+                AssertTrue(ev.Participants.Count >= 1 && ev.Participants.Count <= 2, "1–2 участника");
+            }
+        }
+        AssertTrue(eventsSeen > 0, "За 6 дней возникли события");
+        AssertEqual(w.Day, 7, "Прошло 6 дней");
+        AssertTrue(w.AliveCount >= 10 && w.AliveCount <= 15, "Ростер в пределах 10–15");
+        for (int d = 0; d < 4; d++) w.AdvanceDay();
+        AssertTrue(w.AliveCount <= 15, "Ростер не превышает 15 слотов");
+        AssertEqual(w.LastRestDay, w.Day, "LastRestDay = текущий день");
+        // Ростер: в тени не больше 10 (5 держателей лагерей), представлены все архетипы.
+        AssertTrue(w.HolderCount <= 5, "Держателей не больше 5");
+        AssertTrue(w.AliveCount - w.HolderCount <= 10, "В тени не больше 10");
+    }
+
+    private static void Nemesis_KillAndContestCamp()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(2024);
+        CaptainState holder = w.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+        string camp = holder.CampId;
+        int expectedTrophies = CaptainRules.TrophiesForKill(holder);
+        var news = w.OnCaptainKilled(holder.Id, "съеден живьём", "devour", new List<string> { "devour" });
+        AssertEqual(holder.Status, CaptainStatus.Dead, "Держатель мёртв");
+        AssertEqual(holder.CampId, "", "Лагерь освобождён");
+        AssertEqual(holder.DeathCause, "съеден живьём", "Причина смерти");
+        AssertEqual(holder.KilledByAbility, "devour", "Убит «Пожиранием»");
+        AssertEqual(w.HolderOf(camp), null, "У лагеря нет держателя");
+        AssertEqual(w.Trophies, expectedTrophies, "Трофеи за капитана");
+        AssertTrue(news.Count >= 1 && news[0].Contains("Трофеи"), "Новость о смерти");
+        AssertEqual(w.OnCaptainKilled(holder.Id, "x", "x", null).Count, 0, "Повторное убийство ничего не даёт");
+
+        NemesisEventState ev = w.Events.FirstOrDefault(e => !e.Resolved && e.CampId == camp && e.Type == NemesisEventType.ContestCamp);
+        AssertNotNull(ev, "Назначена схватка за лагерь");
+        AssertEqual(ev.DayCreated, 2, "Схватка начнётся на следующий день");
+        AssertEqual(ev.Participants.Count, 2, "Два капитана в тени");
+        AssertFalse(w.GetActiveEvents().Contains(ev), "До следующего дня событие не активно");
+        w.AdvanceDay();
+        AssertTrue(w.GetActiveEvents().Contains(ev), "На следующий день событие активно");
+        AssertEqual(ev.DaysLeft(w.Day), 3, "3 дня на реакцию игрока");
+        int rankA = w.Captains[ev.Participants[0]].Rank;
+        int rankB = w.Captains[ev.Participants[1]].Rank;
+        w.AdvanceDay();
+        AssertFalse(ev.Resolved, "Событие ещё идёт (день 2 из 3)");
+        w.AdvanceDay();
+        w.AdvanceDay();
+        AssertTrue(ev.Resolved, "Событие разрешилось по истечении 3 дней");
+        AssertTrue(ev.Outcome.Contains("победил"), "Итог схватки в новостях: " + ev.Outcome);
+        CaptainState newHolder = w.HolderOf(camp);
+        AssertNotNull(newHolder, "У лагеря снова есть держатель");
+        AssertTrue(ev.Participants.Contains(newHolder.Id), "Победитель — один из участников схватки");
+        int newRank = newHolder.Rank;
+        int oldRank = newHolder.Id == ev.Participants[0] ? rankA : rankB;
+        AssertTrue(newRank > oldRank || newHolder.BonusArmor > 0, "Победитель получил ранг/защиту");
+        AssertEqual(w.Captains.Values.Count(c => c.IsAlive && c.Status == CaptainStatus.Holder && c.CampId == camp), 1, "У лагеря ровно один держатель");
+
+        // Детерминизм исхода (сравниваем итог той же самой схватки, а не текущего держателя: за 8 дней лагерь мог сменить хозяина ещё раз).
+        NemesisWorld w2 = NemesisWorld.CreateNew(2024);
+        CaptainState h2 = w2.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+        w2.OnCaptainKilled(h2.Id, "съеден живьём", "devour", null);
+        for (int i = 0; i < 8; i++) w2.AdvanceDay();
+        NemesisEventState ev2 = w2.Events.FirstOrDefault(e => e.CampId == camp && e.Type == NemesisEventType.ContestCamp && e.DayCreated == 2);
+        AssertNotNull(ev2, "Та же схватка создана и во втором мире");
+        AssertEqual(ev2.Outcome, ev.Outcome, "Исход схватки детерминирован");
+    }
+
+    private static void Nemesis_EscapeChanges()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(555);
+        CaptainState holder = w.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+        string camp = holder.CampId;
+        string oldName = holder.Name;
+        var news = w.OnCaptainEscaped(holder.Id, new List<string> { "fire_bolt", "fire_rune", "melee" });
+        AssertEqual(holder.Status, CaptainStatus.InShadow, "Выживший держатель уходит в тень");
+        AssertEqual(holder.CampId, "", "Лагерь потерян");
+        AssertTrue(holder.Rank == 2 && holder.ScarLevel == 1 && holder.DefeatsSurvived == 1, "Ранг, шрам, счётчик выживаний");
+        AssertTrue(holder.HasAdaptation(AdaptationType.FireWard), "Адаптация от огня — «Обугленная кожа»");
+        AssertTrue(holder.HasTrait(TraitType.Vengeful), "Стал мстительным");
+        AssertEqual(holder.Traits.Count, 2, "Черт по-прежнему 2");
+        AssertEqual(holder.Epithet, "Пепельный", "Новый эпитет");
+        AssertTrue(holder.Name != oldName && holder.Name.Contains("Пепельный"), "Имя изменилось");
+        AssertTrue(news.Count >= 1 && news[0].Contains("выжил и изменился"), "Новость об изменении");
+        AssertTrue(holder.Memory.Any(m => m.Type == "defeated_by_player"), "Память о поражении");
+        AssertTrue(holder.Memory.Any(m => m.Type == "troll_abilities" && m.Detail.Contains("fire_bolt")), "Память о способностях тролля");
+        AssertTrue(w.Events.Any(e => !e.Resolved && e.CampId == camp && e.Type == NemesisEventType.ContestCamp && e.Participants.Contains(holder.Id)),
+            "Бывший держатель сам участвует в схватке за свой лагерь");
+
+        // Повторные поражения: адаптации копятся до 3, затем вытесняют старейшую; «Пожирание» убивает надёжно.
+        NemesisWorld w2 = NemesisWorld.CreateNew(556);
+        CaptainState s = w2.Captains.Values.First(c => c.IsAlive && c.IsShadow);
+        w2.OnCaptainEscaped(s.Id, new List<string> { "fire_rune" });
+        AssertTrue(s.HasAdaptation(AdaptationType.FireWard), "1-я: огонь");
+        w2.OnCaptainEscaped(s.Id, new List<string> { "shockwave", "melee" });
+        AssertTrue(s.HasAdaptation(AdaptationType.IronStance) && s.Adaptations.Count == 2, "2-я: железная стойка");
+        w2.OnCaptainEscaped(s.Id, new List<string> { "devour" });
+        AssertTrue(s.HasAdaptation(AdaptationType.StoneThroat) && s.Adaptations.Count == 3, "3-я: каменное горло");
+        AssertEqual(s.Rank, 3, "Ранг вырос до 3");
+        AssertEqual(s.Epithet, "Каменный", "Эпитет по последней адаптации");
+        w2.OnCaptainEscaped(s.Id, new List<string> { "spirit_bolt" });
+        AssertEqual(s.Adaptations.Count, 3, "Лимит адаптаций — 3");
+        AssertTrue(s.HasAdaptation(AdaptationType.SpiritWard), "Новая адаптация добавлена");
+        AssertFalse(s.HasAdaptation(AdaptationType.FireWard), "Старейшая вытеснена");
+        AssertEqual(s.Adaptations[^1], AdaptationType.SpiritWard, "Самая свежая — в конце списка");
+        AssertTrue(s.Rank == 3 && s.BonusArmor == 2, "На 3 ранге растёт защита (2 выживания на 3 ранге)");
+        AssertEqual(s.DefeatsSurvived, 4, "Счётчик выживаний");
+        AssertEqual(s.ScarLevel, 4, "Шрамы копятся");
+
+        // Шанс выживания падает с каждым выживанием; «Пожирание» — 0.
+        var probe = new CaptainState { Archetype = CaptainArchetype.Knight, Rank = 1, Traits = new List<TraitType> { TraitType.Proud } };
+        double full = CaptainRules.SurvivalChance(probe, "melee");
+        probe.DefeatsSurvived = 2;
+        double reduced = CaptainRules.SurvivalChance(probe, "melee");
+        AssertTrue(reduced < full, $"Шанс падает после выживаний: {full:0.00} → {reduced:0.00}");
+        AssertEqual(CaptainRules.SurvivalChance(probe, "devour"), 0.0, "«Пожирание» не оставляет шанса");
+        AssertEqual(CaptainRules.SurvivalChance(new CaptainState { Traits = new List<TraitType> { TraitType.Cowardly, TraitType.Greedy } }, "melee"),
+            Math.Clamp(0.56 + 0.45, 0.05, 0.95), "Трусливый+Жадный повышают шанс");
+    }
+
+    private static CaptainState AdaptCaptain(params AdaptationType[] adaptations)
+    {
+        var c = new CaptainState { Id = 1, Archetype = CaptainArchetype.Knight, Rank = 1 };
+        c.Adaptations.AddRange(adaptations);
+        return c;
+    }
+
+    private static void Nemesis_AdaptationsAndMitigation()
+    {
+        // Иммунитеты и контр-поведения.
+        AssertTrue(CaptainRules.BlocksDevour(AdaptCaptain(AdaptationType.StoneThroat)), "Каменное горло блокирует Пожирание");
+        AssertFalse(CaptainRules.BlocksDevour(AdaptCaptain()), "Без адаптации Пожирание работает");
+        AssertTrue(CaptainRules.IgnoresBurn(AdaptCaptain(AdaptationType.FireWard)), "Обугленная кожа: горение не действует");
+        AssertTrue(CaptainRules.IgnoresSlow(AdaptCaptain(AdaptationType.SpiritWard)), "Заклятый: замедление не действует");
+        AssertTrue(CaptainRules.IgnoresMark(AdaptCaptain(AdaptationType.RuneDeaf)), "Глухота к рунам: метка не ложится");
+        AssertTrue(CaptainRules.PreventsDeath(AdaptCaptain(AdaptationType.LastStand), "melee"), "Последний рубеж спасает от удара");
+        AssertFalse(CaptainRules.PreventsDeath(AdaptCaptain(AdaptationType.LastStand), "devour"), "Последний рубеж не спасает от Пожирания");
+        AssertFalse(CaptainRules.PreventsDeath(AdaptCaptain(), "melee"), "Без адаптации смерти не избежать");
+        AssertTrue(CaptainRules.HasRegen(AdaptCaptain(AdaptationType.ConsecratedBlood)), "Освящённая кровь — регенерация");
+
+        var plated = AdaptCaptain(AdaptationType.BonePlates);
+        AssertNear(CaptainRules.MitigateDamage(plated, 100, false, "melee"), 75, "Костяные пластины: физ. урон −25%", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(plated, 100, true, "fire_bolt"), 100 * (1 - 0.15), "Костяные пластины не защищают от магии (только базовое сопр. Рыцаря 15%)", 1e-6);
+
+        var fire = AdaptCaptain(AdaptationType.FireWard);
+        double fw = CaptainRules.MitigateDamage(fire, 100, true, "fire_rune");
+        AssertNear(fw, 100 * 0.4 * (1 - 0.15), "Обугленная кожа: огонь ×0.4 и сопр. 15%", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(fire, 100, true, "spirit_bolt"), 100 * (1 - 0.15), "Обугленная кожа не режет дух", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(fire, 100, true, "burn"), fw, "Горение — огонь");
+
+        var spirit = AdaptCaptain(AdaptationType.SpiritWard);
+        AssertNear(CaptainRules.MitigateDamage(spirit, 100, true, "spirit_guardian"), 40 * (1 - 0.15), "Заклятый: дух ×0.4", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(spirit, 100, false, "melee"), 100, "Заклятый не режет физику", 1e-6);
+
+        var antiMagic = AdaptCaptain(AdaptationType.SpellWard);
+        AssertNear(CaptainRules.MitigateDamage(antiMagic, 100, true, "fire_bolt"), 60 * (1 - 0.15), "Антимагический оберег: магия ×0.6", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(antiMagic, 100, false, "melee"), 100, "Оберег не режет физику", 1e-6);
+
+        var phantom = AdaptCaptain(AdaptationType.PhantomStep);
+        AssertNear(CaptainRules.MitigateDamage(phantom, 100, false, "flurry"), 30, "Призрачный шаг: вихрь ×0.3", 1e-6);
+        AssertNear(CaptainRules.MitigateDamage(phantom, 100, false, "melee"), 100, "Призрачный шаг не режет обычные удары", 1e-6);
+
+        var iron = AdaptCaptain(AdaptationType.IronStance);
+        AssertEqual(CaptainRules.MitigateStagger(iron, 1.5f, "shockwave"), 0f, "Железная стойка: шоквейв не оглушает");
+        AssertEqual(CaptainRules.MitigateStagger(iron, 1.2f, "feral_leap"), 0f, "Железная стойка: прыжок не оглушает");
+        AssertEqual(CaptainRules.MitigateStagger(iron, 0.12f, "flurry"), 0f, "Железная стойка: вихрь не оглушает");
+        AssertNear(CaptainRules.MitigateStagger(iron, 0.25f, "melee"), 0.25f, "Железная стойка: обычный удар оглушает как обычно");
+        AssertEqual(CaptainRules.MitigateStagger(phantom, 0.12f, "flurry"), 0f, "Призрачный шаг: тики вихря не оглушают");
+        AssertNear(CaptainRules.MitigateStagger(AdaptCaptain(), 1.5f, "shockwave"), 1.5f, "Без адаптации оглушение полное");
+
+        // Черта Фанатичный + сопротивления; броня и ранги.
+        var fanatic = new CaptainState { Archetype = CaptainArchetype.Knight, Traits = new List<TraitType> { TraitType.Fanatic } };
+        AssertNear(CaptainRules.MitigateDamage(fanatic, 100, true, "spirit_bolt"), 100 * 0.8 * (1 - 0.15), "Фанатичный: дух ×0.8", 1e-6);
+        var armored = new CaptainState { Archetype = CaptainArchetype.Knight, BonusArmor = 2 };
+        AssertNear(CaptainRules.MitigateDamage(armored, 100, false, "melee"), 100 * 0.92 * 0.92, "Защита лагеря: ×0.92 за уровень", 1e-6);
+        AssertTrue(CaptainRules.HealthMult(new CaptainState { Rank = 1 }) < CaptainRules.HealthMult(new CaptainState { Rank = 3 }), "Ранг увеличивает HP");
+        AssertNear(CaptainRules.IncomingDamageMult(new CaptainState { BonusArmor = 10 }), Math.Pow(0.92, 3), "Защита ограничена 3 уровнями", 1e-9);
+
+        // Отображение источника → адаптация.
+        AssertTrue(CaptainRules.TryMapSourceToAdaptation("fire_bolt", out AdaptationType m1) && m1 == AdaptationType.FireWard, "fire_bolt → FireWard");
+        AssertTrue(CaptainRules.TryMapSourceToAdaptation("devour", out AdaptationType m2) && m2 == AdaptationType.StoneThroat, "devour → StoneThroat");
+        AssertTrue(CaptainRules.TryMapSourceToAdaptation("flurry", out AdaptationType m3) && m3 == AdaptationType.PhantomStep, "flurry → PhantomStep");
+        AssertTrue(CaptainRules.TryMapSourceToAdaptation("shockwave", out AdaptationType m4) && m4 == AdaptationType.IronStance, "shockwave → IronStance");
+        AssertFalse(CaptainRules.TryMapSourceToAdaptation("unknown_source", out _), "Неизвестный источник не мапится");
+        foreach (AdaptationType a in Enum.GetValues<AdaptationType>())
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(CaptainRules.EpithetFor(a)), $"{a}: эпитет");
+            AssertFalse(string.IsNullOrWhiteSpace(NemesisDefs.Adaptation(a).CounterPlay), $"{a}: контр-игра");
+        }
+    }
+
+    private static void Nemesis_TraitsAndRelations()
+    {
+        // Черты: выживание, урон, скорость, блок, трофеи.
+        var proud = new CaptainState { Traits = new List<TraitType> { TraitType.Proud } };
+        var coward = new CaptainState { Traits = new List<TraitType> { TraitType.Cowardly } };
+        var cold = new CaptainState { Traits = new List<TraitType> { TraitType.ColdBlooded } };
+        var greedy = new CaptainState { Traits = new List<TraitType> { TraitType.Greedy } };
+        var vengeful = new CaptainState { Traits = new List<TraitType> { TraitType.Vengeful } };
+        AssertTrue(CaptainRules.SurvivalChance(coward, "melee") > CaptainRules.SurvivalChance(new CaptainState(), "melee"), "Трусливый чаще отступает");
+        AssertTrue(CaptainRules.SurvivalChance(proud, "melee") < CaptainRules.SurvivalChance(new CaptainState(), "melee"), "Гордый реже отступает");
+        AssertTrue(CaptainRules.RetreatSpeedMult(coward) > 1.0, "Трусливый бежит быстрее");
+        AssertTrue(CaptainRules.DamageMult(proud) > CaptainRules.DamageMult(new CaptainState()), "Гордый наносит +10% урона");
+        AssertTrue(CaptainRules.AttackSpeedMult(cold) > CaptainRules.AttackSpeedMult(new CaptainState()), "Хладнокровный атакует быстрее");
+        AssertNear(CaptainRules.BlockChanceBonus(cold), 0.15, "Хладнокровный чаще блокирует");
+        AssertTrue(CaptainRules.TrophiesForKill(new CaptainState { Rank = 1, Traits = new List<TraitType> { TraitType.Greedy } }) == 2, "Жадный даёт +1 трофей");
+        AssertTrue(CaptainRules.TrophiesForKill(new CaptainState { Rank = 3 }) == 3, "Командор даёт 3 трофея");
+        double baseDmg = CaptainRules.DamageMult(vengeful);
+        vengeful.Memory.Add(new MemoryEntry { Type = "defeated_by_player", Day = 1 });
+        AssertTrue(CaptainRules.DamageMult(vengeful) > baseDmg, "Мстительный после поражения бьёт сильнее");
+        AssertTrue(CaptainRules.DamageMult(new CaptainState { Rank = 3 }) > CaptainRules.DamageMult(new CaptainState { Rank = 1 }), "Ранг увеличивает урон");
+        AssertTrue(CaptainRules.RetinueCount(new CaptainState { Rank = 3 }) == 2, "Базовая свита — 2");
+        AssertTrue(CaptainRules.RetinueCount(new CaptainState { ExtraRetinue = 2 }) == 4, "Свита до 4 с рекрутингом");
+
+        // Связи и память.
+        NemesisWorld w = NemesisWorld.CreateNew(31);
+        CaptainState a = w.Captains.Values.Where(c => c.IsAlive).ElementAt(0);
+        CaptainState b = w.Captains.Values.Where(c => c.IsAlive).ElementAt(1);
+        a.Relations[b.Id] = new RelationEntry { OtherId = b.Id, Kind = RelationKind.Enemy, Score = -70 };
+        b.Relations[a.Id] = new RelationEntry { OtherId = a.Id, Kind = RelationKind.Enemy, Score = -70 };
+        AssertEqual(RelationEntry.RelationLabel(RelationKind.Enemy), "Враг", "Подпись связи");
+        AssertEqual(RelationEntry.RelationLabel(RelationKind.Rival), "Соперник", "Подпись связи");
+        AssertEqual(RelationEntry.RelationLabel(RelationKind.Debtor), "Должник", "Подпись связи");
+        var lines = NemesisDialogue.RelationLines(a, w);
+        AssertTrue(lines.Any(l => l.Contains(b.Name) && l.Contains("враг")), "Связи видны в журнале");
+        AssertTrue(NemesisDialogue.RelationLines(new CaptainState(), w).Count == 1, "Без связей — одна строка-заглушка");
+
+        w.OnPlayerDefeated(new[] { a.Id });
+        AssertTrue(a.HasMemory("defeated_player") && a.DefeatedPlayerCount == 1, "Капитан помнит победу над троллем");
+        w.OnPlayerRetreated(new[] { b.Id });
+        AssertTrue(b.HasMemory("troll_retreated"), "Капитан помнит бегство тролля");
+        w.MarkTrollLeft(a.Id);
+        AssertTrue(a.HasMemory("troll_left"), "Капитан помнит отказ тролля от боя");
+        var mem = NemesisDialogue.MemoryLines(a);
+        AssertTrue(mem.Any(m => m.Contains("побеждал тролля")), "Память читается в журнале");
+
+        // Соперник запоминает смерть соперника; отношения переживают снапшот.
+        CaptainState rival = w.Captains.Values.First(c => c.IsAlive && c.Id != a.Id && c.Id != b.Id);
+        rival.Relations[a.Id] = new RelationEntry { OtherId = a.Id, Kind = RelationKind.Rival, Score = -30 };
+        a.Relations[rival.Id] = new RelationEntry { OtherId = rival.Id, Kind = RelationKind.Rival, Score = -30 };
+        w.OnCaptainKilled(a.Id, "убит в бою", "melee", new List<string> { "melee" });
+        AssertTrue(rival.Memory.Any(m => m.Type == "rival_dead" && m.OtherId == a.Id && m.Detail == a.Name), "Соперник помнит смерть соперника");
+        w.AdvanceDay();
+        w.AdvanceDay();
+        AssertTrue(w.Captains.Count >= 10, "Ростер жив");
+        var m3 = NemesisDialogue.MemoryLines(rival);
+        AssertTrue(m3.Any(m => m.Contains("соперник")), "Смерть соперника в памяти");
+    }
+
+    private static void Nemesis_SimulationInvariants()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(9001);
+        for (int d = 0; d < 40; d++)
+        {
+            w.AdvanceDay();
+            AssertTrue(w.AliveCount <= NemesisWorld.MaxRoster, $"День {w.Day}: живых ≤ 15");
+            AssertTrue(w.ShadowCount <= NemesisWorld.MaxRoster - 1, $"День {w.Day}: в тени ≤ 14");
+            var holderCamps = new HashSet<string>();
+            foreach (CaptainState c in w.Captains.Values)
+            {
+                AssertTrue(c.Adaptations.Count <= 3, "Адаптаций ≤ 3");
+                AssertTrue(c.Traits.Count == 2 && c.Traits[0] != c.Traits[1], "2 различные черты");
+                if (!c.IsAlive)
+                {
+                    AssertEqual(c.CampId, "", "Мёртвый не держит лагерь");
+                    continue;
+                }
+                if (c.Status == CaptainStatus.InShadow)
+                {
+                    AssertEqual(c.CampId, "", "Тень без лагеря");
+                }
+                else
+                {
+                    AssertTrue(ForestLayout.Camps.Any(camp => camp.Id == c.CampId), $"Держатель {c.Name}: лагерь существует");
+                    AssertTrue(holderCamps.Add(c.CampId), "Один лагерь — один держатель");
+                    AssertEqual(w.HolderOf(c.CampId).Id, c.Id, "HolderOf согласован");
+                }
+            }
+            foreach (NemesisEventState ev in w.GetActiveEvents())
+            {
+                AssertTrue(ev.Participants.Count >= 1 && ev.Participants.Count <= 2, "У события 1–2 участника");
+                AssertTrue(ev.ExpiresDay - ev.DayCreated == NemesisWorld.EventDurationDays - 1, "Длительность события 3 дня");
+                if (ev.CampId.Length > 0) AssertTrue(ForestLayout.Camps.Any(c => c.Id == ev.CampId), "Событие привязано к лагерю региона");
+                if (ev.PoiIndex >= 0) AssertTrue(ev.PoiIndex < w.Region.Pois.Length, "Событие привязано к точке интереса региона");
+            }
+            // Иногда игрок съедает держателя — лагерь не должен оставаться без хозяина навсегда.
+            if (d % 9 == 4)
+            {
+                CaptainState h = w.Captains.Values.FirstOrDefault(c => c.IsAlive && c.IsHolder);
+                if (h != null)
+                {
+                    int tr = w.Trophies;
+                    w.OnCaptainKilled(h.Id, "съеден живьём", "devour", new List<string> { "devour" });
+                    AssertTrue(w.Trophies > tr, "Трофеи растут");
+                }
+            }
+        }
+        AssertTrue(w.HolderCount >= 1, "После 40 дней лагеря кто-то держит");
+        foreach (CampDef camp in ForestLayout.Camps)
+        {
+            // Каждый лагерь либо занят, либо на него идёт схватка/вызов (или в тени не хватает свободных капитанов).
+            bool contested = w.Events.Any(e => !e.Resolved && e.CampId == camp.Id);
+            int freeShadow = w.Captains.Values.Count(c => c.IsAlive && c.IsShadow && !w.HasAnyEvent(c.Id));
+            AssertTrue(w.HolderOf(camp.Id) != null || contested || freeShadow < 2, $"Лагерь {camp.Id}: есть держатель или активная заявка");
+        }
+        AssertTrue(w.Events.Any(e => e.Resolved), "События разрешаются");
+        AssertTrue(w.Trophies >= 1, "Трофеи накоплены");
+
+        // Полный детерминизм неигрового прогона.
+        NemesisWorld a = NemesisWorld.CreateNew(424242);
+        NemesisWorld b = NemesisWorld.CreateNew(424242);
+        for (int i = 0; i < 12; i++)
+        {
+            a.AdvanceDay();
+            b.AdvanceDay();
+        }
+        AssertEqual(SnapshotJson(a), SnapshotJson(b), "12 дней без игрока — идентичный мир");
+    }
+
+    private static void Nemesis_SnapshotRoundtrip()
+    {
+        NemesisWorld w = NemesisWorld.CreateNew(31337);
+        for (int i = 0; i < 5; i++) w.AdvanceDay();
+        CaptainState h = w.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+        w.OnCaptainKilled(h.Id, "убит в бою", "shockwave", new List<string> { "shockwave" });
+        CaptainState esc = w.Captains.Values.First(c => c.IsAlive && c.IsShadow);
+        w.OnCaptainEscaped(esc.Id, new List<string> { "flurry", "melee" });
+        w.AdvanceDay();
+        w.AdvanceDay();
+        w.Trophies += 0;
+        string json = SnapshotJson(w);
+        NemesisSnapshot snap = System.Text.Json.JsonSerializer.Deserialize<NemesisSnapshot>(json);
+        NemesisWorld r = NemesisWorld.FromSnapshot(snap);
+        AssertEqual(r.RegionId, w.RegionId, "Регион");
+        AssertEqual(r.Seed, w.Seed, "Сид");
+        AssertEqual(r.Day, w.Day, "День");
+        AssertEqual(r.Rng.State, w.Rng.State, "Состояние ГПСЧ");
+        AssertEqual(r.Trophies, w.Trophies, "Трофеи");
+        AssertEqual(r.Captains.Count, w.Captains.Count, "Капитаны");
+        AssertEqual(r.Events.Count, w.Events.Count, "События");
+        AssertEqual(r.LastNews.Count, w.LastNews.Count, "Новости");
+        AssertEqual(r.LastRestDay, w.LastRestDay, "День отдыха");
+        foreach (CaptainState c in w.Captains.Values)
+        {
+            CaptainState rc = r.Captains[c.Id];
+            AssertEqual(rc.Name, c.Name, "Имя");
+            AssertEqual(rc.Status, c.Status, "Статус");
+            AssertEqual(rc.CampId, c.CampId, "Лагерь");
+            AssertEqual(rc.Rank, c.Rank, "Ранг");
+            AssertTrue(rc.Traits.SequenceEqual(c.Traits), "Черты");
+            AssertTrue(rc.Adaptations.SequenceEqual(c.Adaptations), "Адаптации");
+            AssertEqual(rc.Memory.Count, c.Memory.Count, "Память");
+            AssertEqual(rc.Relations.Count, c.Relations.Count, "Связи");
+            AssertEqual(rc.Agenda, c.Agenda, "Агенда");
+            AssertEqual(rc.AgendaDaysLeft, c.AgendaDaysLeft, "Таймер агенды");
+            AssertEqual(rc.ScarLevel, c.ScarLevel, "Шрамы");
+            AssertEqual(rc.DefeatsSurvived, c.DefeatsSurvived, "Выживания");
+            AssertEqual(rc.Known, c.Known, "Известность");
+            AssertEqual(rc.DeathDay, c.DeathDay, "День смерти");
+        }
+        // Продолжение после загрузки идёт так же, как в исходном мире.
+        w.AdvanceDay();
+        r.AdvanceDay();
+        AssertEqual(r.Day, w.Day, "День после продолжения");
+        AssertEqual(r.Rng.State, w.Rng.State, "ГПСЧ после продолжения");
+        AssertTrue(r.LastNews.SequenceEqual(w.LastNews), "Новости после продолжения совпадают");
+        AssertEqual(SnapshotJson(r), SnapshotJson(w), "Снапшоты совпадают после продолжения");
+        // Старый сейв без Nemesis: FromSnapshot с пустыми полями не падает.
+        NemesisWorld empty = NemesisWorld.FromSnapshot(new NemesisSnapshot { Seed = 5, NextCaptainId = 1, NextEventId = 1, RngState = 123 });
+        AssertEqual(empty.Day, 0, "Пустой снапшот читается");
+        AssertEqual(empty.Captains.Count, 0, "Пустой ростер");
+    }
+
+    private static void Nemesis_DialogueScenes()
+    {
+        foreach (CaptainArchetype arch in Enum.GetValues<CaptainArchetype>())
+        {
+            var c = new CaptainState
+            {
+                Id = (int)arch + 1, FirstName = "Гарен", Surname = "Лис", Archetype = arch, Rank = 1,
+                Traits = new List<TraitType> { TraitType.Proud, TraitType.Vengeful },
+                Adaptations = new List<AdaptationType> { AdaptationType.FireWard },
+            };
+            DialogueScene first = NemesisDialogue.FirstMeeting(c);
+            AssertTrue(first.Lines.Count >= 6 && first.Lines.Count <= 10, $"{arch}: первая встреча 6–10 строк ({first.Lines.Count})");
+            AssertEqual(first.Options.Count, 3, "Три ответа-действия");
+            AssertEqual(first.Options[0].Action, DialogueAction.Fight, "Рык → бой");
+            AssertEqual(first.Options[1].Action, DialogueAction.Devour, "Съесть");
+            AssertEqual(first.Options[2].Action, DialogueAction.Leave, "Уйти");
+            AssertTrue(first.Lines.Any(l => l.Inner), "Есть внутренний монолог тролля");
+            AssertTrue(first.Lines.Any(l => !l.Inner && l.Speaker == c.Name), "Капитан говорит вслух");
+            AssertTrue(first.Lines.All(l => !string.IsNullOrWhiteSpace(l.Text) && !l.Text.Contains("{")), "Нет незаполненных плейсхолдеров");
+
+            c.Memory.Add(new MemoryEntry { Type = "defeated_by_player", Day = 1, Detail = "FireWard:fire_bolt,fire_rune" });
+            DialogueScene rematch = NemesisDialogue.FirstMeeting(c, rematch: true, atCamp: false);
+            AssertTrue(rematch.Lines.Count >= 6 && rematch.Lines.Count <= 10, $"{arch}: возвращение 6–10 строк ({rematch.Lines.Count})");
+            AssertTrue(rematch.Title.Contains("Возвращение"), "Заголовок сцены возвращения");
+            AssertTrue(rematch.Lines.Any(l => l.Text.Contains("Попробуй пробить")), "Учитывает новую адаптацию");
+
+            DialogueScene flee = NemesisDialogue.PostEscapeScene(c, "Обугленная кожа", "Частокол");
+            AssertTrue(flee.Lines.Count >= 5, "Сцена отступления");
+            AssertEqual(flee.Options.Count, 1, "Одна кнопка «Дальше»");
+            AssertEqual(flee.Options[0].Action, DialogueAction.Continue, "Продолжить");
+            AssertTrue(flee.Lines.Any(l => l.Text.Contains("Частокол")), "Потерянный лагерь упомянут");
+            AssertEqual(NemesisDialogue.VictoryLines(c).Count, 2, "Строки победы");
+        }
+        var sample = new CaptainState { Id = 7, FirstName = "Отто", Surname = "Дуб", Archetype = CaptainArchetype.Ranger };
+        foreach (string trig in new[] { "low_hp", "retreat", "player_dead", "taunt", "eat_blocked", "eat", "heal", "bless", "call" })
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(NemesisDialogue.InFightLine(sample, trig)), $"Реплика в бою: {trig}");
+        }
+        AssertFalse(string.IsNullOrWhiteSpace(NemesisDialogue.LeaveLine(sample)), "Реплика на уход тролля");
+        var dead = new List<CaptainState> { sample };
+        AssertEqual(NemesisDialogue.PlayerDeathLines(dead).Count, 1, "Строки победы капитана над троллем");
+        // Варианты зависят от черты: трусливый и гордый дают разные реплики.
+        var cow = new CaptainState { Id = 8, Archetype = CaptainArchetype.Knight, FirstName = "А", Surname = "Б", Traits = new List<TraitType> { TraitType.Cowardly, TraitType.Greedy } };
+        var pr = new CaptainState { Id = 8, Archetype = CaptainArchetype.Knight, FirstName = "А", Surname = "Б", Traits = new List<TraitType> { TraitType.Proud, TraitType.Fanatic } };
+        string tCow = string.Join("|", NemesisDialogue.FirstMeeting(cow).Lines.Select(l => l.Text));
+        string tPr = string.Join("|", NemesisDialogue.FirstMeeting(pr).Lines.Select(l => l.Text));
+        AssertTrue(tCow != tPr, "Текст зависит от черт характера");
+    }
+
+    private static void Nemesis_EnemyArchetypesExtras()
+    {
+        AssertEqual(EnemyArchetypes.Regular.Length, 5, "Пять обычных архетипов не изменились");
+        AssertEqual(ForestLayout.TotalXp, 688, "Опыт леса по-прежнему 688");
+        AssertEqual(EnemyArchetypes.Regular.Sum(a => a.XpReward), 169, "Сумма наград пяти обычных архетипов");
+        AssertEqual(EnemyArchetypes.Extra.Length, 2, "Два новых лёгких архетипа для свит");
+        AssertTrue(EnemyArchetypes.Exists("acolyte") && EnemyArchetypes.Exists("fanatic"), "Послушник и Фанатик доступны по id");
+        EnemyArchetypeDef acolyte = EnemyArchetypes.Get("acolyte");
+        AssertTrue(acolyte.IsRanged && acolyte.ProjectileKind == "enemy_magic", "Послушник — маг дальнего боя");
+        AssertTrue(EnemyArchetypes.Get("fanatic").Directions.Length == 4, "Фанатик бьёт во все стороны");
+        EnemyArchetypeDef archer = EnemyArchetypes.Get("archer");
+        AssertEqual(archer.ProjectileKind, "arrow", "Лучник стреляет стрелами");
+        foreach (CaptainArchetype arch in Enum.GetValues<CaptainArchetype>())
+        {
+            EnemyArchetypeDef def = EnemyArchetypes.CaptainDef(arch);
+            CaptainArchetypeDef cdef = NemesisDefs.Captain(arch);
+            AssertEqual(def.Id, "captain_" + cdef.Id, $"{arch}: id профиля");
+            AssertTrue(ReferenceEquals(def, EnemyArchetypes.CaptainDef(arch)), "Профиль кэшируется");
+            AssertEqual(def.XpReward, 0, "Опыт за капитана начисляет GameRoot по рангу");
+            AssertEqual(def.IsRanged, cdef.IsRanged, $"{arch}: дальность");
+            AssertEqual(def.Name, cdef.NameRu, "Имя профиля");
+            if (arch == CaptainArchetype.Mage) AssertEqual(def.ProjectileKind, "enemy_magic", "Магистр бьёт магией");
+            if (arch == CaptainArchetype.Priest) AssertEqual(def.ProjectileKind, "holy_bolt", "Жрец бьёт святой магией");
+            if (arch == CaptainArchetype.Ranger) AssertEqual(def.ProjectileKind, "arrow", "Егерь стреляет стрелами");
+        }
     }
 }

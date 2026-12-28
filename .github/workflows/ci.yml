@@ -58,3 +58,6 @@ jobs:
 
       - name: Gameplay smoke (forest, ground physics, enemy AI)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-forest'
+
+      - name: Nemesis smoke (simulation, captains, retreat/escape)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-nemesis'

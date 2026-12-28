@@ -10,7 +10,7 @@ namespace Rpg1.Game;
 /// <summary>
 /// Автоматический прогон для скриншотов интерфейса (запускается с --screenshots).
 /// В боевых кадрах игрок и враги заморожены и расставлены по сцене, чтобы кадры были воспроизводимыми;
-/// отрисовка, HUD, физика снарядов и логика способностей — настоящие.
+/// отрисовка, HUD, физика снарядов и логика способностей — настоящие. Мир Nemesis детерминирован (FixedSeed).
 /// </summary>
 public partial class ScreenshotDirector : Node
 {
@@ -73,7 +73,18 @@ public partial class ScreenshotDirector : Node
 
     private static IEnumerable<string> BranchPartial(string stat, int points) => Branch(stat).Take(points);
 
+    private static IEnumerable<string> Wings(string stat)
+    {
+        string s = stat.ToLowerInvariant();
+        return new[] { "wL1", "wL2", "wL3", "wLm1", "wL4", "wLm2", "wR1", "wR2", "wR3", "wRm1", "wR4", "wRm2", "grand" }
+            .Select(x => s + "_" + x);
+    }
+
+    private static IEnumerable<string> BranchGrand(string stat) => Branch(stat).Concat(Wings(stat));
+
     private static IEnumerable<string> Inter(int index) => Enumerable.Range(1, 3).Select(i => $"inter_{index}_{i}");
+
+    private static IEnumerable<string> InterFull(int index) => Enumerable.Range(1, 6).Select(i => $"inter_{index}_{i}");
 
     private void SetBuild(int level, int xp, params string[] nodes)
     {
@@ -108,34 +119,71 @@ public partial class ScreenshotDirector : Node
         e.DebugPlace(pos, FaceYaw(pos, lookAt));
     }
 
+    /// <summary>Подготовка детерминированного мира Nemesis для наглядных кадров: дни, события, «прожитый» капитан.</summary>
+    private void PrepareNemesisShowcase()
+    {
+        NemesisWorld world = _game.Nemesis;
+        // Прошло 4 дня: в ростере 14 капитанов (10 + 4 прибывших), есть события и новости.
+        for (int i = 0; i < 4; i++) world.AdvanceDay();
+        // Известный капитан в тени с историей поражения, шрамом и адаптациями.
+        CaptainState shadow = world.Captains.Values.FirstOrDefault(c => c.IsAlive && c.IsShadow);
+        if (shadow != null)
+        {
+            shadow.Known = true;
+            shadow.Rank = 2;
+            shadow.ScarLevel = 1;
+            shadow.DefeatsSurvived = 1;
+            shadow.Epithet = "Пепельный";
+            shadow.Adaptations = new List<AdaptationType> { AdaptationType.FireWard, AdaptationType.BonePlates };
+            shadow.Traits = new List<TraitType> { TraitType.Vengeful, TraitType.ColdBlooded };
+            shadow.Memory.Add(new MemoryEntry { Type = "defeated_by_player", Day = 2, Detail = "FireWard:fire_bolt,fire_rune,melee" });
+            shadow.Memory.Add(new MemoryEntry { Type = "troll_retreated", Day = 3 });
+        }
+        // Держатель лагеря дровосеков — «прожитый» ветеран для кадра боя и панели «Анализ».
+        CaptainState holder = world.HolderOf("lumberjacks");
+        if (holder != null)
+        {
+            holder.Rank = 2;
+            holder.ScarLevel = 1;
+            holder.Epithet = "Пепельный";
+            holder.Traits = new List<TraitType> { TraitType.Vengeful, TraitType.Proud };
+            holder.Adaptations = new List<AdaptationType> { AdaptationType.FireWard, AdaptationType.BonePlates, AdaptationType.LastStand };
+            holder.Memory.Add(new MemoryEntry { Type = "defeated_by_player", Day = 1, Detail = "FireWard:fire_bolt,fire_rune,melee" });
+            holder.Memory.Add(new MemoryEntry { Type = "defeated_player", Day = 2 });
+        }
+        // Ещё одна новость для панели «Что нового в лесу».
+        world.LastNews.Add("Слухи: у «Сухого оврага» кто-то проводит обряд.");
+    }
+
     private async void Run()
     {
         try
         {
             await Frames(8);
+            PrepareNemesisShowcase();
 
-            // 01. Пещера-хаб с меню и открытым финалом Силы.
+            // 01. Пещера-хаб: меню, новости леса, сводка Nemesis, открытый финал Силы.
             string[] strengthBuild = Branch("strength").Concat(BranchPartial("agility", 1)).ToArray();
             SetBuild(15, Progression.TotalXpForLevel(15) + 22, strengthBuild);
             _game.CaveMenu.Note = "Вы вернулись в логово. Свободное очко ждёт в древе.";
             await Frames(8);
             await Shot("01_cave_hub.png");
 
-            // 02. Древо: сборка Силы с финалом и пересечением Сила+Ловкость; наведение на капстоун.
-            string[] strBuild = Branch("strength").Concat(BranchPartial("agility", 4)).Concat(Inter(1)).ToArray();
-            SetBuild(20, 688, strBuild);
+            // 02. Древо (187 нод): полная ветка Силы с крыльями и великим финалом + расширенное пересечение Сила+Ловкость.
+            string[] strBuild = BranchGrand("strength").Concat(BranchPartial("agility", 4)).Concat(InterFull(1)).ToArray();
+            SetBuild(40, Progression.TotalXpForLevel(40), strBuild);
             _game.OpenTree();
-            _game.TreeScreen.DebugHover("inter_1_3");
+            _game.TreeScreen.DebugHover("strength_grand");
             await Frames(8);
             await Shot("02_tree_strength.png");
             _game.CloseTree();
             await Frames(3);
 
-            // 03. Древо: сборка Интеллекта; наведение на среднюю ноду «Рунная мощь».
-            string[] intBuild = Branch("intellect").Concat(BranchPartial("wisdom", 4)).Concat(Inter(4)).ToArray();
-            SetBuild(20, 688, intBuild);
+            // 03. Древо: полная ветка Интеллекта (великий финал «Пекло») и пересечение Интеллект+Мудрость.
+            string[] intBuild = BranchGrand("intellect").Concat(BranchPartial("wisdom", 4)).Concat(InterFull(4)).ToArray();
+            SetBuild(40, Progression.TotalXpForLevel(40), intBuild);
             _game.OpenTree();
-            _game.TreeScreen.DebugHover("intellect_mB");
+            _game.TreeScreen.DebugHover("intellect_wLm2");
             await Frames(8);
             await Shot("03_tree_intellect.png");
             _game.CloseTree();
@@ -164,13 +212,19 @@ public partial class ScreenshotDirector : Node
             await Shot("10_hills.png");
 
             // Враги первого лагеря для постановочных боевых кадров (лагерь-крепость с помостом).
-            List<Enemy> camp1 = _game.Enemies.Where(e => e != null && e.CampId == "lumberjacks").ToList();
+            List<Enemy> camp1 = _game.Enemies.Where(e => e != null && e.CampId == "lumberjacks" && !e.IsCaptain && !e.IsBodyguard).ToList();
             Enemy w1 = camp1[0];
             Enemy w2 = camp1[1];
             Enemy w3 = camp1[2];
-            Enemy archer = camp1[3];
+            Enemy archer = camp1.FirstOrDefault(e => e.Def.Id == "archer") ?? camp1[3];
             Vector3 yardStage = CampPos(0f, 0.15f, 12.4f);
             Vector3 deckNear = CampPos(-2.8f, 2.85f, -2.6f);
+
+            // Капитан лагеря и его свита — для кадра 11. На время кадров 05–08 уводим их в сторону, чтобы не мешали постановке.
+            Enemy capEnemy = _game.Enemies.FirstOrDefault(e => e != null && e.IsCaptain && e.Captain.IsHolder && e.Captain.CampId == "lumberjacks");
+            List<Enemy> capGuard = _game.Enemies.Where(e => e != null && e.IsBodyguard && e.Leader == capEnemy).ToList();
+            if (capEnemy != null) capEnemy.DebugPlace(CampPos(40f, 0.1f, 40f), 0f);
+            foreach (Enemy g in capGuard) g.DebugPlace(CampPos(42f + capGuard.IndexOf(g), 0.1f, 42f), 0f);
 
             // 05. Двор крепости: цель захвачена, «Анализ», лучник на помосте готовит выстрел, третий враг на пандусе.
             p.DebugTeleport(yardStage, _camp.Yaw, -0.16f);
@@ -250,12 +304,73 @@ public partial class ScreenshotDirector : Node
             p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
             await Shot("08_fire_rune.png");
 
-            // 09. Карта леса.
+            // 11. Бой с капитаном: «Пепельный» ранг Старший, телохранители, расширенный «Анализ» с адаптациями.
+            if (capEnemy != null)
+            {
+                Vector3 capStage = CampPos(0f, 0.15f, 12.4f);
+                p.DebugTeleport(capStage, _camp.Yaw, -0.14f);
+                Vector3 capPos = CampPos(0.5f, 0.1f, 8.4f);
+                capEnemy.DebugPlace(capPos, FaceYaw(capPos, capStage));
+                capEnemy.DebugForceChase();
+                capEnemy.DebugForceWindup(AttackDirection.Overhead, 0.55f);
+                for (int g = 0; g < capGuard.Count && g < 2; g++)
+                {
+                    Vector3 gp = CampPos(g == 0 ? 2.7f : -2.2f, 0.1f, g == 0 ? 9.2f : 9.8f);
+                    capGuard[g].DebugPlace(gp, FaceYaw(gp, capStage));
+                    capGuard[g].DebugForceChase();
+                }
+                // Остальных врагов убираем из кадра.
+                Place(w1, 30f, 0.25f, 30f, capStage);
+                Place(w2, 32f, 0.25f, 30f, capStage);
+                Place(w3, 34f, 0.25f, 30f, capStage);
+                Place(archer, 36f, 0.25f, 30f, capStage);
+                p.DebugSetLock(capEnemy);
+                GameRoot.ScreenshotInvulnerable = true;
+                _game.Hud.ClearMessages();
+                p.DebugRefill();
+                p.DebugSetDamage(p.MaxHealth * 0.58, p.MaxStamina, p.MaxFocus);
+                p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                p.DebugSnapCameraToLock();
+                await Frames(3);
+                p.DebugSetDamage(p.MaxHealth * 0.58, p.MaxStamina, p.MaxFocus);
+                p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                await Shot("11_captain_fight.png");
+                p.DebugRefill();
+                p.DebugSetLock(null);
+
+                // 12. Диалог с выжившим капитаном (тролль немой: ответы-действия и внутренний монолог).
+                p.DebugTeleport(capStage, _camp.Yaw, -0.14f);
+                capEnemy.DebugPlace(capPos, FaceYaw(capPos, capStage));
+                _game.Hud.ClearMessages();
+                DialogueScene scene = NemesisDialogue.FirstMeeting(capEnemy.Captain, rematch: true, atCamp: true);
+                _game.OpenDialogue(scene, null);
+                await Frames(4);
+                await Shot("12_dialogue.png");
+                _game.CloseDialogue();
+                await Frames(2);
+                _game.Hud.ClearMessages();
+            }
+
+            // 09. Карта леса: метки капитанов и событий; наводим курсор на метку держателя, чтобы показать подсказку.
             await Frames(6);
             _game.OpenMap();
             await Frames(4);
+            // Метка держателя «Лагеря дровосеков»: мир (-44,-34) → карта (499, 221) + смещение метки (6,-17).
+            Input.WarpMouse(new Vector2(505f, 204f));
+            await Frames(4);
             await Shot("09_map.png");
             _game.CloseMap();
+
+            // 13. Журнал капитанов в пещере.
+            await Frames(3);
+            _game.EnterCave("День 5. Тролль вернулся в логово.");
+            await Frames(4);
+            _game.OpenJournal();
+            await Frames(4);
+            Input.WarpMouse(new Vector2(300f, 210f));
+            await Frames(4);
+            await Shot("13_journal.png");
+            _game.CloseJournal();
 
             await Frames(3);
             GD.Print("ScreenshotDirector: done");

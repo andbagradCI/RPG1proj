@@ -198,7 +198,7 @@ public partial class PlayerController : CharacterBody3D
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
-        if (_game.IsMapOpen)
+        if (_game.IsMapOpen || _game.IsDialogueOpen)
         {
             Velocity = Vector3.Zero;
             UpdateCamera();
@@ -369,6 +369,10 @@ public partial class PlayerController : CharacterBody3D
         {
             Health = Math.Min(MaxHealth, Health + Derived.Mods.InCombatRegen * dt);
         }
+        if (Derived.Mods.HealthRegen > 0)
+        {
+            Health = Math.Min(MaxHealth, Health + Derived.Mods.HealthRegen * dt);
+        }
     }
 
     private void HandleDirectionInput(float dt)
@@ -450,7 +454,7 @@ public partial class PlayerController : CharacterBody3D
             _game.Hud.PushMessage("Не хватает выносливости", Palette.Hex("#ffcf4a"), 0.8f);
             return;
         }
-        SpendStamina((float)Balance.AttackStaminaCost);
+        SpendStamina((float)(Balance.AttackStaminaCost * Derived.Mods.AttackStaminaMult));
         double asm = Math.Max(0.3, Derived.AttackSpeedMult);
         _attackWindup = (float)(Balance.AttackWindup / asm);
         _attackActive = (float)(Balance.AttackActive / asm);
@@ -490,7 +494,7 @@ public partial class PlayerController : CharacterBody3D
 
     private double ComputeMeleeDamage()
     {
-        double dmg = Derived.MeleeDamage;
+        double dmg = Derived.MeleeDamage * Derived.Mods.MeleeDamageMult;
         double ratio = MaxHealth > 0 ? Health / MaxHealth : 1.0;
         if (ratio < Balance.LowHpThreshold) dmg *= 1.0 + Derived.Mods.LowHpDamageBonus;
         if (ratio < Balance.IntersectionLowHpThreshold) dmg *= 1.0 + Derived.Mods.IntersectionLowHpDamageBonus;
@@ -527,6 +531,10 @@ public partial class PlayerController : CharacterBody3D
             }
             MeleeResolution res = e.ReceiveMeleeAttack(_attackDir, damage, staggerMult, guardBreakMult);
             any = true;
+            if ((res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && res.Damage > 0 && Derived.Mods.LifeStealMelee > 0)
+            {
+                Heal(res.Damage * Derived.Mods.LifeStealMelee);
+            }
             if ((res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && Derived.Mods.UnlockSpellMark)
             {
                 e.ApplyMark((float)Balance.MarkDuration);
@@ -570,7 +578,7 @@ public partial class PlayerController : CharacterBody3D
         if (dir.LengthSquared() < 0.01f) dir = -CameraForwardFlat();
         dir = dir.Normalized();
 
-        SpendStamina((float)Balance.DodgeStaminaCost);
+        SpendStamina((float)(Balance.DodgeStaminaCost * Derived.Mods.DodgeStaminaMult));
         _dodgeCooldown = (float)(Balance.DodgeCooldown * Derived.Mods.DodgeCooldownMult);
         _dodgeDir = dir;
         _dodgeTimer = 0f;
@@ -734,7 +742,21 @@ public partial class PlayerController : CharacterBody3D
         }
 
         Focus -= def.FocusCost;
-        StartCooldown(id, (float)def.Cooldown);
+        double cd = def.Cooldown;
+        if (IsFinalUpgraded(id))
+        {
+            cd = id switch
+            {
+                "devour" => 10,
+                "shockwave" => 8,
+                "feral_leap" => 10,
+                "flurry" => 10,
+                "fire_rune" => 12,
+                "spirit_guardian" => 16,
+                _ => cd,
+            };
+        }
+        StartCooldown(id, (float)(cd * Derived.Mods.CooldownMult));
         _blockTime = 0f;
         _state = PlayerState.Idle;
         FaceCameraOrTarget();
@@ -763,12 +785,25 @@ public partial class PlayerController : CharacterBody3D
                 CastFireRune();
                 break;
             case "spirit_guardian":
-                _game.SpawnSpiritWolf(this);
+                _game.SpawnSpiritWolf(this, 0);
+                if (Derived.Mods.SpiritGuardianUpgrade) _game.SpawnSpiritWolf(this, 1);
                 _game.Hud.PushMessage("Дух-хранитель призван!", Palette.Hex("#8fe0c8"), 1.0f);
                 break;
         }
         return true;
     }
+
+    /// <summary>Усилен ли финал-способность великим финалом соответствующей ветки.</summary>
+    public bool IsFinalUpgraded(string id) => id switch
+    {
+        "devour" => Derived.Mods.DevourUpgrade,
+        "shockwave" => Derived.Mods.ShockwaveUpgrade,
+        "feral_leap" => Derived.Mods.FeralLeapUpgrade,
+        "flurry" => Derived.Mods.FlurryUpgrade,
+        "fire_rune" => Derived.Mods.FireRuneUpgrade,
+        "spirit_guardian" => Derived.Mods.SpiritGuardianUpgrade,
+        _ => false,
+    };
 
     private Vector3 AimDirectionFlat()
     {
@@ -820,19 +855,21 @@ public partial class PlayerController : CharacterBody3D
     {
         Enemy target = FindDevourTarget();
         if (target == null) return;
+        bool upg = Derived.Mods.DevourUpgrade;
+        bool blockedByThroat = target.IsCaptain && CaptainRules.BlocksDevour(target.Captain);
+        bool execute = (target.IsStaggered || target.Health / target.MaxHealth < (upg ? 0.50 : 0.30)) && !blockedByThroat;
         double healing;
-        bool execute = target.IsStaggered || target.Health / target.Def.MaxHealth < 0.30;
         if (execute)
         {
-            target.ReceiveUnblockableDamage(9999, 0, false, null);
-            healing = 30;
+            target.ReceiveUnblockableDamage(9999, 0, false, "devour");
+            healing = upg ? 50 : 30;
             _game.Hud.PushMessage("ПОЖИРАНИЕ!", Palette.Hex("#e05a4f"), 1.2f);
         }
         else
         {
-            target.ReceiveUnblockableDamage(35, 0.4f, false, null);
-            healing = 10;
-            _game.Hud.PushMessage("Укус!", Palette.Hex("#e05a4f"), 0.9f);
+            target.ReceiveUnblockableDamage(upg ? 60 : 35, 0.4f, false, "devour");
+            healing = upg ? 15 : 10;
+            _game.Hud.PushMessage(blockedByThroat ? "Каменное горло: не съесть!" : "Укус!", Palette.Hex("#e05a4f"), 0.9f);
         }
         Heal(healing);
         FxRing.Spawn(_game.WorldRoot, target.GlobalPosition, 1.8f, Palette.Hex("#e05a4f"), 0.35f);
@@ -840,36 +877,41 @@ public partial class PlayerController : CharacterBody3D
 
     private void CastShockwave()
     {
+        bool upg = Derived.Mods.ShockwaveUpgrade;
         Vector3 forward = AimDirectionFlat();
         Vector3 center = GlobalPosition + forward * 2.0f;
-        double dmg = 1.5 * ComputeMeleeDamage();
-        FxRing.Spawn(_game.WorldRoot, center, 4.5f, Palette.Hex("#ffb347"), 0.45f);
+        double dmg = (upg ? 2.0 : 1.5) * ComputeMeleeDamage();
+        float radius = upg ? 6.0f : 4.5f;
+        double stagger = (upg ? 1.8 : 1.5) * Derived.Mods.StaggerPowerMult;
+        FxRing.Spawn(_game.WorldRoot, center, radius, Palette.Hex("#ffb347"), 0.45f);
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
             if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
             Vector3 d = e.GlobalPosition - center;
             d.Y = 0;
-            if (d.Length() <= 4.5f + 0.3f)
+            if (d.Length() <= radius + 0.3f)
             {
-                e.ReceiveUnblockableDamage(dmg, (float)(1.5 * Derived.Mods.StaggerPowerMult), false, null);
+                e.ReceiveUnblockableDamage(dmg, (float)stagger, false, "shockwave");
                 if (Derived.Mods.UnlockSpellMark) e.ApplyMark((float)Balance.MarkDuration);
             }
         }
-        _game.Hud.PushMessage("Удар с шоквейвом!", Palette.Hex("#ffb347"), 1.0f);
+        _game.Hud.PushMessage(upg ? "Сотрясение земли!" : "Удар с шоквейвом!", Palette.Hex("#ffb347"), 1.0f);
     }
 
     private void CastFeralLeap()
     {
+        bool upg = Derived.Mods.FeralLeapUpgrade;
+        float maxRange = upg ? 11f : 8f;
         Vector3 forward = AimDirectionFlat();
-        Vector3 target = GlobalPosition + forward * 8f;
+        Vector3 target = GlobalPosition + forward * maxRange;
         if (LockTarget != null && LockTarget.IsAlive)
         {
             Vector3 d = LockTarget.GlobalPosition - GlobalPosition;
             float dy = d.Y;
             d.Y = 0;
             float dist = d.Length();
-            if (dist > 0.1f) target = GlobalPosition + d / dist * Mathf.Min(8f, dist);
+            if (dist > 0.1f) target = GlobalPosition + d / dist * Mathf.Min(maxRange, dist);
             target.Y = GlobalPosition.Y + dy;
         }
         ClampPointToZone(ref target);
@@ -878,7 +920,7 @@ public partial class PlayerController : CharacterBody3D
         _leapTimer = 0f;
         _state = PlayerState.Leap;
         _invulnTimer = 0.2f;
-        _game.Hud.PushMessage("Звериный прыжок!", Palette.Hex("#7fb844"), 1.0f);
+        _game.Hud.PushMessage(upg ? "Полёт хищника!" : "Звериный прыжок!", Palette.Hex("#7fb844"), 1.0f);
     }
 
     private static void ClampPointToZone(ref Vector3 p)
@@ -903,46 +945,60 @@ public partial class PlayerController : CharacterBody3D
             _postDodgeTimer = (float)Balance.PostDodgeWindow;
             _state = PlayerState.Idle;
             Velocity = Vector3.Zero;
-            double dmg = 1.2 * ComputeMeleeDamage();
-            FxRing.Spawn(_game.WorldRoot, _leapTarget, 3.0f, Palette.Hex("#7fb844"), 0.4f);
+            bool leapUpg = Derived.Mods.FeralLeapUpgrade;
+            double dmg = (leapUpg ? 1.6 : 1.2) * ComputeMeleeDamage();
+            float leapRadius = leapUpg ? 4.0f : 3.0f;
+            FxRing.Spawn(_game.WorldRoot, _leapTarget, leapRadius, Palette.Hex("#7fb844"), 0.4f);
+            bool gotKill = false;
             foreach (Enemy e in _game.Enemies)
             {
                 if (e == null || !e.IsAlive) continue;
                 if (Mathf.Abs(e.GlobalPosition.Y - _leapTarget.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - _leapTarget;
                 d.Y = 0;
-                if (d.Length() <= 3.0f + 0.3f)
+                if (d.Length() <= leapRadius + 0.3f)
                 {
-                    e.ReceiveUnblockableDamage(dmg, (float)(1.2 * Derived.Mods.StaggerPowerMult), false, null);
+                    e.ReceiveUnblockableDamage(dmg, (float)(1.2 * Derived.Mods.StaggerPowerMult), false, "feral_leap");
+                    if (!e.IsAlive) gotKill = true;
                     if (Derived.Mods.UnlockSpellMark) e.ApplyMark((float)Balance.MarkDuration);
                 }
+            }
+            if (gotKill && leapUpg)
+            {
+                _cooldowns["feral_leap"] = 0f;
+                _game.Hud.PushMessage("Полёт хищника: кулдаун сброшен!", Palette.Hex("#7fb844"), 1.1f);
             }
         }
     }
 
     private void TickFlurry(float dt)
     {
+        bool upg = Derived.Mods.FlurryUpgrade;
+        int ticks = upg ? 8 : 6;
+        double mult = upg ? 0.5 : 0.45;
+        float radius = upg ? 3.8f : 3.0f;
+        float duration = ticks * 0.2f;
         _flurryTimer += dt;
         _flurryTickTimer += dt;
-        while (_flurryTickTimer >= 0.2f && _flurryTimer <= 1.2f + 0.001f)
+        while (_flurryTickTimer >= 0.2f && _flurryTimer <= duration + 0.001f)
         {
             _flurryTickTimer -= 0.2f;
-            double dmg = 0.45 * ComputeMeleeDamage();
+            double dmg = mult * ComputeMeleeDamage();
             foreach (Enemy e in _game.Enemies)
             {
                 if (e == null || !e.IsAlive) continue;
                 if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - GlobalPosition;
                 d.Y = 0;
-                if (d.Length() <= 3.0f + 0.3f)
+                if (d.Length() <= radius + 0.3f)
                 {
-                    e.ReceiveUnblockableDamage(dmg, 0.12f, false, null);
+                    e.ReceiveUnblockableDamage(dmg, 0.12f, false, "flurry");
                     if (Derived.Mods.UnlockSpellMark) e.ApplyMark((float)Balance.MarkDuration);
                 }
             }
-            FxRing.Spawn(_game.WorldRoot, GlobalPosition, 3.0f, new Color(1f, 1f, 1f, 0.25f), 0.16f);
+            FxRing.Spawn(_game.WorldRoot, GlobalPosition, radius, new Color(1f, 1f, 1f, 0.25f), 0.16f);
         }
-        if (_flurryTimer >= 1.2f)
+        if (_flurryTimer >= duration)
         {
             _state = PlayerState.Idle;
         }
@@ -950,6 +1006,7 @@ public partial class PlayerController : CharacterBody3D
 
     private void CastFireRune()
     {
+        bool upg = Derived.Mods.FireRuneUpgrade;
         Vector3 forward = AimDirectionFlat();
         Vector3 target = GlobalPosition + forward * 10f;
         if (LockTarget != null && LockTarget.IsAlive)
@@ -960,14 +1017,15 @@ public partial class PlayerController : CharacterBody3D
         }
         ClampPointToZone(ref target);
         Vector3 origin = GlobalPosition + new Vector3(0, 1.6f, 0) + forward * 0.6f;
-        double dmg = ComputeSpellDamage(45);
+        double dmg = ComputeSpellDamage(upg ? 65 : 45);
         var spec = ProjectileSpec.Player("fire_rune", origin, (target - origin), dmg, AttackDirection.Thrust);
         spec.HasTargetPoint = true;
         spec.TargetPoint = target + new Vector3(0, 0.15f, 0);
         spec.TravelTime = 0.5f;
-        spec.ExplosionRadius = 4.5f;
+        spec.ExplosionRadius = upg ? 6.0f : 4.5f;
+        spec.BurnDps = upg ? 10.0 : 5.0;
         _game.SpawnProjectile(spec);
-        _game.Hud.PushMessage("Огненная руна!", Palette.Hex("#ff7a2f"), 1.0f);
+        _game.Hud.PushMessage(upg ? "Пекло!" : "Огненная руна!", Palette.Hex("#ff7a2f"), 1.0f);
     }
 
     // ===== Получение урона =====
@@ -1057,7 +1115,10 @@ public partial class PlayerController : CharacterBody3D
             return ProjectileHitResult.Blocked;
         }
 
-        ApplyDamage(res.Damage);
+        double dmg = res.Damage;
+        bool magic = kind == "enemy_magic" || kind == "holy_bolt";
+        if (magic) dmg *= Math.Max(0.1, 1.0 - Derived.MagicResist);
+        ApplyDamage(dmg);
         if (_state != PlayerState.Dead)
         {
             if (kind == "net")
@@ -1069,8 +1130,47 @@ public partial class PlayerController : CharacterBody3D
             {
                 _slowTimer = 2.0f;
             }
+            else if (kind == "enemy_magic")
+            {
+                _game.Hud.PushMessage("Магический снаряд!", Palette.Hex("#b070ff"), 0.8f);
+            }
+            else if (kind == "holy_bolt")
+            {
+                _game.Hud.PushMessage("Карающая магия!", Palette.Hex("#ffe08a"), 0.8f);
+            }
         }
         return ProjectileHitResult.Hit;
+    }
+
+    /// <summary>Магический урон по площади (рунный круг, экзорцизм): учитывает сопротивление магии.</summary>
+    public void ReceiveMagicDamage(double raw, float stagger, string source)
+    {
+        if (_state == PlayerState.Dead) return;
+        if (GameRoot.ScreenshotInvulnerable) return;
+        if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return;
+        double dmg = raw * Math.Max(0.1, 1.0 - Derived.MagicResist);
+        ApplyDamage(dmg);
+        if (_state != PlayerState.Dead && stagger > 0f) ReceiveStagger(stagger, false);
+    }
+
+    /// <summary>Оглушение без урона (таран, серия ударов, экзорцизм). shiftBlocked=false — пробивает блок.</summary>
+    public void ReceiveStagger(float seconds, bool allowBlockResist = true)
+    {
+        if (_state == PlayerState.Dead || seconds <= 0f) return;
+        if (GameRoot.ScreenshotInvulnerable) return;
+        if (_state == PlayerState.Dodge || _state == PlayerState.Leap) return;
+        float st = seconds;
+        if (allowBlockResist && _state == PlayerState.Block) st *= 0.5f;
+        _state = PlayerState.Stagger;
+        _staggerTimer = Mathf.Max(_staggerTimer, st);
+        _blockTime = 0f;
+    }
+
+    /// <summary>Награда за убийство врага (модификаторы «Упоение боем» и «Жажда крови»).</summary>
+    public void OnEnemyKilledByPlayer()
+    {
+        if (Derived.Mods.KillHeal > 0) Heal(Derived.Mods.KillHeal);
+        if (Derived.Mods.KillStamina > 0) Stamina = Math.Min(MaxStamina, Stamina + Derived.Mods.KillStamina);
     }
 
     public void ApplyDamage(double amount)

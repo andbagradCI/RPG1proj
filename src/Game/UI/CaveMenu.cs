@@ -4,13 +4,17 @@ using Rpg1.Core;
 
 namespace Rpg1.Game.UI;
 
-/// <summary>Минималистичное меню пещеры-хаба поверх статичной сцены логова.</summary>
+/// <summary>Минималистичное меню пещеры-хаба поверх статичной сцены логова: прогресс, отдых, журнал капитанов, новости леса.</summary>
 public partial class CaveMenu : Control
 {
     private GameRoot _game;
     private Rect2 _forestRect;
     private Rect2 _treeRect;
+    private Rect2 _journalRect;
+    private Rect2 _restRect;
+    private Rect2 _newGameRect;
     private Vector2 _mouse;
+    private bool _confirmNew;
     public string Note { get; set; } = "";
 
     public void Setup(GameRoot game)
@@ -31,7 +35,7 @@ public partial class CaveMenu : Control
 
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || _game == null || _game.IsTreeOpen || !_game.IsCave) return;
+        if (!Visible || _game == null || _game.IsTreeOpen || _game.IsJournalOpen || !_game.IsCave) return;
         if (@event is InputEventMouseMotion mm)
         {
             _mouse = mm.Position;
@@ -39,13 +43,69 @@ public partial class CaveMenu : Control
         else if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
         {
             _mouse = mb.Position;
-            if (_forestRect.HasPoint(mb.Position)) _game.EnterForest();
-            else if (_treeRect.HasPoint(mb.Position)) _game.OpenTree();
+            if (_forestRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.EnterForest();
+            }
+            else if (_treeRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.OpenTree();
+            }
+            else if (_journalRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.OpenJournal();
+            }
+            else if (_restRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.RestInCave();
+            }
+            else if (_newGameRect.HasPoint(mb.Position))
+            {
+                if (!_confirmNew)
+                {
+                    _confirmNew = true;
+                }
+                else
+                {
+                    _confirmNew = false;
+                    _game.StartNewGame();
+                }
+            }
+            else
+            {
+                _confirmNew = false;
+            }
         }
         else if (@event is InputEventKey key && key.Pressed && !key.Echo)
         {
-            if (key.Keycode == Key.Enter || key.Keycode == Key.F) _game.EnterForest();
-            else if (key.Keycode == Key.T || key.Keycode == Key.G) _game.OpenTree();
+            if (key.Keycode == Key.Enter || key.Keycode == Key.F)
+            {
+                _confirmNew = false;
+                _game.EnterForest();
+            }
+            else if (key.Keycode == Key.T || key.Keycode == Key.G)
+            {
+                _confirmNew = false;
+                _game.OpenTree();
+            }
+            else if (key.Keycode == Key.N)
+            {
+                _confirmNew = false;
+                _game.OpenJournal();
+            }
+            else if (key.Keycode == Key.R)
+            {
+                _confirmNew = false;
+                _game.RestInCave();
+            }
+            else if (key.Keycode == Key.Escape && _confirmNew)
+            {
+                _confirmNew = false;
+            }
         }
     }
 
@@ -55,12 +115,98 @@ public partial class CaveMenu : Control
         DrawString(font, pos, text, align, width, size, color);
     }
 
+    private void Button(Font font, Rect2 rect, string label, Color fill, Color hover, Color border, Color text, int fontSize = 17)
+    {
+        bool hov = rect.HasPoint(_mouse);
+        DrawRect(rect, hov ? hover : fill);
+        DrawRect(rect, border, false, 1.5f);
+        Txt(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y * 0.5f + fontSize * 0.36f), label, fontSize, text, HorizontalAlignment.Center, rect.Size.X);
+    }
+
+    private void DrawNews(Font font, Vector2 size)
+    {
+        NemesisWorld world = _game.Nemesis;
+        if (world == null) return;
+        const float px = 36f, py = 84f, pw = 408f;
+        float lineY = py + 30f;
+        var lines = new System.Collections.Generic.List<(string text, Color col)>();
+        string[] news = world.LastNews != null && world.LastNews.Count > 0 ? world.LastNews.ToArray() : new[] { "В лесу затишье. Люди не высовываются из лагерей." };
+        int start = System.Math.Max(0, news.Length - 9);
+        for (int i = start; i < news.Length; i++) lines.Add((news[i], Palette.Hex("#dfe5ee")));
+        lines.Add(($"{world.AliveCount} капитанов в лесу · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно · {world.Trophies} трофеев", Palette.Hex("#c8b680")));
+
+        // Оценка высоты.
+        float h = 44f;
+        foreach (var (text, _) in lines)
+        {
+            h += WrapHeight(font, text, pw - 32f, 12, 16f) + 6f;
+        }
+        DrawRect(new Rect2(px, py, pw, h), new Color(0.03f, 0.04f, 0.06f, 0.62f));
+        DrawRect(new Rect2(px, py, pw, h), new Color(0.45f, 0.5f, 0.6f, 0.28f), false, 1f);
+        Txt(font, new Vector2(px + 16f, lineY), $"ЧТО НОВОГО В ЛЕСУ · ДЕНЬ {world.Day}", 15, Palette.Hex("#e9dfc8"));
+        DrawLine(new Vector2(px + 16f, lineY + 8f), new Vector2(px + 16f + 180f, lineY + 8f), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.2f);
+        lineY += 26f;
+        foreach (var (text, col) in lines)
+        {
+            lineY = Wrap(font, text, px + 16f, lineY, pw - 32f, 12, col, 16f);
+            lineY += 6f;
+        }
+    }
+
+    private float WrapHeight(Font font, string text, float width, int fontSize, float lineHeight)
+    {
+        string[] words = text.Split(' ');
+        string line = "";
+        int lines = 1;
+        foreach (string word in words)
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fontSize).X > width && line.Length > 0)
+            {
+                lines++;
+                line = word;
+            }
+            else line = cand;
+        }
+        return lines * lineHeight;
+    }
+
+    private float Wrap(Font font, string text, float x, float y, float width, int fontSize, Color color, float lineHeight)
+    {
+        string[] words = text.Split(' ');
+        string line = "";
+        float cy = y;
+        foreach (string word in words)
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fontSize).X > width && line.Length > 0)
+            {
+                DrawString(font, new Vector2(x + 1.1f, cy + 1.1f), line, HorizontalAlignment.Left, -1, fontSize, new Color(0, 0, 0, 0.65f));
+                DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fontSize, color);
+                cy += lineHeight;
+                line = word;
+            }
+            else line = cand;
+        }
+        if (line.Length > 0)
+        {
+            DrawString(font, new Vector2(x + 1.1f, cy + 1.1f), line, HorizontalAlignment.Left, -1, fontSize, new Color(0, 0, 0, 0.65f));
+            DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fontSize, color);
+            cy += lineHeight;
+        }
+        return cy;
+    }
+
     public override void _Draw()
     {
         if (_game == null) return;
         Font font = ThemeDB.FallbackFont;
         Vector2 size = GetViewportRect().Size;
 
+        // Левая панель: новости дня и сводка Nemesis.
+        DrawNews(font, size);
+
+        // Правая панель: логово, прогресс, кнопки.
         const float panelW = 470f;
         float x = size.X - panelW - 40f;
         float y = 84f;
@@ -69,6 +215,11 @@ public partial class CaveMenu : Control
         DrawRect(new Rect2(size.X - panelW - 80f, 0, panelW + 80f, size.Y), new Color(0.03f, 0.04f, 0.06f, 0.6f));
 
         Txt(font, new Vector2(x, y), "ЛОГОВО ТРОЛЛЯ", 30, Palette.Hex("#ead9b0"));
+        NemesisWorld world = _game.Nemesis;
+        if (world != null)
+        {
+            Txt(font, new Vector2(x + 200f, y), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 12, Palette.Hex("#c8b680"), HorizontalAlignment.Right, panelW - 200f);
+        }
         DrawLine(new Vector2(x, y + 22), new Vector2(x + 200, y + 22), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
 
         PlayerProgress progress = _game.Progress;
@@ -133,24 +284,37 @@ public partial class CaveMenu : Control
         }
 
         // Кнопки.
-        float by = size.Y - 190f;
-        _forestRect = new Rect2(x, by, panelW, 54f);
-        bool hovForest = _forestRect.HasPoint(_mouse);
-        DrawRect(_forestRect, hovForest ? Palette.Hex("#7a5a2a") : Palette.Hex("#5c431f"));
-        DrawRect(_forestRect, Palette.Hex("#e2be7a"), false, 1.5f);
-        Txt(font, new Vector2(x, by + 34f), "ВЫЙТИ В ЛЕС", 20, Palette.Hex("#fff3d6"), HorizontalAlignment.Center, panelW);
+        float by = size.Y - 236f;
+        _forestRect = new Rect2(x, by, panelW, 48f);
+        Button(font, _forestRect, "ВЫЙТИ В ЛЕС", Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 20);
 
-        _treeRect = new Rect2(x, by + 66f, panelW, 46f);
-        bool hovTree = _treeRect.HasPoint(_mouse);
-        DrawRect(_treeRect, hovTree ? Palette.Hex("#26374a") : Palette.Hex("#18222e"));
-        DrawRect(_treeRect, Palette.Hex("#7fa6c9"), false, 1.5f);
-        Txt(font, new Vector2(x, by + 97f), "ДРЕВО ПРОКАЧКИ", 17, Palette.Hex("#dcecff"), HorizontalAlignment.Center, panelW);
+        float halfW = (panelW - 10f) * 0.5f;
+        _treeRect = new Rect2(x, by + 56f, halfW, 40f);
+        Button(font, _treeRect, "ДРЕВО ПРОКАЧКИ · T", Palette.Hex("#18222e"), Palette.Hex("#26374a"), Palette.Hex("#7fa6c9"), Palette.Hex("#dcecff"), 13);
+        _journalRect = new Rect2(x + halfW + 10f, by + 56f, halfW, 40f);
+        Button(font, _journalRect, "ЖУРНАЛ КАПИТАНОВ · N", Palette.Hex("#221c30"), Palette.Hex("#33294a"), Palette.Hex("#a98fd6"), Palette.Hex("#e6d9ff"), 13);
+
+        _restRect = new Rect2(x, by + 104f, halfW, 40f);
+        Button(font, _restRect, "ОТДОХНУТЬ · R", Palette.Hex("#2a2a1d"), Palette.Hex("#3d3b24"), Palette.Hex("#c8b680"), Palette.Hex("#f5e9c8"), 14);
+        _newGameRect = new Rect2(x + halfW + 10f, by + 104f, halfW, 40f);
+        if (_confirmNew)
+        {
+            Button(font, _newGameRect, "ТОЧНО? СБРОСИТЬ ВСЁ", Palette.Hex("#4a1f1c"), Palette.Hex("#6a2a24"), Palette.Hex("#e07a6a"), Palette.Hex("#ffe0d8"), 13);
+        }
+        else
+        {
+            Button(font, _newGameRect, "НОВАЯ ИГРА", Palette.Hex("#1b1f27"), Palette.Hex("#272d39"), Palette.Hex("#5f6a7c"), Palette.Hex("#aab3c2"), 13);
+        }
 
         // Подсказка ввода и заметка.
-        Txt(font, new Vector2(x, by + 134f), "Enter / F — в лес   ·   T — древо", 11, Palette.Hex("#7f8a9f"));
+        Txt(font, new Vector2(x, by + 166f), "Enter / F — в лес   ·   T — древо   ·   N — журнал   ·   R — отдых (новый день)", 11, Palette.Hex("#7f8a9f"));
+        if (_confirmNew)
+        {
+            Txt(font, new Vector2(x, by + 182f), "«Новая игра» сбросит уровень, древо и всех капитанов. Нажмите ещё раз для подтверждения.", 11, Palette.Hex("#e07a6a"));
+        }
         if (!string.IsNullOrEmpty(Note))
         {
-            Txt(font, new Vector2(x, size.Y - 36f), Note, 12, Palette.Hex("#c8b680"));
+            Txt(font, new Vector2(x, size.Y - 22f), Note, 12, Palette.Hex("#c8b680"));
         }
     }
 

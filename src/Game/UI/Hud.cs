@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Rpg1.Core;
 
@@ -89,10 +90,39 @@ public partial class Hud : Control
             DrawTargetPanel(font, size, player);
         }
         DrawPlayerBars(player);
+        if (_game.IsDialogueOpen)
+        {
+            DrawDialogue(font, size);
+            return;
+        }
         DrawCrosshair(size, player);
         DrawHotbar(font, size, player);
         DrawMessages(font, size);
         DrawContextHint(font, size, player);
+        DrawForestStatus(font, size);
+    }
+
+    /// <summary>Строка дня/трофеев и известные активные события в лесу (левый нижний угол).</summary>
+    private void DrawForestStatus(Font font, Vector2 size)
+    {
+        NemesisWorld world = _game.Nemesis;
+        if (world == null) return;
+        float x = 24f;
+        float y = size.Y - 22f;
+        Text(font, new Vector2(x, y), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 11, new Color(0.82f, 0.85f, 0.9f, 0.75f));
+        var known = world.GetKnownActiveEvents().ToList();
+        if (known.Count == 0) return;
+        float ry = y - 18f;
+        int shown = 0;
+        foreach (NemesisEventState ev in known)
+        {
+            if (shown >= 3) break;
+            string where = ev.CampId.Length > 0 ? "«" + NemesisDefs.CampName(ev.CampId) + "»" : (ev.PoiIndex >= 0 ? "«" + world.Region.Pois[ev.PoiIndex].Name + "»" : "");
+            string line = $"◆ {ev.TypeRu} {where} — {ev.DaysLeft(world.Day)} дн.";
+            Text(font, new Vector2(x, ry), line, 11, Palette.Hex("#f0c070"));
+            ry -= 16f;
+            shown++;
+        }
     }
 
     // ===== Индикаторы врагов =====
@@ -112,21 +142,45 @@ public partial class Hud : Control
             float alpha = dist > 18f ? 0.45f : 1f;
 
             bool locked = player.LockTarget == e;
-            if (locked)
+            bool isCaptain = e.IsCaptain;
+            float barW = isCaptain ? 76f : 54f;
+            if (isCaptain)
+            {
+                CaptainState cap = e.Captain;
+                Color nameCol = locked ? Palette.Hex("#ffe6a8") : Palette.Hex("#f0c070");
+                string title = $"{cap.Name} · {cap.RankRu}";
+                if (e.IsRetreating) title = "ОТСТУПАЕТ — " + cap.Name;
+                Text(font, new Vector2(p.X - 120, p.Y - 26), FitText(font, title, 240f, 11), 11, e.IsRetreating ? Palette.Hex("#ff8a5c") : nameCol, HorizontalAlignment.Center, 240f);
+                // Ромбик-метка капитана.
+                DrawColoredPolygon(new[] { new Vector2(p.X, p.Y - 30), new Vector2(p.X + 5, p.Y - 35), new Vector2(p.X, p.Y - 40), new Vector2(p.X - 5, p.Y - 35) }, e.IsRetreating ? Palette.Hex("#ff8a5c") : Palette.Hex("#ffd98a"));
+            }
+            else if (locked)
             {
                 string name = string.IsNullOrEmpty(e.Def.ShortName) ? e.Def.Name : e.Def.ShortName;
                 Text(font, new Vector2(p.X - 70, p.Y - 24), name, 11, Palette.Hex("#ffd98a"), HorizontalAlignment.Center, 140f);
             }
 
             // Здоровье.
-            const float barW = 54f;
             float bx = p.X - barW / 2f;
+            float bxShift = isCaptain ? 0f : 0f;
             float by = p.Y - 17f;
-            DrawRect(new Rect2(bx - 1, by - 1, barW + 2, 6), new Color(0.03f, 0.04f, 0.06f, 0.8f * alpha));
+            DrawRect(new Rect2(bx + bxShift - 1, by - 1, barW + 2, isCaptain ? 8 : 6), new Color(0.03f, 0.04f, 0.06f, 0.8f * alpha));
             float hpK = (float)Mathf.Clamp(e.Health / e.MaxHealth, 0.0, 1.0);
-            Color hpCol = e.IsMarked ? Palette.Hex("#d79bff") : (e.IsBurning ? Palette.Hex("#ff8a3d") : Palette.Hex("#d9483f"));
+            Color hpCol = e.IsMarked ? Palette.Hex("#d79bff") : (e.IsBurning ? Palette.Hex("#ff8a3d") : (isCaptain ? Palette.Hex("#e2554a") : Palette.Hex("#d9483f")));
             hpCol.A = alpha;
-            DrawRect(new Rect2(bx, by, barW * hpK, 4), hpCol);
+            DrawRect(new Rect2(bx + bxShift, by, barW * hpK, isCaptain ? 6 : 4), hpCol);
+            if (isCaptain)
+            {
+                // Ранг: золотые засечки под полосой.
+                for (int r = 0; r < e.Captain.Rank; r++)
+                {
+                    DrawRect(new Rect2(bx + r * 7f, by + 8f, 5f, 3f), Palette.Hex("#d9b655"));
+                }
+                if (e.Captain.Adaptations.Count > 0)
+                {
+                    DrawCircle(new Vector2(bx + barW - 4f, by + 9f), 3.5f, Palette.Hex("#b070ff"));
+                }
+            }
 
             // Блок: маленькая бирюзовая стрелка направления.
             if (e.IsBlocking)
@@ -386,6 +440,63 @@ public partial class Hud : Control
         }
     }
 
+    private string FitText(Font font, string text, float width, int size)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        if (font.GetStringSize(text, HorizontalAlignment.Left, -1, size).X <= width) return text;
+        for (int len = text.Length - 1; len > 3; len--)
+        {
+            string cand = text[..len].TrimEnd() + "…";
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, size).X <= width) return cand;
+        }
+        return "…";
+    }
+
+    private float WrappedHeight(Font font, string text, float width, float size, float lineH)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        int fs = Mathf.Max(6, (int)Mathf.Round(size));
+        string[] words = text.Split(' ');
+        string line = "";
+        int lines = 1;
+        foreach (string word in words)
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fs).X > width && line.Length > 0)
+            {
+                lines++;
+                line = word;
+            }
+            else line = cand;
+        }
+        return lines * lineH;
+    }
+
+    private float DrawWrapped(Font font, string text, float x, float y, float width, float size, Color color, float lineH)
+    {
+        int fs = Mathf.Max(6, (int)Mathf.Round(size));
+        string[] words = text.Split(' ');
+        string line = "";
+        float cy = y;
+        foreach (string word in words)
+        {
+            string cand = line.Length == 0 ? word : line + " " + word;
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, fs).X > width && line.Length > 0)
+            {
+                DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fs, color);
+                cy += lineH;
+                line = word;
+            }
+            else line = cand;
+        }
+        if (line.Length > 0)
+        {
+            DrawString(font, new Vector2(x, cy), line, HorizontalAlignment.Left, -1, fs, color);
+            cy += lineH;
+        }
+        return cy;
+    }
+
     // ===== Инфо-панель цели (Интеллект) =====
 
     private void DrawTargetPanel(Font font, Vector2 size, PlayerController player)
@@ -394,6 +505,11 @@ public partial class Hud : Control
         if (target == null || !target.IsAlive) return;
         Modifiers mods = player.Derived.Mods;
         if (!mods.UnlockAnalysis) return;
+        if (target.IsCaptain)
+        {
+            DrawCaptainPanel(font, size, target, mods);
+            return;
+        }
 
         float w = 300f;
         float x = size.X - w - 22f;
@@ -421,5 +537,177 @@ public partial class Hud : Control
         string res = target.Def.MagicResist > 0 ? $"Сопротивление магии: {target.Def.MagicResist * 100:0}%" : "Сопротивление магии: нет";
         DrawString(font, new Vector2(bx, nextY), res, HorizontalAlignment.Left, -1, 11, Palette.Hex("#7fb6ff"));
         DrawWrappedSmall(font, target.Def.TacticHint, bx, nextY + 17, bw, 11, Palette.Hex("#cfd6e2"), 14f, 2);
+    }
+
+    /// <summary>Расширенная панель «Анализа» для капитана Nemesis: ранг, черты, адаптации с контр-игрой, память.</summary>
+    private void DrawCaptainPanel(Font font, Vector2 size, Enemy target, Modifiers mods)
+    {
+        CaptainState cap = target.Captain;
+        float w = 344f;
+        float x = size.X - w - 20f;
+        float y = 22f;
+        float bw = w - 28f;
+
+        // Высота панели повторяет точную последовательность отрисовки ниже (чтобы текст не вылезал за рамку).
+        string traitsLine = "Черты: " + string.Join(", ", cap.Traits.Select(t => NemesisDefs.Trait(t).NameRu));
+        string memoryLine = BuildMemoryHint(cap);
+        float lhTraits = WrappedHeight(font, traitsLine, bw, 11, 14f);
+        float adaptBlock = 14f;
+        if (cap.Adaptations.Count > 0)
+        {
+            adaptBlock = 18f;
+            foreach (AdaptationType a in cap.Adaptations)
+            {
+                AdaptationDef ad = NemesisDefs.Adaptation(a);
+                adaptBlock += 15f + 10f + WrappedHeight(font, ad.Description, bw - 8f, 11, 13.5f)
+                    + 10f + WrappedHeight(font, "Контр-игра: " + ad.CounterPlay, bw - 8f, 10.5f, 13f) + 3f;
+            }
+        }
+        float memBlock = mods.FullAnalysis ? 4f + 10f + WrappedHeight(font, memoryLine, bw, 10.5f, 13f) : 0f;
+        float h = 92f + (mods.FullAnalysis ? 17f : 0f) + lhTraits + 4f + adaptBlock + memBlock + 6f;
+
+        DrawRect(new Rect2(x, y, w, h), new Color(0.045f, 0.055f, 0.08f, 0.9f));
+        DrawRect(new Rect2(x, y, w, h), Palette.Hex("#c8a34a"), false, 1.2f);
+        DrawRect(new Rect2(x, y, 4f, h), Palette.Hex("#c8a34a"));
+
+        float bx = x + 16f;
+        DrawString(font, new Vector2(bx, y + 24), FitText(font, cap.Name, bw - 60f, 16), HorizontalAlignment.Left, -1, 16, Palette.Hex("#ffe6a8"));
+        DrawString(font, new Vector2(bx, y + 24), $"ранг {cap.Rank}", HorizontalAlignment.Right, bw, 11, Palette.Hex("#d9b655"));
+        DrawString(font, new Vector2(bx, y + 41), $"{cap.ArchetypeNameRu} · {cap.RankRu}" + (target.IsRetreating ? " · ОТСТУПАЕТ" : ""), HorizontalAlignment.Left, -1, 11, target.IsRetreating ? Palette.Hex("#ff8a5c") : Palette.Hex("#a7b0c2"));
+
+        // HP.
+        DrawRect(new Rect2(bx, y + 50, bw, 9), Palette.Hex("#431c19"));
+        DrawRect(new Rect2(bx, y + 50, bw * (float)Mathf.Clamp(target.Health / target.MaxHealth, 0.0, 1.0), 9), Palette.Hex("#d9483f"));
+        DrawString(font, new Vector2(bx, y + 74), $"{Mathf.CeilToInt((float)target.Health)} / {(int)target.MaxHealth}", HorizontalAlignment.Right, bw, 11, Palette.Hex("#cfd6e2"));
+        DrawString(font, new Vector2(bx, y + 74), target.CurrentActionRu, HorizontalAlignment.Left, -1, 11, Palette.Hex("#9fd89a"));
+
+        float cy = y + 92f;
+        if (mods.FullAnalysis)
+        {
+            DrawString(font, new Vector2(bx, cy), "Выносливость", HorizontalAlignment.Left, -1, 11, Palette.Hex("#9aa6bb"));
+            DrawRect(new Rect2(bx + 100, cy - 6, bw - 100, 5), Palette.Hex("#423b1d"));
+            DrawRect(new Rect2(bx + 100, cy - 6, (bw - 100) * (float)Mathf.Clamp(target.Stamina / target.MaxStamina, 0.0, 1.0), 5), Palette.Hex("#e0c04a"));
+            cy += 17f;
+        }
+        cy = DrawWrapped(font, traitsLine, bx, cy, bw, 11, Palette.Hex("#dfe5ee"), 14f);
+        cy += 4f;
+
+        if (cap.Adaptations.Count == 0)
+        {
+            DrawString(font, new Vector2(bx, cy + 10f), "Адаптаций пока нет.", HorizontalAlignment.Left, -1, 11, Palette.Hex("#7f8a9f"));
+            cy += 14f;
+        }
+        else
+        {
+            DrawString(font, new Vector2(bx, cy + 10f), "Адаптации:", HorizontalAlignment.Left, -1, 11, Palette.Hex("#c9a6ff"));
+            cy += 18f;
+            foreach (AdaptationType a in cap.Adaptations)
+            {
+                AdaptationDef ad = NemesisDefs.Adaptation(a);
+                DrawString(font, new Vector2(bx, cy + 10f), $"• {ad.NameRu} [{ad.KindRu}]", HorizontalAlignment.Left, -1, 11, Palette.Hex("#e6d9ff"));
+                cy += 15f;
+                cy = DrawWrapped(font, ad.Description, bx + 8f, cy + 10f, bw - 8f, 11, Palette.Hex("#cfd6e2"), 13.5f);
+                cy = DrawWrapped(font, "Контр-игра: " + ad.CounterPlay, bx + 8f, cy + 10f, bw - 8f, 10.5f, Palette.Hex("#9fd89a"), 13f);
+                cy += 3f;
+            }
+        }
+        if (mods.FullAnalysis)
+        {
+            cy += 4f;
+            DrawWrapped(font, memoryLine, bx, cy + 10f, bw, 10.5f, Palette.Hex("#9aa6bb"), 13f);
+        }
+    }
+
+    private static string BuildMemoryHint(CaptainState cap)
+    {
+        string rel = "";
+        if (cap.HasMemory("defeated_by_player")) rel += "Помнит, чем тролль его одолел. ";
+        if (cap.HasMemory("defeated_player")) rel += "Уже побеждал тролля. ";
+        if (cap.HasMemory("troll_retreated")) rel += "Помнит бегство тролля. ";
+        if (cap.HasMemory("troll_left")) rel += "Тролль уходил от боя. ";
+        if (cap.HasMemory("rival_dead")) rel += "Соперник погиб. ";
+        return "Память: " + (rel.Length > 0 ? rel.Trim() : "чистый лист.");
+    }
+
+    // ===== Диалог Nemesis =====
+
+    private void DrawDialogue(Font font, Vector2 size)
+    {
+        DialogueScene scene = _game.ActiveDialogue;
+        if (scene == null) return;
+        float w = Mathf.Min(980f, size.X - 80f);
+        float x = (size.X - w) * 0.5f;
+
+        // Затемнение сцены.
+        DrawRect(new Rect2(0, 0, size.X, size.Y), new Color(0.02f, 0.025f, 0.035f, 0.45f));
+
+        var lineRects = new List<Rect2>();
+        float textW = w - 64f;
+        float h = 58f;
+        foreach (DialogueLine line in scene.Lines)
+        {
+            float lh = WrappedHeight(font, line.Text, textW, line.Inner ? 14 : 15, 20f);
+            lineRects.Add(new Rect2(x + 32f, h, textW, lh));
+            h += lh + (line.Inner ? 8f : 12f);
+        }
+        float optionsH = scene.Options.Count > 0 ? 52f : 0f;
+        h += optionsH + 16f;
+        float y = size.Y - h - 26f;
+        if (y < 20f) y = 20f;
+
+        DrawRect(new Rect2(x, y, w, h), new Color(0.035f, 0.045f, 0.062f, 0.94f));
+        DrawRect(new Rect2(x, y, w, h), new Color(0.78f, 0.68f, 0.45f, 0.7f), false, 1.4f);
+        DrawString(font, new Vector2(x + 32f, y + 28f), scene.Title, HorizontalAlignment.Left, -1, 17, Palette.Hex("#ffe6a8"));
+        if (scene.PausesGame)
+        {
+            DrawString(font, new Vector2(x + 32f, y + 28f), "разговор · время замерло", HorizontalAlignment.Right, textW, 10, Palette.Hex("#7f8a9f"));
+        }
+        float ty = y + 50f;
+        string prevSpeaker = "";
+        foreach (DialogueLine line in scene.Lines)
+        {
+            if (line.Inner)
+            {
+                float lh = WrappedHeight(font, line.Text, textW, 14, 20f);
+                DrawWrapped(font, line.Text, x + 32f, ty + 14f, textW, 14, Palette.Hex("#8fe0c8"), 20f);
+                ty += lh + 8f;
+                prevSpeaker = "";
+            }
+            else
+            {
+                if (line.Speaker != prevSpeaker)
+                {
+                    DrawString(font, new Vector2(x + 32f, ty + 12f), line.Speaker, HorizontalAlignment.Left, -1, 12, Palette.Hex("#d9b655"));
+                    prevSpeaker = line.Speaker;
+                }
+                float lh = WrappedHeight(font, line.Text, textW, 15, 20f);
+                DrawWrapped(font, line.Text, x + 32f, ty + 32f, textW, 15, Palette.Hex("#f2ede0"), 20f);
+                ty += lh + 12f;
+            }
+        }
+
+        // Варианты действий тролля (немого): выбор клавишами 1–3.
+        if (scene.Options.Count > 0)
+        {
+            float oy = y + h - optionsH + 6f;
+            float gap = 12f;
+            float ow = (textW - gap * (scene.Options.Count - 1)) / scene.Options.Count;
+            for (int i = 0; i < scene.Options.Count; i++)
+            {
+                DialogueOption o = scene.Options[i];
+                Rect2 r = new(x + 32f + i * (ow + gap), oy, ow, 36f);
+                bool hover = r.HasPoint(GetViewport().GetMousePosition());
+                Color fill = o.Action == DialogueAction.Devour ? Palette.Hex("#3a1f1c") : o.Action == DialogueAction.Leave ? Palette.Hex("#1c222c") : Palette.Hex("#33281a");
+                Color hoverFill = o.Action == DialogueAction.Devour ? Palette.Hex("#5a2a24") : o.Action == DialogueAction.Leave ? Palette.Hex("#2a3340") : Palette.Hex("#4d3a22");
+                Color border = o.Action == DialogueAction.Devour ? Palette.Hex("#e07a6a") : Palette.Hex("#c8b680");
+                DrawRect(r, hover ? hoverFill : fill);
+                DrawRect(r, border, false, hover ? 2f : 1.2f);
+                DrawString(font, new Vector2(r.Position.X, r.Position.Y + 23f), $"[{o.Key}]  {o.Label}", HorizontalAlignment.Center, ow, 14, Palette.Hex("#f5edd8"));
+            }
+        }
+        else
+        {
+            DrawString(font, new Vector2(x + 32f, y + h - 14f), "1 / Esc — продолжить", HorizontalAlignment.Right, textW, 10, Palette.Hex("#7f8a9f"));
+        }
     }
 }

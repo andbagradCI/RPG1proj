@@ -129,6 +129,25 @@ public sealed class Modifiers
     public double ParryDodgeCdRefund = 0.0;
     public double SpellDamageBonusAll = 0.0;
     public bool FullAnalysis;
+    public double MaxHealthMult = 1.0;
+    public double MaxStaminaMult = 1.0;
+    public double FocusRegenMult = 1.0;
+    public double AttackSpeedMult = 1.0;
+    public double MeleeDamageMult = 1.0;
+    public double CooldownMult = 1.0;
+    public double AttackStaminaMult = 1.0;
+    public double DodgeStaminaMult = 1.0;
+    public double HealthRegen = 0.0;
+    public double LifeStealMelee = 0.0;
+    public double KillHeal = 0.0;
+    public double KillStamina = 0.0;
+    public double PetDamageMult = 1.0;
+    public bool DevourUpgrade;
+    public bool ShockwaveUpgrade;
+    public bool FeralLeapUpgrade;
+    public bool FlurryUpgrade;
+    public bool FireRuneUpgrade;
+    public bool SpiritGuardianUpgrade;
 }
 
 public sealed class DerivedStats
@@ -147,13 +166,13 @@ public sealed class DerivedStats
 
     public static DerivedStats Compute(StatBlock stats, Modifiers mods)
     {
-        int maxHealth = 100 + 10 * stats.Endurance + 2 * stats.Strength;
-        double maxStamina = Balance.BaseStamina;
+        int maxHealth = (int)Math.Round((100 + 10 * stats.Endurance + 2 * stats.Strength) * mods.MaxHealthMult);
+        double maxStamina = Balance.BaseStamina * mods.MaxStaminaMult;
         double maxFocus = Math.Round((Balance.FocusBase + Balance.FocusPerWisdom * stats.Wisdom + mods.FocusMaxFlat) * mods.FocusMaxMult, 1);
-        double focusRegen = Balance.FocusRegenBase + Balance.FocusRegenPerWisdom * stats.Wisdom;
+        double focusRegen = (Balance.FocusRegenBase + Balance.FocusRegenPerWisdom * stats.Wisdom) * mods.FocusRegenMult;
         double melee = Balance.BaseMeleeDamage * (1 + 0.03 * (stats.Strength - 5));
         double move = Balance.BaseMoveSpeed * (1 + 0.02 * (stats.Agility - 5)) * mods.MoveSpeedMult;
-        double attackSpeed = 1 + 0.02 * (stats.Dexterity - 5) + 0.006 * (stats.Agility - 5);
+        double attackSpeed = (1 + 0.02 * (stats.Dexterity - 5) + 0.006 * (stats.Agility - 5)) * mods.AttackSpeedMult;
         double spellPower = 1 + 0.05 * (stats.Intellect - 3);
         double resist = 0.015 * stats.Wisdom * mods.MagicResistMult + mods.MagicResistFlat;
         resist = Math.Clamp(resist, 0.0, 0.75);

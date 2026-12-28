@@ -12,12 +12,21 @@ public partial class SpiritWolf : Node3D
     private float _attackTimer;
     private Enemy _target;
     private float _bob;
+    private double _damage = AbilityDefs.SpiritGuardian.BaseDamage;
 
-    public void Setup(GameRoot game, PlayerController owner, Vector3 pos)
+    public void Setup(GameRoot game, PlayerController owner, Vector3 pos, int index = 0, double damage = 0, float lifetime = 0f)
     {
         _game = game;
         _owner = owner;
         Position = pos;
+        if (damage > 0) _damage = damage;
+        if (lifetime > 0) _life = lifetime;
+        _attackTimer = index * 0.45f;
+        if (index == 1)
+        {
+            // Второй дух («Совет духов») чуть меньше и прозрачнее.
+            Scale = new Vector3(0.85f, 0.85f, 0.85f);
+        }
     }
 
     public override void _Ready()
@@ -71,7 +80,7 @@ public partial class SpiritWolf : Node3D
             if (dist <= 2.2f && _attackTimer <= 0f)
             {
                 _attackTimer = 1.2f;
-                _game.DealSpellDamage(_target, AbilityDefs.SpiritGuardian.BaseDamage, false, 0.12f, "spirit_wolf");
+                _game.DealSpellDamage(_target, _damage, false, 0.12f, "spirit_wolf");
                 FxRing.Spawn(_game.WorldRoot, _target.GlobalPosition, 0.9f, Palette.Hex("#8fe0c8"), 0.2f);
             }
         }

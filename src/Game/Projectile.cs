@@ -25,6 +25,8 @@ public sealed class ProjectileSpec
     public float ExplosionRadius = 4.5f;
     public float Radius = 0.55f;
     public float Lifetime = 4f;
+    /// <summary>Урон горения в секунду для огненной руны (5 обычная / 10 «Пекло»).</summary>
+    public double BurnDps = 5.0;
 
     public static ProjectileSpec Player(string kind, Vector3 origin, Vector3 velocity, double damage, AttackDirection dir)
     {
@@ -98,7 +100,12 @@ public partial class Projectile : Node3D
                 Palette.Sphere(0.17f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
                 break;
             case "enemy_magic":
-                Palette.Sphere(0.2f, Palette.Hex("#b070ff"), Vector3.Zero, true, this);
+                Palette.Sphere(0.22f, Palette.Hex("#b070ff"), Vector3.Zero, true, this);
+                Palette.Sphere(0.11f, Palette.Hex("#e8d2ff"), Vector3.Zero, true, this);
+                break;
+            case "holy_bolt":
+                Palette.Sphere(0.22f, Palette.Hex("#ffe08a"), Vector3.Zero, true, this);
+                Palette.Sphere(0.11f, Palette.Hex("#ffffff"), Vector3.Zero, true, this);
                 break;
         }
     }
@@ -193,7 +200,7 @@ public partial class Projectile : Node3D
             if (d.Length() <= _spec.ExplosionRadius + 0.3f)
             {
                 _game.DealSpellDamage(e, _spec.Damage, true, 0.6f, "fire_rune");
-                e.ApplyBurn(4f, 4.0f);
+                e.ApplyBurn(4f, (float)_spec.BurnDps);
             }
         }
         QueueFree();

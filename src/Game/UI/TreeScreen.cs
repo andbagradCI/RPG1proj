@@ -17,7 +17,7 @@ public partial class TreeScreen : Control
     private const float PanelW = 364f;
 
     private GameRoot _game;
-    private float _zoom = 1f;
+    private float _zoom = 0.80f;
     private Vector2 _pan = Vector2.Zero;
     private string _hoverId;
     private string _debugHoverLock;
@@ -86,6 +86,8 @@ public partial class TreeScreen : Control
             TreeNodeKind.Final => 26f,
             TreeNodeKind.IntersectionSmall => 10f,
             TreeNodeKind.IntersectionMedium => 17.5f,
+            TreeNodeKind.GrandFinal => 29f,
+            TreeNodeKind.IntersectionFinal => 23f,
             _ => 10f,
         };
         return r * k;
@@ -336,12 +338,13 @@ public partial class TreeScreen : Control
             nodeCircles.Add((np, NodeRadius(d, _zoom)));
         }
 
-        // Подписи только у финалов веток и капстоунов пересечений; подбираем свободное место вокруг ноды.
+        // Подписи только у финалов/великих финалов веток и капстоунов пересечений; подбираем свободное место вокруг ноды.
         var labels = new Dictionary<string, LabelInfo>();
         foreach (TreeNodeDef def in PassiveTreeDefinition.All)
         {
-            bool isFinal = def.Kind == TreeNodeKind.Final;
-            if (!isFinal && def.Kind != TreeNodeKind.IntersectionMedium) continue;
+            bool isFinal = def.Kind == TreeNodeKind.Final || def.Kind == TreeNodeKind.GrandFinal;
+            bool isInterCapstone = def.Kind == TreeNodeKind.IntersectionMedium || def.Kind == TreeNodeKind.IntersectionFinal;
+            if (!isFinal && !isInterCapstone) continue;
             if (_zoom < 0.72f && isFinal) continue;
             Vector2 p = NodePos(def, _zoom);
             if (p.X < -50 || p.X > 950 || p.Y < -50 || p.Y > view.Y + 50) continue;
@@ -350,7 +353,7 @@ public partial class TreeScreen : Control
             bool can = !alloc && tree.CanAllocate(def.Id);
             Color branch = BranchColor(def);
             Color textCol = alloc ? branch.Lerp(Colors.White, 0.6f) : (can ? branch.Lerp(Colors.White, 0.35f) : Palette.Hex("#7c869b"));
-            int size = isFinal ? 12 : 11;
+            int size = isFinal ? 13 : 11;
             float textW = font.GetStringSize(def.Name, HorizontalAlignment.Left, -1, size).X;
             float w = textW + 10f;
             float h = size + 8f;
@@ -422,10 +425,13 @@ public partial class TreeScreen : Control
             }
 
             bool isMedium = def.Kind == TreeNodeKind.Medium || def.Kind == TreeNodeKind.IntersectionMedium;
-            bool isFinal = def.Kind == TreeNodeKind.Final;
+            bool isFinal = def.Kind == TreeNodeKind.Final || def.Kind == TreeNodeKind.GrandFinal;
+            bool isGrand = def.Kind == TreeNodeKind.GrandFinal;
+            bool isInterFinal = def.Kind == TreeNodeKind.IntersectionFinal;
+            bool hasDiamond = isFinal || isInterFinal;
 
             // Ореол средней ноды — чтобы она читалась среди малых.
-            if (isMedium)
+            if (isMedium || isInterFinal)
             {
                 float haloAlpha = alloc ? 0.42f : (can ? 0.46f : 0.24f);
                 DrawArc(p, r + 4.5f, 0f, Mathf.Tau, 32, new Color(branch.R, branch.G, branch.B, haloAlpha), 1.8f, true);
@@ -433,18 +439,18 @@ public partial class TreeScreen : Control
             if (isFinal)
             {
                 float glow = alloc ? 0.3f : (can ? 0.2f : 0.08f);
-                DrawCircle(p, r + 7f, new Color(branch.R, branch.G, branch.B, glow));
+                DrawCircle(p, r + (isGrand ? 9f : 7f), new Color(branch.R, branch.G, branch.B, glow));
             }
 
             if (alloc)
             {
                 DrawCircle(p, r, branch.Lerp(Colors.White, 0.1f));
-                DrawArc(p, r, 0f, Mathf.Tau, 36, Palette.Hex("#f7f1e1"), isFinal ? 2.4f : 1.8f, true);
-                if (isMedium)
+                DrawArc(p, r, 0f, Mathf.Tau, 36, Palette.Hex("#f7f1e1"), isFinal ? 2.4f : (isInterFinal ? 2.2f : 1.8f), true);
+                if (isMedium || isInterFinal)
                 {
                     DrawCircle(p, r * 0.36f, Palette.Hex("#f7f1e1"));
                 }
-                if (isFinal)
+                if (hasDiamond)
                 {
                     Vector2[] diamond = { p + new Vector2(0, -r * 0.5f), p + new Vector2(r * 0.46f, 0), p + new Vector2(0, r * 0.5f), p + new Vector2(-r * 0.46f, 0) };
                     DrawColoredPolygon(diamond, Palette.Hex("#1c1f29"));
@@ -454,8 +460,8 @@ public partial class TreeScreen : Control
             else if (can)
             {
                 DrawCircle(p, r, new Color(branch.R * 0.3f, branch.G * 0.3f, branch.B * 0.3f, 1f));
-                DrawArc(p, r, 0f, Mathf.Tau, 32, branch.Lerp(Colors.White, 0.15f), isMedium || isFinal ? 2.6f : 2.2f, true);
-                if (isFinal)
+                DrawArc(p, r, 0f, Mathf.Tau, 32, branch.Lerp(Colors.White, 0.15f), isMedium || hasDiamond ? 2.6f : 2.2f, true);
+                if (hasDiamond)
                 {
                     Vector2[] diamond = { p + new Vector2(0, -r * 0.46f), p + new Vector2(r * 0.42f, 0), p + new Vector2(0, r * 0.46f), p + new Vector2(-r * 0.42f, 0) };
                     DrawColoredPolygon(diamond, new Color(branch.R, branch.G, branch.B, 0.85f));
@@ -464,7 +470,12 @@ public partial class TreeScreen : Control
             else
             {
                 DrawCircle(p, r, Palette.Hex("#171b24"));
-                DrawArc(p, r, 0f, Mathf.Tau, 28, isMedium || isFinal ? new Color(branch.R * 0.65f, branch.G * 0.65f, branch.B * 0.65f, 0.55f) : Palette.Hex("#3a4354"), 1.8f, true);
+                DrawArc(p, r, 0f, Mathf.Tau, 28, isMedium || hasDiamond ? new Color(branch.R * 0.65f, branch.G * 0.65f, branch.B * 0.65f, 0.55f) : Palette.Hex("#3a4354"), 1.8f, true);
+                if (isInterFinal)
+                {
+                    Vector2[] diamond = { p + new Vector2(0, -r * 0.38f), p + new Vector2(r * 0.34f, 0), p + new Vector2(0, r * 0.38f), p + new Vector2(-r * 0.34f, 0) };
+                    DrawColoredPolygon(diamond, new Color(branch.R * 0.4f, branch.G * 0.4f, branch.B * 0.4f, 0.7f));
+                }
             }
 
             if (hovered)
@@ -598,6 +609,8 @@ public partial class TreeScreen : Control
             TreeNodeKind.Final => "Финал ветки · активная способность (R)",
             TreeNodeKind.IntersectionSmall => "Пересечение · малая нода · +1 к двум статам",
             TreeNodeKind.IntersectionMedium => "Пересечение · капстоун",
+            TreeNodeKind.GrandFinal => "Великий финал ветки · усиливает способность",
+            TreeNodeKind.IntersectionFinal => "Пересечение · великий капстоун",
             _ => "",
         };
         string status;
