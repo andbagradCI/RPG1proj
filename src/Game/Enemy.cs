@@ -123,6 +123,15 @@ public partial class Enemy : CharacterBody3D
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
+    /// <summary>Находится ли точка в пределах крепости (частокола) — только там есть верхний уровень 2.6 м.</summary>
+    private bool InFort(Vector3 worldPos)
+    {
+        if (_camp == null) return false;
+        Vector3 l = ForestLayout.WorldToCampLocal(_camp, worldPos);
+        float r = ForestLayout.PalisadeRadius + 1.5f;
+        return l.X * l.X + l.Z * l.Z < r * r;
+    }
+
     /// <summary>
     /// Направление движения к цели с учётом уровней: если цель выше/ниже более чем на 1.15 м,
     /// ведём через ближайший пандус лагеря (земля ↔ помост/площадки на высоте 2.6 м).
@@ -130,7 +139,8 @@ public partial class Enemy : CharacterBody3D
     private Vector3 NavigateDirection(Vector3 targetPos, Vector3 directDir)
     {
         if (_camp == null || _ramps.Length == 0) return directDir;
-        bool targetHigh = targetPos.Y > 1.95f;
+        // «Верх» — только помост/площадки/пандус внутри крепости; холмы и овраги снаружи — обычный рельеф.
+        bool targetHigh = InFort(targetPos) && targetPos.Y > 1.3f;
         Vector3 local = ForestLayout.WorldToCampLocal(_camp, GlobalPosition);
         Vector3 localForward = new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw)); // локальная +Z (вниз с помоста)
         Vector3 localRight = new Vector3(Mathf.Cos(_camp.Yaw), 0f, -Mathf.Sin(_camp.Yaw)); // локальная +X
@@ -148,8 +158,7 @@ public partial class Enemy : CharacterBody3D
             if (dir.LengthSquared() > 0.0001f) return dir.Normalized();
         }
 
-        // «Верх» — всё, что выше середины пандуса (помост, площадки, верхняя половина пандуса).
-        bool selfHigh = GlobalPosition.Y > 1.95f;
+        bool selfHigh = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
         if (selfHigh == targetHigh) return directDir;
         bool goingUp = targetHigh;
 
@@ -398,7 +407,9 @@ public partial class Enemy : CharacterBody3D
     {
         FaceDirection(dirToPlayer, dt, 7f);
         float dyPlayer = player.GlobalPosition.Y - GlobalPosition.Y;
-        bool sameLevel = (GlobalPosition.Y > 1.95f) == (player.GlobalPosition.Y > 1.95f);
+        bool selfUpper = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
+        bool playerUpper = InFort(player.GlobalPosition) && player.GlobalPosition.Y > 1.3f;
+        bool sameLevel = selfUpper == playerUpper;
         Vector3 chaseDir = NavigateDirection(player.GlobalPosition, dirToPlayer);
         float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f);
         Vector3 move = Vector3.Zero;

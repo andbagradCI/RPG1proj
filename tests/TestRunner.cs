@@ -97,6 +97,9 @@ public partial class TestRunner : Node
         Run("ForestLayout.ClampPlayable", ForestLayout_ClampPlayable);
         Run("ForestLayout.FortArchitectureAndSpacing", ForestLayout_FortArchitectureAndSpacing);
 
+        // 8b. Terrain (рельеф)
+        Run("Terrain.ReliefShapeAndPads", Terrain_ReliefShapeAndPads);
+
         // 9. AbilityDefs
         Run("AbilityDefs.AllValidAndUnique", AbilityDefs_AllValidAndUnique);
         Run("AbilityDefs.SpecificValues", AbilityDefs_SpecificValues);
@@ -2154,6 +2157,56 @@ public partial class TestRunner : Node
             AssertNear(spawns3d[i].z, spawns2d[i].z, $"спавн {i}: z совпадает с 2D-вариантом", 1e-3);
             AssertNear(spawns3d[i].y, spawns3d[i].spawn.OffsetY, $"спавн {i}: высота = OffsetY", 1e-3);
         }
+    }
+
+    private static void Terrain_ReliefShapeAndPads()
+    {
+        // Площадки лагерей и логово выровнены в ноль.
+        foreach (var camp in ForestLayout.Camps)
+        {
+            AssertTrue(MathF.Abs(Terrain.Height(camp.X, camp.Z)) < 0.02f, $"{camp.Id}: центр лагеря на y=0");
+            AssertTrue(MathF.Abs(Terrain.Height(camp.X + 12f, camp.Z)) < 0.02f, $"{camp.Id}: площадка в радиусе 12 м плоская");
+        }
+        AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.SpawnX, ForestLayout.SpawnZ)) < 0.02f, "старт у логова на y=0");
+        AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.CaveMouthX, ForestLayout.CaveMouthZ)) < 0.02f, "вход в логово на y=0");
+
+        // Есть выраженные холмы (положительные высоты в свободных зонах).
+        float hillA = Terrain.Height(-24f, -58f);
+        float hillB = Terrain.Height(26f, -56f);
+        float hillC = Terrain.Height(2f, 42f);
+        AssertTrue(hillA > 2.0f, $"холм на северо-западе высокий: {hillA:0.00}");
+        AssertTrue(hillB > 2.3f, $"холм на северо-востоке высокий: {hillB:0.00}");
+        AssertTrue(hillC > 1.8f, $"холм на юге высокий: {hillC:0.00}");
+
+        // Овраги: дно ниже соседних склонов; у концов глубина плавно затухает.
+        float eastMid = Terrain.Height(23f, 54f);
+        float eastSide = Terrain.Height(36f, 54f);
+        AssertTrue(eastSide - eastMid > 1.0f, $"восточный овраг врезан: дно {eastMid:0.00}, склон {eastSide:0.00}");
+        float eastStart = Terrain.Height(Terrain.RavineEast[0].x, Terrain.RavineEast[0].z);
+        float eastFar = Terrain.Height(Terrain.RavineEast[1].x, Terrain.RavineEast[1].z);
+        AssertTrue(eastStart > eastFar, $"овраг плавно начинается: начало {eastStart:0.00} > середина {eastFar:0.00}");
+        float westMid = Terrain.Height(-42f, -3f);
+        float westSide = Terrain.Height(-42f, 10f);
+        AssertTrue(westSide - westMid > 0.8f, $"западный овраг врезан: дно {westMid:0.00}, склон {westSide:0.00}");
+
+        // Река: русло ниже уровня воды, за рекой лес слегка поднят.
+        AssertTrue(Terrain.Height(0f, ForestLayout.RiverCenterZ) < Terrain.WaterY - 0.3f, "русло реки ниже уровня воды");
+        AssertTrue(Terrain.Height(0f, ForestLayout.RiverSouthBankZ + 18f) > Terrain.WaterY + 0.4f, "лес за рекой поднят над водой");
+
+        // Рельеф конечен и в разумных пределах по всей карте.
+        float minH = float.MaxValue, maxH = float.MinValue;
+        for (float x = -95f; x <= 95f; x += 7.5f)
+        {
+            for (float z = -88f; z <= 122f; z += 7.5f)
+            {
+                float h = Terrain.Height(x, z);
+                AssertFalse(float.IsNaN(h) || float.IsInfinity(h), $"Height({x},{z}) конечна");
+                if (h < minH) minH = h;
+                if (h > maxH) maxH = h;
+            }
+        }
+        AssertTrue(minH > -3.0f, $"минимальная высота > -3: {minH:0.00}");
+        AssertTrue(maxH < 7.0f, $"максимальная высота < 7: {maxH:0.00}");
     }
 
     // ---------- 9. AbilityDefs ----------

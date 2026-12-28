@@ -48,6 +48,8 @@ public partial class GameRoot : Node
 
     private bool _smokeForest;
     private float _smokeTimer;
+    private bool _smokeTerrainChecked;
+    private float _smokeTerrainY;
     private CanvasLayer _uiLayer;
     private CaveScene _caveScene;
     private ForestWorld _forestWorld;
@@ -103,11 +105,8 @@ public partial class GameRoot : Node
             EnterForest();
             if (Player != null)
             {
-                // Ставим тролля на помост лагеря дровосеков: враги с земли должны подняться по пандусам.
-                CampDef camp = ForestLayout.Camps[0];
-                Vector3 deckPos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.4f, 2.85f, -3.2f));
-                float faceYard = Mathf.Atan2(-Mathf.Sin(camp.Yaw), -Mathf.Cos(camp.Yaw));
-                Player.DebugTeleport(deckPos, faceYard, -0.17f);
+                // Сначала проверяем, что тролль стоит на холме (коллизия рельефа), затем переносим на помост.
+                Player.DebugTeleport(new Vector3(26f, Terrain.Height(26f, -56f) + 0.7f, -56f), 0f, -0.2f);
             }
         }
     }
@@ -118,7 +117,20 @@ public partial class GameRoot : Node
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
-            if (_smokeTimer >= 9.0f)
+            if (!_smokeTerrainChecked && _smokeTimer >= 1.3f)
+            {
+                _smokeTerrainChecked = true;
+                _smokeTerrainY = Player != null ? Player.GlobalPosition.Y : -99f;
+                if (Player != null)
+                {
+                    // Ставим тролля на помост лагеря дровосеков: враги с земли должны подняться по пандусам.
+                    CampDef camp = ForestLayout.Camps[0];
+                    Vector3 deckPos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.4f, 2.85f, -3.2f));
+                    float faceYard = Mathf.Atan2(-Mathf.Sin(camp.Yaw), -Mathf.Cos(camp.Yaw));
+                    Player.DebugTeleport(deckPos, faceYard, -0.17f);
+                }
+            }
+            if (_smokeTimer >= 10.3f)
             {
                 int alive = 0, elevated = 0, initialElevated = 0;
                 foreach (Enemy e in Enemies)
@@ -136,8 +148,10 @@ public partial class GameRoot : Node
                 }
                 float py = Player != null ? Player.GlobalPosition.Y : -1f;
                 float hp = Player != null ? (float)Player.Health : -1f;
-                bool ok = alive == ForestLayout.TotalEnemies && elevated > initialElevated && py > 2.0f && hp > 0f;
-                GD.Print($"[smoke] forest ok={ok}: enemies alive={alive}, on upper level={elevated} (climbed by AI: {elevated - initialElevated}), player hp={hp:0}, player y={py:0.00}");
+                float expectedHill = Terrain.Height(26f, -56f);
+                bool terrainOk = Mathf.Abs(_smokeTerrainY - expectedHill) < 0.7f;
+                bool ok = terrainOk && alive == ForestLayout.TotalEnemies && elevated > initialElevated && py > 2.0f && hp > 0f;
+                GD.Print($"[smoke] forest ok={ok}: terrain stand y={_smokeTerrainY:0.00} (hill={expectedHill:0.00}), enemies alive={alive}, on upper level={elevated} (climbed by AI: {elevated - initialElevated}), player hp={hp:0}, player y={py:0.00}");
                 GetTree().Quit(ok ? 0 : 1);
             }
             return;

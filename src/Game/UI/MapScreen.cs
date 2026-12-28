@@ -5,20 +5,21 @@ using Rpg1.Core;
 
 namespace Rpg1.Game.UI;
 
-/// <summary>Карта леса (M в лесу): горы, логово, лагеря, река, недостижимый лес и положение игрока.</summary>
+/// <summary>Карта леса (M в лесу): топография (холмы, овраги, ручей, река), лагеря, тропы и положение игрока.</summary>
 public partial class MapScreen : Control
 {
     private const float MapX0 = 320f, MapY0 = 66f, MapW = 640f, MapH = 590f;
     private const float WorldXMin = -100f, WorldXMax = 100f, WorldZMin = -92f, WorldZMax = 128f;
 
     private readonly List<(Vector3 a, Vector3 b)> _trails = new();
-
     private GameRoot _game;
+    private ImageTexture _relief;
 
     public void Setup(GameRoot game)
     {
         _game = game;
         BuildTrails();
+        _relief = BuildReliefTexture();
     }
 
     public override void _Ready()
@@ -70,6 +71,73 @@ public partial class MapScreen : Control
             MapY0 + (z - WorldZMin) / (WorldZMax - WorldZMin) * MapH);
     }
 
+    /// <summary>Гипсометрическая растровая подложка: раскраска по высоте + мягкая отмывка рельефа.</summary>
+    private static ImageTexture BuildReliefTexture()
+    {
+        const int w = 260, h = 280;
+        Color water = Palette.Hex("#2f5f88");
+        Color ravine = Palette.Hex("#1d3024");
+        Color sand = Palette.Hex("#8f8666");
+        Color grassLow = Palette.Hex("#2c4a34");
+        Color grassMid = Palette.Hex("#38603f");
+        Color grassHigh = Palette.Hex("#4a7a4c");
+        Color grassTop = Palette.Hex("#648f5c");
+        Color beyondTint = Palette.Hex("#14261d");
+        var img = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        for (int py = 0; py < h; py++)
+        {
+            float z = Mathf.Lerp(WorldZMin, WorldZMax, (py + 0.5f) / h);
+            for (int px = 0; px < w; px++)
+            {
+                float x = Mathf.Lerp(WorldXMin, WorldXMax, (px + 0.5f) / w);
+                float height = Terrain.Height(x, z);
+                float nw = Terrain.Height(x - 1.5f, z - 1.5f);
+                float shade = Mathf.Clamp(0.96f + (height - nw) * 0.44f, 0.74f, 1.28f);
+
+                bool inRiverBand = Mathf.Abs(z - ForestLayout.RiverCenterZ) < ForestLayout.RiverHalfWidth + 1.6f;
+                bool nearRiver = Mathf.Abs(z - ForestLayout.RiverCenterZ) < ForestLayout.RiverHalfWidth + 8.5f;
+                bool beyondRiver = z > ForestLayout.RiverSouthBankZ;
+                Color c;
+                if (inRiverBand && height < Terrain.WaterY + 0.06f)
+                {
+                    c = water;
+                }
+                else if (nearRiver && height < 0.32f)
+                {
+                    // Песчаные берега речной долины, переходящие в траву.
+                    c = sand.Lerp(grassLow, Mathf.Clamp((height - 0.03f) / 0.29f, 0f, 1f));
+                }
+                else if (height < -0.25f)
+                {
+                    // Дно оврагов.
+                    c = ravine.Lerp(grassLow, Mathf.Clamp((height + 1.4f) / 1.15f, 0f, 1f) * 0.65f);
+                }
+                else if (height < 0.85f)
+                {
+                    c = grassLow.Lerp(grassMid, Mathf.Clamp((height + 0.25f) / 1.1f, 0f, 1f));
+                }
+                else if (height < 1.8f)
+                {
+                    c = grassMid.Lerp(grassHigh, (height - 0.85f) / 0.95f);
+                }
+                else
+                {
+                    c = grassHigh.Lerp(grassTop, Mathf.Clamp((height - 1.8f) / 1.5f, 0f, 1f));
+                }
+                if (beyondRiver && !(inRiverBand && height < Terrain.WaterY + 0.06f))
+                {
+                    c = c.Lerp(beyondTint, 0.5f);
+                }
+                c = new Color(
+                    Mathf.Clamp(c.R * shade, 0f, 1f),
+                    Mathf.Clamp(c.G * shade, 0f, 1f),
+                    Mathf.Clamp(c.B * shade, 0f, 1f));
+                img.SetPixel(px, py, c);
+            }
+        }
+        return ImageTexture.CreateFromImage(img);
+    }
+
     private static void Peak(Control canvas, Vector2 c, float halfW, float h, Color rock, Color snow)
     {
         Vector2[] tri = { c + new Vector2(-halfW, h * 0.5f), c + new Vector2(0, -h * 0.5f), c + new Vector2(halfW, h * 0.5f) };
@@ -80,7 +148,7 @@ public partial class MapScreen : Control
 
     private void Label(Font font, Vector2 pos, string text, int size, Color color, HorizontalAlignment align = HorizontalAlignment.Left, float width = -1f)
     {
-        DrawString(font, pos + new Vector2(1.2f, 1.2f), text, align, width, size, new Color(0, 0, 0, 0.75f * color.A));
+        DrawString(font, pos + new Vector2(1.2f, 1.2f), text, align, width, size, new Color(0, 0, 0, 0.8f * color.A));
         DrawString(font, pos, text, align, width, size, color);
     }
 
@@ -89,53 +157,51 @@ public partial class MapScreen : Control
         if (_game == null) return;
         Font font = ThemeDB.FallbackFont;
         Vector2 view = GetViewportRect().Size;
-        DrawRect(new Rect2(0, 0, view.X, view.Y), new Color(0.035f, 0.045f, 0.055f, 0.94f));
+        DrawRect(new Rect2(0, 0, view.X, view.Y), new Color(0.035f, 0.045f, 0.055f, 0.95f));
 
         Label(font, new Vector2(MapX0, 42), "КАРТА ЛЕСА", 24, Palette.Hex("#e9dfc8"));
         Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "M / Esc — закрыть", 12, Palette.Hex("#8d97aa"));
         Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "Логово — север · Река — юг", 12, Palette.Hex("#8d97aa"), HorizontalAlignment.Right, MapW);
 
         DrawRect(new Rect2(MapX0, MapY0, MapW, MapH), Palette.Hex("#0f1512"));
-        DrawRect(new Rect2(MapX0, MapY0, MapW, MapH), Palette.Hex("#4c5e49"), false, 1.5f);
+        Rect2 mapRect = new(MapX0, MapY0, MapW, MapH);
+        DrawTextureRect(_relief, mapRect, false);
+        DrawRect(mapRect, Palette.Hex("#4c5e49"), false, 1.5f);
 
-        // Недостижимый лес за рекой.
-        Vector2 beyondTop = ToMap(0f, ForestLayout.RiverSouthBankZ);
-        Vector2 beyondBottom = ToMap(0f, WorldZMax);
-        Rect2 beyond = new(MapX0, beyondTop.Y, MapW, beyondBottom.Y - beyondTop.Y);
-        DrawRect(beyond, Palette.Hex("#16261c"));
-        for (int i = 0; i < 24; i++)
-        {
-            float x = WorldXMin + 4f + i * 8.3f;
-            Vector2 p = ToMap(x, ForestLayout.RiverSouthBankZ + 4f + (i % 3) * 1.8f);
-            DrawColoredPolygon(new[] { p + new Vector2(-5, 5), p + new Vector2(0, -6), p + new Vector2(5, 5) }, Palette.Hex("#24402f"));
-            Vector2 p2 = ToMap(x + 3.6f, ForestLayout.RiverSouthBankZ + 9f + (i % 2) * 1.8f);
-            DrawColoredPolygon(new[] { p2 + new Vector2(-4, 4), p2 + new Vector2(0, -5), p2 + new Vector2(4, 4) }, Palette.Hex("#1d3528"));
-        }
-        Label(font, new Vector2(MapX0, beyond.Position.Y + beyond.Size.Y - 10f), "НЕПРОХОДИМЫЙ ЛЕС", 10, new Color(0.55f, 0.68f, 0.58f, 0.6f), HorizontalAlignment.Center, MapW);
-
-        // Игровая зона.
+        // Игровая зона — тонкий контур.
         Vector2 fTopLeft = ToMap(ForestLayout.MinX, ForestLayout.MinZ);
         Vector2 fBottomRight = ToMap(ForestLayout.MaxX, ForestLayout.MaxZ);
-        Rect2 field = new(fTopLeft.X, fTopLeft.Y, fBottomRight.X - fTopLeft.X, fBottomRight.Y - fTopLeft.Y);
-        DrawRect(field, Palette.Hex("#2a3d2a"));
-        DrawRect(field, Palette.Hex("#5c7a52"), false, 1.5f);
+        DrawRect(new Rect2(fTopLeft.X, fTopLeft.Y, fBottomRight.X - fTopLeft.X, fBottomRight.Y - fTopLeft.Y),
+            new Color(0.72f, 0.82f, 0.62f, 0.42f), false, 1f);
 
-        // Река.
+        // Река: рябь и подпись.
         Vector2 riverTop = ToMap(0f, ForestLayout.RiverNorthBankZ);
         Vector2 riverBottom = ToMap(0f, ForestLayout.RiverSouthBankZ);
-        Rect2 river = new(MapX0, riverTop.Y, MapW, riverBottom.Y - riverTop.Y);
-        DrawRect(river, Palette.Hex("#326287"));
-        DrawLine(new Vector2(MapX0, river.Position.Y + river.Size.Y * 0.36f), new Vector2(MapX0 + MapW, river.Position.Y + river.Size.Y * 0.36f), new Color(0.55f, 0.75f, 0.9f, 0.35f), 1.5f);
-        DrawLine(new Vector2(MapX0, river.Position.Y + river.Size.Y * 0.7f), new Vector2(MapX0 + MapW, river.Position.Y + river.Size.Y * 0.7f), new Color(0.55f, 0.75f, 0.9f, 0.25f), 1.5f);
-        Label(font, new Vector2(MapX0, river.Position.Y - 3f), "Р Е К А", 10, Palette.Hex("#a9cbe6"), HorizontalAlignment.Center, MapW);
+        float rw = riverBottom.Y - riverTop.Y;
+        for (int i = 0; i < 3; i++)
+        {
+            float y = riverTop.Y + rw * (0.28f + i * 0.22f);
+            DrawLine(new Vector2(MapX0 + 8f, y), new Vector2(MapX0 + MapW - 8f, y), new Color(0.62f, 0.8f, 0.93f, 0.28f), 1.2f);
+        }
+        Label(font, new Vector2(MapX0, riverTop.Y - 4f), "Р Е К А", 10, Palette.Hex("#b7d5ea"), HorizontalAlignment.Center, MapW);
+        Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "НЕПРОХОДИМЫЙ ЛЕС", 10, new Color(0.55f, 0.68f, 0.58f, 0.6f), HorizontalAlignment.Center, MapW);
+
+        // Ручей в восточном овраге.
+        var streamPts = new List<Vector2>();
+        for (int i = 0; i <= 24; i++)
+        {
+            var p = Terrain.SamplePolyline(Terrain.RavineEast, i / 24f);
+            streamPts.Add(ToMap(p.x, p.z));
+        }
+        DrawPolyline(streamPts.ToArray(), new Color(0.36f, 0.62f, 0.86f, 0.9f), 2f, true);
 
         // Тропы.
         foreach (var (a, b) in _trails)
         {
-            DrawLine(ToMap(a.X, a.Z), ToMap(b.X, b.Z), new Color(0.72f, 0.64f, 0.46f, 0.42f), 1.8f, true);
+            DrawLine(ToMap(a.X, a.Z), ToMap(b.X, b.Z), new Color(0.80f, 0.72f, 0.52f, 0.55f), 1.7f, true);
         }
 
-        // Горы.
+        // Горы по периметру.
         Color rock = Palette.Hex("#5d646e");
         Color rockLight = Palette.Hex("#6e7681");
         Color snow = Palette.Hex("#cdd5dc");
@@ -153,21 +219,23 @@ public partial class MapScreen : Control
             Peak(this, ToMap(ForestLayout.MaxX + 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rockLight : rock, snow);
         }
 
-        // Лагеря.
+        // Лагеря-крепости.
         foreach (CampDef camp in ForestLayout.Camps)
         {
             bool cleared = _game.Enemies.Count > 0 && !_game.Enemies.Any(e => e != null && e.IsAlive && e.CampId == camp.Id);
             Vector2 p = ToMap(camp.X, camp.Z);
-            Color col = cleared ? Palette.Hex("#7fa37f") : Palette.Hex("#e0b36a");
-            // Крепость на карте: круг + иконка шатра.
-            DrawCircle(p, 9f, new Color(0.04f, 0.05f, 0.06f, 0.9f));
+            Color col = cleared ? Palette.Hex("#8fb88f") : Palette.Hex("#f0c070");
+            DrawCircle(p, 9f, new Color(0.04f, 0.05f, 0.06f, 0.92f));
             DrawArc(p, 9f, 0f, Mathf.Tau, 22, col, 1.8f, true);
+            // Уголок-ориентир ворот (локальная ось +Z лагеря).
+            Vector2 gateDir = new(Mathf.Sin(camp.Yaw), Mathf.Cos(camp.Yaw));
+            DrawLine(p + gateDir * 9f, p + gateDir * 14f, col, 2f, true);
             DrawColoredPolygon(new[] { p + new Vector2(-4.5f, 3.5f), p + new Vector2(0, -4.5f), p + new Vector2(4.5f, 3.5f) }, col);
             bool labelLeft = camp.X > 15f;
             if (labelLeft)
-                Label(font, new Vector2(p.X - 16f - 160f, p.Y + 4f), camp.Name, 12, col.Lerp(Colors.White, 0.25f), HorizontalAlignment.Right, 160f);
+                Label(font, new Vector2(p.X - 18f - 160f, p.Y + 4f), camp.Name, 12, col.Lerp(Colors.White, 0.25f), HorizontalAlignment.Right, 160f);
             else
-                Label(font, new Vector2(p.X + 14f, p.Y + 4f), camp.Name, 12, col.Lerp(Colors.White, 0.25f));
+                Label(font, new Vector2(p.X + 16f, p.Y + 4f), camp.Name, 12, col.Lerp(Colors.White, 0.25f));
         }
 
         // Логово в северной горе.

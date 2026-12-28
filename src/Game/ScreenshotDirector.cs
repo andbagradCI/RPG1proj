@@ -155,6 +155,14 @@ public partial class ScreenshotDirector : Node
             await Frames(6);
             await Shot("04_forest_explore.png");
 
+            // 10. Рельеф: вид с холма на холмистый лес (добавочный кадр к 04).
+            float hillY = Terrain.Height(26f, -56f);
+            p.DebugTeleport(new Vector3(26f, hillY + 0.15f, -56f), 2.755f, -0.13f);
+            p.DebugSetState(PlayerState.Idle, AttackDirection.Right);
+            await Frames(8);
+            p.DebugSetState(PlayerState.Idle, AttackDirection.Right);
+            await Shot("10_hills.png");
+
             // Враги первого лагеря для постановочных боевых кадров (лагерь-крепость с помостом).
             List<Enemy> camp1 = _game.Enemies.Where(e => e != null && e.CampId == "lumberjacks").ToList();
             Enemy w1 = camp1[0];

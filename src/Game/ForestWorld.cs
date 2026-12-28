@@ -55,54 +55,192 @@ public partial class ForestWorld : Node3D
 
     private void BuildTerrain()
     {
-        // Невидимая коллизия земли: верхняя грань на y = 0.
-        var groundBody = new StaticBody3D { Name = "GroundCollider" };
-        groundBody.AddChild(new CollisionShape3D
-        {
-            Shape = new BoxShape3D { Size = new Vector3(210, 1, 226) },
-            Position = V(0, -0.5f, 14),
-        });
-        AddChild(groundBody);
+        BuildTerrainMesh();
 
-        // Основная земля.
-        Palette.Box(V(210, 0.5f, 226), Palette.Hex("#587343"), V(0, -0.25f, 14), false, this);
-        // Игровая зона — чуть светлее.
-        float zoneW = ForestLayout.MaxX - ForestLayout.MinX;
-        float zoneD = ForestLayout.MaxZ - ForestLayout.MinZ;
-        Palette.Box(V(zoneW, 0.03f, zoneD), Palette.Hex("#5f7d48"),
-            V((ForestLayout.MinX + ForestLayout.MaxX) * 0.5f, 0.012f, (ForestLayout.MinZ + ForestLayout.MaxZ) * 0.5f), false, this);
-
-        var rng = new RandomNumberGenerator { Seed = 2024 };
-        for (int i = 0; i < 64; i++)
-        {
-            float x = rng.RandfRange(ForestLayout.MinX + 3f, ForestLayout.MaxX - 3f);
-            float z = rng.RandfRange(ForestLayout.MinZ + 3f, ForestLayout.MaxZ - 3f);
-            float radius = 2.6f + rng.Randf() * 5.2f;
-            Color c = i % 3 == 0 ? Palette.Hex("#66824c") : (i % 3 == 1 ? Palette.Hex("#527040") : Palette.Hex("#6c8a52"));
-            var mi = Palette.Cylinder(radius, radius, 0.03f, c, V(x, 0.018f + i * 0.0003f, z), 18, false, this);
-            mi.Scale = new Vector3(1f, 1f, 0.75f + rng.Randf() * 0.4f);
-        }
-
-        // Река на юге (непроходимая).
+        // Река на юге: водная гладь в вырытой долине (рельеф опускается к руслу).
         float riverZ = ForestLayout.RiverCenterZ;
-        Palette.Box(V(210, 0.12f, ForestLayout.RiverHalfWidth * 2f), Palette.Hex("#3c6b99"), V(0, 0.07f, riverZ), false, this);
-        for (int i = 0; i < 14; i++)
+        float waterCenterY = Terrain.WaterY - 0.06f;
+        Palette.Box(V(210, 0.12f, ForestLayout.RiverHalfWidth * 2f + 2f), Palette.Hex("#3c6b99"), V(0, waterCenterY, riverZ), false, this);
+        var rng = new RandomNumberGenerator { Seed = 2024 };
+        for (int i = 0; i < 16; i++)
         {
             float x = rng.RandfRange(-96f, 96f);
             float z = riverZ + rng.RandfRange(-3.4f, 3.4f);
             float w = 8f + rng.Randf() * 16f;
-            Palette.Box(V(w, 0.03f, 0.3f), Palette.Hex("#79add6"), V(x, 0.14f, z), false, this);
+            Palette.Box(V(w, 0.03f, 0.3f), Palette.Hex("#79add6"), V(x, Terrain.WaterY + 0.015f, z), false, this);
         }
-        // Песчаные берега.
-        Palette.Box(V(210, 0.09f, 1.4f), Palette.Hex("#9a8a66"), V(0, 0.05f, ForestLayout.RiverNorthBankZ - 0.55f), false, this);
-        Palette.Box(V(210, 0.09f, 1.4f), Palette.Hex("#9a8a66"), V(0, 0.05f, ForestLayout.RiverSouthBankZ + 0.55f), false, this);
+    }
+
+    /// <summary>Сетка рельефа с вершинами, нормалями и цветами + коллизия по тем же треугольникам.</summary>
+    private void BuildTerrainMesh()
+    {
+        const float step = 1.25f;
+        const float xMin = -100f, xMax = 100f, zMin = -92f, zMax = 126.25f;
+        const float eps = 0.7f;
+        int nx = Mathf.RoundToInt((xMax - xMin) / step) + 1;
+        int nz = Mathf.RoundToInt((zMax - zMin) / step) + 1;
+        var verts = new Vector3[nx * nz];
+        var normals = new Vector3[nx * nz];
+        var colors = new Color[nx * nz];
+        for (int iz = 0; iz < nz; iz++)
+        {
+            float z = zMin + iz * step;
+            for (int ix = 0; ix < nx; ix++)
+            {
+                float x = xMin + ix * step;
+                float h = Terrain.Height(x, z);
+                float dhdx = (Terrain.Height(x + eps, z) - Terrain.Height(x - eps, z)) / (2f * eps);
+                float dhdz = (Terrain.Height(x, z + eps) - Terrain.Height(x, z - eps)) / (2f * eps);
+                Vector3 n = new Vector3(-dhdx, 1f, -dhdz).Normalized();
+                int idx = iz * nx + ix;
+                verts[idx] = new Vector3(x, h, z);
+                normals[idx] = n;
+                colors[idx] = TerrainVertexColor(x, z, h, 1f - n.Y);
+            }
+        }
+        var indices = new List<int>((nx - 1) * (nz - 1) * 6);
+        for (int iz = 0; iz < nz - 1; iz++)
+        {
+            for (int ix = 0; ix < nx - 1; ix++)
+            {
+                int a = iz * nx + ix;
+                int b = a + 1;
+                int c = a + nx;
+                int d = c + 1;
+                // Godot: лицевая сторона — по часовой стрелке (вид сверху).
+                indices.Add(a); indices.Add(b); indices.Add(c);
+                indices.Add(b); indices.Add(d); indices.Add(c);
+            }
+        }
+
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        var mat = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            VertexColorIsSrgb = true,
+            Roughness = 0.96f,
+            Metallic = 0f,
+        };
+        AddChild(new MeshInstance3D
+        {
+            Mesh = mesh,
+            MaterialOverride = mat,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        });
+
+        // Коллизия — та же триангулированная поверхность.
+        var faces = new Vector3[indices.Count];
+        for (int i = 0; i < indices.Count; i++) faces[i] = verts[indices[i]];
+        var shape = new ConcavePolygonShape3D { BackfaceCollision = false };
+        shape.SetFaces(faces);
+        var body = new StaticBody3D { Name = "TerrainCollider" };
+        body.AddChild(new CollisionShape3D { Shape = shape });
+        AddChild(body);
+    }
+
+    private static Color TerrainVertexColor(float x, float z, float h, float slope)
+    {
+        Color low = Palette.Hex("#46653a");
+        Color mid = Palette.Hex("#5f7d48");
+        Color high = Palette.Hex("#7b9157");
+        Color grass = h < 0.8f
+            ? low.Lerp(mid, Mathf.Clamp(h / 0.8f, 0f, 1f))
+            : mid.Lerp(high, Mathf.Clamp((h - 0.8f) / 2.4f, 0f, 1f));
+        float variation = 0.93f + 0.07f * Mathf.Sin(x * 0.21f + 0.4f) * Mathf.Cos(z * 0.17f - 0.8f) + 0.03f * Mathf.Sin((x + z) * 0.37f);
+        grass = new Color(grass.R * variation, grass.G * variation, grass.B * variation);
+        Color c = grass;
+        Color sand = Palette.Hex("#9a8a66");
+        Color mud = Palette.Hex("#6b6450");
+        Color rock = Palette.Hex("#7d7666");
+        if (h < 0.18f)
+        {
+            float k = Mathf.Clamp((0.18f - h) / 0.5f, 0f, 1f);
+            c = c.Lerp(sand, k);
+        }
+        if (h < Terrain.WaterY + 0.02f)
+        {
+            float k = Mathf.Clamp((Terrain.WaterY + 0.02f - h) / 0.35f, 0f, 1f);
+            c = c.Lerp(mud, k);
+        }
+        if (slope > 0.10f)
+        {
+            float k = Mathf.Clamp((slope - 0.10f) / 0.22f, 0f, 0.75f);
+            c = c.Lerp(rock, k);
+        }
+        return c;
+    }
+
+    /// <summary>Ленты, повторяющие рельеф: тропы и ручей в овраге.</summary>
+    private void AddRibbonMesh(List<(List<Vector2> pts, float halfWidth)> strips, float yOffset, Color color, float roughness)
+    {
+        var verts = new List<Vector3>();
+        var normals = new List<Vector3>();
+        var colors = new List<Color>();
+        var indices = new List<int>();
+        foreach (var (pts, halfWidth) in strips)
+        {
+            if (pts.Count < 2) continue;
+            int baseIndex = verts.Count;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Vector2 prev = pts[Mathf.Max(0, i - 1)];
+                Vector2 next = pts[Mathf.Min(pts.Count - 1, i + 1)];
+                Vector2 tan = next - prev;
+                if (tan.LengthSquared() < 1e-6f) tan = new Vector2(0, 1);
+                tan = tan.Normalized();
+                Vector2 perp = new Vector2(-tan.Y, tan.X) * halfWidth;
+                Vector2 l = pts[i] + perp;
+                Vector2 r = pts[i] - perp;
+                verts.Add(new Vector3(l.X, Terrain.Height(l.X, l.Y) + yOffset, l.Y));
+                verts.Add(new Vector3(r.X, Terrain.Height(r.X, r.Y) + yOffset, r.Y));
+                normals.Add(Vector3.Up);
+                normals.Add(Vector3.Up);
+                float v = 0.94f + 0.06f * Mathf.Sin(pts[i].X * 0.3f + pts[i].Y * 0.2f);
+                Color c = new Color(color.R * v, color.G * v, color.B * v);
+                colors.Add(c);
+                colors.Add(c);
+                if (i < pts.Count - 1)
+                {
+                    int a = baseIndex + i * 2;
+                    indices.Add(a); indices.Add(a + 1); indices.Add(a + 2);
+                    indices.Add(a + 1); indices.Add(a + 3); indices.Add(a + 2);
+                }
+            }
+        }
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
+        arrays[(int)Mesh.ArrayType.Color] = colors.ToArray();
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        var mat = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            VertexColorIsSrgb = true,
+            Roughness = roughness,
+            Metallic = 0f,
+        };
+        AddChild(new MeshInstance3D
+        {
+            Mesh = mesh,
+            MaterialOverride = mat,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        });
     }
 
     private void BuildBackdropForest()
     {
-        // Земля за рекой и дальняя стена леса.
-        Palette.Box(V(210, 0.5f, 44), Palette.Hex("#465e3a"), V(0, -0.24f, 105), false, this);
-        Palette.Box(V(214, 17f, 2.6f), Palette.Hex("#39523a"), V(0, 8.0f, 128), false, this);
+        // Дальняя стена леса (земля за рекой — часть рельефа).
+        Palette.Box(V(214, 17f, 2.6f), Palette.Hex("#39523a"), V(0, 8.6f, 130), false, this);
         var rng = new RandomNumberGenerator { Seed = 4815 };
         for (int row = 0; row < 3; row++)
         {
@@ -138,15 +276,35 @@ public partial class ForestWorld : Node3D
         _paths.Add((c2, c3, 2.6f));
         _paths.Add((c1, c4, 2.6f));
 
+        BuildTrailRibbons();
+    }
+
+    /// <summary>Ленты троп и ручья, повторяющие рельеф.</summary>
+    private void BuildTrailRibbons()
+    {
+        var trails = new List<(List<Vector2> pts, float halfWidth)>();
         foreach (var (a, b, width) in _paths)
         {
-            Vector3 d = b - a;
-            float len = new Vector2(d.X, d.Z).Length();
-            if (len < 0.1f) continue;
-            float angle = Mathf.Atan2(d.X, d.Z);
-            var mi = Palette.Box(V(width, 0.04f, len), Palette.Hex("#8e7a56"), (a + b) * 0.5f + V(0, 0.03f, 0), false, this);
-            mi.Rotation = V(0, angle, 0);
+            var pts = new List<Vector2>();
+            float len = new Vector2(b.X - a.X, b.Z - a.Z).Length();
+            int n = Mathf.Max(1, Mathf.CeilToInt(len / 2.5f));
+            for (int i = 0; i <= n; i++)
+            {
+                float t = i / (float)n;
+                pts.Add(new Vector2(a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t));
+            }
+            trails.Add((pts, width * 0.5f));
         }
+        AddRibbonMesh(trails, 0.055f, Palette.Hex("#8e7a56"), 0.95f);
+
+        // Ручей на дне восточного оврага (течёт к реке).
+        var stream = new List<Vector2>();
+        for (int i = 0; i <= 70; i++)
+        {
+            var p = Terrain.SamplePolyline(Terrain.RavineEast, i / 70f);
+            stream.Add(new Vector2(p.x, p.z));
+        }
+        AddRibbonMesh(new List<(List<Vector2>, float)> { (stream, 0.85f) }, 0.07f, Palette.Hex("#3f75a6"), 0.3f);
     }
 
     private float DistanceToPath(float x, float z, out float halfWidth)
@@ -679,7 +837,7 @@ public partial class ForestWorld : Node3D
             float x = rng.RandfRange(ForestLayout.MinX + 2f, ForestLayout.MaxX - 2f);
             float z = rng.RandfRange(ForestLayout.MinZ + 2f, ForestLayout.MaxZ - 2f);
             if (!IsFreeSpot(x, z, 1.9f, placed)) continue;
-            var bush = Palette.Sphere(0.55f + rng.Randf() * 0.45f, i % 2 == 0 ? Palette.Hex("#4a6b3c") : Palette.Hex("#547a42"), V(x, 0.36f, z), false, this);
+            var bush = Palette.Sphere(0.55f + rng.Randf() * 0.45f, i % 2 == 0 ? Palette.Hex("#4a6b3c") : Palette.Hex("#547a42"), V(x, Terrain.Height(x, z) + 0.28f, z), false, this);
             bush.Scale = new Vector3(1.25f, 0.7f, 1.25f);
             placed.Add(new Vector2(x, z));
         }
@@ -690,7 +848,7 @@ public partial class ForestWorld : Node3D
             float z = rng.RandfRange(ForestLayout.MinZ + 2f, ForestLayout.MaxZ - 2f);
             if (!IsFreeSpot(x, z, 1.6f, placed)) continue;
             float s = 0.45f + rng.Randf() * 0.7f;
-            var rock = Palette.Sphere(s, Palette.Hex("#7d7f82"), V(x, s * 0.42f, z), false, this);
+            var rock = Palette.Sphere(s, Palette.Hex("#7d7f82"), V(x, Terrain.Height(x, z) + s * 0.25f, z), false, this);
             rock.Scale = new Vector3(1.2f, 0.7f, 1.0f);
             rock.Rotation = V(0, rng.Randf() * 3f, 0.2f);
             placed.Add(new Vector2(x, z));
@@ -718,7 +876,7 @@ public partial class ForestWorld : Node3D
 
     private void AddTree(float x, float z, float scale, RandomNumberGenerator rng, bool backdrop = false)
     {
-        var tree = new Node3D { Position = V(x, 0, z), Rotation = V(0, rng.Randf() * 6.28f, 0) };
+        var tree = new Node3D { Position = V(x, Terrain.Height(x, z) - 0.06f, z), Rotation = V(0, rng.Randf() * 6.28f, 0) };
         AddChild(tree);
         Palette.Cylinder(0.22f * scale, 0.34f * scale, 2.6f * scale, backdrop ? Palette.Hex("#4c4034") : Palette.Hex("#5c4631"), V(0, 1.3f * scale, 0), 6, false, tree);
         Color[] greens = backdrop
