@@ -57,6 +57,9 @@ public partial class GameRoot : Node
 
     private bool _smokeForest;
     private bool _smokeNemesis;
+    private bool _nemesisSmokeDone;
+    private bool _nemesisSmokeOk = true;
+    private string _nemesisSmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -270,14 +273,25 @@ public partial class GameRoot : Node
             ok = false;
             fail += "exception: " + ex.Message + " @ " + ex.StackTrace?.Split('\n').FirstOrDefault();
         }
-        GD.Print($"[smoke] nemesis ok={ok}{(ok ? "" : " fail=" + fail)}");
-        GetTree().Quit(ok ? 0 : 1);
+        // Завершаем игру из _Process (как в --smoke-forest): выход из физического кадра на Linux ломает teardown mono.
+        _nemesisSmokeOk = ok;
+        _nemesisSmokeFail = fail;
+        _nemesisSmokeDone = true;
     }
 
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
-        if (_smokeNemesis) return;
+        if (_smokeNemesis)
+        {
+            if (_nemesisSmokeDone)
+            {
+                _nemesisSmokeDone = false;
+                GD.Print($"[smoke] nemesis ok={_nemesisSmokeOk}{(_nemesisSmokeOk ? "" : " fail=" + _nemesisSmokeFail)}");
+                GetTree().Quit(_nemesisSmokeOk ? 0 : 1);
+            }
+            return;
+        }
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
