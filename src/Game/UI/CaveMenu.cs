@@ -11,6 +11,7 @@ public partial class CaveMenu : Control
     private Rect2 _forestRect;
     private Rect2 _treeRect;
     private Rect2 _journalRect;
+    private Rect2 _craftRect;
     private Rect2 _restRect;
     private Rect2 _newGameRect;
     private Vector2 _mouse;
@@ -35,7 +36,7 @@ public partial class CaveMenu : Control
 
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || _game == null || _game.IsTreeOpen || _game.IsJournalOpen || !_game.IsCave) return;
+        if (!Visible || _game == null || _game.IsTreeOpen || _game.IsJournalOpen || _game.IsCraftOpen || !_game.IsCave) return;
         if (@event is InputEventMouseMotion mm)
         {
             _mouse = mm.Position;
@@ -57,6 +58,11 @@ public partial class CaveMenu : Control
             {
                 _confirmNew = false;
                 _game.OpenJournal();
+            }
+            else if (_craftRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.OpenCraft();
             }
             else if (_restRect.HasPoint(mb.Position))
             {
@@ -97,6 +103,11 @@ public partial class CaveMenu : Control
                 _confirmNew = false;
                 _game.OpenJournal();
             }
+            else if (key.Keycode == Key.K)
+            {
+                _confirmNew = false;
+                _game.OpenCraft();
+            }
             else if (key.Keycode == Key.R)
             {
                 _confirmNew = false;
@@ -133,7 +144,7 @@ public partial class CaveMenu : Control
         string[] news = world.LastNews != null && world.LastNews.Count > 0 ? world.LastNews.ToArray() : new[] { "В лесу затишье. Люди не высовываются из лагерей." };
         int start = System.Math.Max(0, news.Length - 9);
         for (int i = start; i < news.Length; i++) lines.Add((news[i], Palette.Hex("#dfe5ee")));
-        lines.Add(($"{world.AliveCount} капитанов в лесу · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно · {world.Trophies} трофеев", Palette.Hex("#c8b680")));
+        lines.Add(($"{world.AliveCount} капитанов в лесу · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно", Palette.Hex("#c8b680")));
 
         // Оценка высоты.
         float h = 44f;
@@ -218,7 +229,7 @@ public partial class CaveMenu : Control
         NemesisWorld world = _game.Nemesis;
         if (world != null)
         {
-            Txt(font, new Vector2(x + 200f, y), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 12, Palette.Hex("#c8b680"), HorizontalAlignment.Right, panelW - 200f);
+            Txt(font, new Vector2(x + 200f, y), $"День {world.Day}", 12, Palette.Hex("#c8b680"), HorizontalAlignment.Right, panelW - 200f);
         }
         DrawLine(new Vector2(x, y + 22), new Vector2(x + 200, y + 22), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
 
@@ -283,27 +294,33 @@ public partial class CaveMenu : Control
             slotX += slotW + 10;
         }
 
+        // Ресурсы: обычные (по лагерям) и редкие (с капитанов).
+        DrawResources(font, x, panelW, cy + 34f);
+
         // Кнопки.
-        float by = size.Y - 236f;
-        _forestRect = new Rect2(x, by, panelW, 48f);
-        Button(font, _forestRect, "ВЫЙТИ В ЛЕС", Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 20);
+        float by = size.Y - 228f;
+        _forestRect = new Rect2(x, by, panelW, 44f);
+        Button(font, _forestRect, "ВЫЙТИ В ЛЕС", Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 19);
 
         float halfW = (panelW - 10f) * 0.5f;
-        _treeRect = new Rect2(x, by + 56f, halfW, 40f);
-        Button(font, _treeRect, "ДРЕВО ПРОКАЧКИ · T", Palette.Hex("#18222e"), Palette.Hex("#26374a"), Palette.Hex("#7fa6c9"), Palette.Hex("#dcecff"), 13);
-        _journalRect = new Rect2(x + halfW + 10f, by + 56f, halfW, 40f);
-        Button(font, _journalRect, "ЖУРНАЛ КАПИТАНОВ · N", Palette.Hex("#221c30"), Palette.Hex("#33294a"), Palette.Hex("#a98fd6"), Palette.Hex("#e6d9ff"), 13);
+        float thirdW = (panelW - 20f) / 3f;
+        _treeRect = new Rect2(x, by + 50f, thirdW, 38f);
+        Button(font, _treeRect, "ДРЕВО · T", Palette.Hex("#18222e"), Palette.Hex("#26374a"), Palette.Hex("#7fa6c9"), Palette.Hex("#dcecff"), 13);
+        _journalRect = new Rect2(x + thirdW + 10f, by + 50f, thirdW, 38f);
+        Button(font, _journalRect, "ЖУРНАЛ · N", Palette.Hex("#221c30"), Palette.Hex("#33294a"), Palette.Hex("#a98fd6"), Palette.Hex("#e6d9ff"), 13);
+        _craftRect = new Rect2(x + 2f * (thirdW + 10f), by + 50f, thirdW, 38f);
+        Button(font, _craftRect, "КУЗНЯ · K", Palette.Hex("#2e2318"), Palette.Hex("#42301c"), Palette.Hex("#d9a441"), Palette.Hex("#ffe9c4"), 13);
 
-        _restRect = new Rect2(x, by + 104f, halfW, 40f);
-        Button(font, _restRect, "ОТДОХНУТЬ · R", Palette.Hex("#2a2a1d"), Palette.Hex("#3d3b24"), Palette.Hex("#c8b680"), Palette.Hex("#f5e9c8"), 14);
-        _newGameRect = new Rect2(x + halfW + 10f, by + 104f, halfW, 40f);
+        _restRect = new Rect2(x, by + 94f, halfW, 38f);
+        Button(font, _restRect, "ОТДОХНУТЬ · R", Palette.Hex("#2a2a1d"), Palette.Hex("#3d3b24"), Palette.Hex("#c8b680"), Palette.Hex("#f5e9c8"), 13);
+        _newGameRect = new Rect2(x + halfW + 10f, by + 94f, halfW, 38f);
         if (_confirmNew)
         {
-            Button(font, _newGameRect, "ТОЧНО? СБРОСИТЬ ВСЁ", Palette.Hex("#4a1f1c"), Palette.Hex("#6a2a24"), Palette.Hex("#e07a6a"), Palette.Hex("#ffe0d8"), 13);
+            Button(font, _newGameRect, "ТОЧНО? СБРОСИТЬ ВСЁ", Palette.Hex("#4a1f1c"), Palette.Hex("#6a2a24"), Palette.Hex("#e07a6a"), Palette.Hex("#ffe0d8"), 12);
         }
         else
         {
-            Button(font, _newGameRect, "НОВАЯ ИГРА", Palette.Hex("#1b1f27"), Palette.Hex("#272d39"), Palette.Hex("#5f6a7c"), Palette.Hex("#aab3c2"), 13);
+            Button(font, _newGameRect, "НОВАЯ ИГРА", Palette.Hex("#1b1f27"), Palette.Hex("#272d39"), Palette.Hex("#5f6a7c"), Palette.Hex("#aab3c2"), 12);
         }
 
         // Заметка.
@@ -311,6 +328,59 @@ public partial class CaveMenu : Control
         {
             Txt(font, new Vector2(x, size.Y - 22f), Note, 12, Palette.Hex("#c8b680"));
         }
+    }
+
+    private void DrawResources(Font font, float x, float panelW, float y)
+    {
+        NemesisRegionDef region = _game.CurrentRegion;
+        ResourceWallet wallet = _game.Wallet;
+        if (region == null || region.CampResources.Length < 5 || region.RareResources.Length < 5) return;
+        Txt(font, new Vector2(x, y), "РЕСУРСЫ", 11, Palette.Hex("#a7b0c2"));
+        // Обычные ресурсы: 5 в ряд с цветными точками.
+        float cell = panelW / 5f;
+        float y1 = y + 20f;
+        for (int i = 0; i < 5; i++)
+        {
+            ResourceDef res = region.CampResources[i];
+            float cx = x + i * cell;
+            DrawCircle(new Vector2(cx + 4f, y1 - 4f), 4f, Palette.Hex(res.ColorHex));
+            int count = wallet.Get(res.Id);
+            Txt(font, new Vector2(cx + 13f, y1), FitText(font, res.NameRu, cell - 32f, 11), 11, Palette.Hex("#dfe5ee"));
+            Txt(font, new Vector2(cx + cell - 18f, y1), count.ToString(CultureInfo.InvariantCulture), 11, count > 0 ? Palette.Hex("#f5e9c8") : Palette.Hex("#5f6a7c"), HorizontalAlignment.Right, 18f);
+        }
+        // Редкие ресурсы: 5 в ряд.
+        float y2 = y + 40f;
+        for (int i = 0; i < 5; i++)
+        {
+            RareResourceDef rare = region.RareResources[i];
+            float cx = x + i * cell;
+            DrawCircle(new Vector2(cx + 4f, y2 - 4f), 4f, Palette.Hex(rare.ColorHex));
+            int count = wallet.Get(rare.Id);
+            Txt(font, new Vector2(cx + 13f, y2), RareShort(rare.Archetype), 11, Palette.Hex("#dfe5ee"));
+            Txt(font, new Vector2(cx + cell - 18f, y2), count.ToString(CultureInfo.InvariantCulture), 11, count > 0 ? Palette.Hex("#f5e9c8") : Palette.Hex("#5f6a7c"), HorizontalAlignment.Right, 18f);
+        }
+    }
+
+    private static string RareShort(CaptainArchetype arch) => arch switch
+    {
+        CaptainArchetype.Knight => "Сталь",
+        CaptainArchetype.Duelist => "Клинок",
+        CaptainArchetype.Ranger => "Клык",
+        CaptainArchetype.Mage => "Руна",
+        CaptainArchetype.Priest => "Печать",
+        _ => arch.ToString(),
+    };
+
+    private static string FitText(Font font, string text, float width, int size)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        if (font.GetStringSize(text, HorizontalAlignment.Left, -1, size).X <= width) return text;
+        for (int len = text.Length - 1; len > 2; len--)
+        {
+            string cand = text[..len].TrimEnd() + "…";
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, size).X <= width) return cand;
+        }
+        return "…";
     }
 
     private void WrapAt(Font font, string text, float x, float y, float width, int fontSize, Color color, float lineHeight, int maxLines)

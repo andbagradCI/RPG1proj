@@ -184,7 +184,7 @@ public partial class MapScreen : Control
         NemesisWorld world = _game.Nemesis;
         if (world != null)
         {
-            Label(font, new Vector2(MapX0 + 170f, 42), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 12, Palette.Hex("#a7b0c2"));
+            Label(font, new Vector2(MapX0 + 170f, 42), $"День {world.Day}", 12, Palette.Hex("#a7b0c2"));
         }
         Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "M / Esc — закрыть", 12, Palette.Hex("#8d97aa"));
 

@@ -902,6 +902,7 @@ public partial class Enemy
 
     private void StartRetreat()
     {
+        EscapedByPlayer = KilledByPlayer;
         _retreating = true;
         _state = EnemyState.Chase;
         _aggro = false;

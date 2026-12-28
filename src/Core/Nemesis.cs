@@ -212,6 +212,10 @@ public sealed class NemesisRegionDef
     public NemesisPoiDef[] Pois { get; init; }
     /// <summary>Удалённые от лагерей места: там разыгрываются события, не привязанные к лагерям (засады, распри, обряды).</summary>
     public NemesisPoiDef[] RemoteSpawns { get; init; } = Array.Empty<NemesisPoiDef>();
+    /// <summary>Обычные ресурсы лагерей региона (длина 5, индекс = слот лагеря).</summary>
+    public ResourceDef[] CampResources { get; init; } = Array.Empty<ResourceDef>();
+    /// <summary>Редкие ресурсы архетипов региона (длина 5, индекс = (int)CaptainArchetype).</summary>
+    public RareResourceDef[] RareResources { get; init; } = Array.Empty<RareResourceDef>();
 }
 
 /// <summary>Все определения Nemesis: регионы, архетипы, черты, адаптации, агенды, имена.</summary>
@@ -253,6 +257,8 @@ public static class NemesisDefs
             Camps = ForestLayout.Camps.Select(c => new NemesisCampSlot { Id = c.Id, NameRu = c.Name, X = c.X, Z = c.Z }).ToArray(),
             Pois = ForestPois,
             RemoteSpawns = ForestRemoteSpawns,
+            CampResources = CraftingDefs.ForestCampResources,
+            RareResources = CraftingDefs.ForestRareResources,
         };
         // Заготовки регионов для будущих пакетов: та же модель ростера (5 лагерей + тени) и точек интереса.
         var swamp = new NemesisRegionDef
@@ -282,6 +288,8 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 2, Name = "Затонувшая гать", X = -62f, Z = 54f },
                 new NemesisPoiDef { Index = 3, Name = "Тихий плёс", X = 62f, Z = 52f },
             },
+            CampResources = CraftingDefs.SwampCampResources,
+            RareResources = CraftingDefs.SwampRareResources,
         };
         var highlands = new NemesisRegionDef
         {
@@ -310,6 +318,8 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 2, Name = "Каменный хаос", X = -62f, Z = 54f },
                 new NemesisPoiDef { Index = 3, Name = "Орлиное гнездо", X = 62f, Z = 52f },
             },
+            CampResources = CraftingDefs.HighlandsCampResources,
+            RareResources = CraftingDefs.HighlandsRareResources,
         };
         var underground = new NemesisRegionDef
         {
@@ -338,6 +348,8 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 2, Name = "Костяная галерея", X = -62f, Z = 54f },
                 new NemesisPoiDef { Index = 3, Name = "Бездонный колодец", X = 62f, Z = 52f },
             },
+            CampResources = CraftingDefs.UndergroundCampResources,
+            RareResources = CraftingDefs.UndergroundRareResources,
         };
         return new[] { forest, swamp, highlands, underground };
     }
@@ -416,7 +428,7 @@ public static class NemesisDefs
         new() { Trait = TraitType.Cowardly, NameRu = "Трусливый", Description = "Чаще отступает (+30% к шансу выживания), быстрее бежит (+20% скорости отступления)." },
         new() { Trait = TraitType.Vengeful, NameRu = "Мстительный", Description = "После поражения от тролля наносит ему +15% урона и первым идёт в засаду." },
         new() { Trait = TraitType.Fanatic, NameRu = "Фанатичный", Description = "+20% сопротивления духу, −15% к шансу отступления." },
-        new() { Trait = TraitType.Greedy, NameRu = "Жадный", Description = "+15% к шансу отступления; при победе над ним — на 1 трофей больше." },
+        new() { Trait = TraitType.Greedy, NameRu = "Жадный", Description = "+15% к шансу отступления; при убийстве троллём даёт +1 редкий ресурс своего архетипа." },
         new() { Trait = TraitType.ColdBlooded, NameRu = "Хладнокровный", Description = "Чаще блокирует (+15%) и атакует быстрее (+10%)." },
     };
 
@@ -649,12 +661,11 @@ public static class CaptainRules
 
     public static int RetinueCount(CaptainState c) => Math.Min(4, 2 + c.ExtraRetinue);
 
-    public static int TrophiesForKill(CaptainState c)
-    {
-        int t = Math.Clamp(c.Rank, 1, 3);
-        if (c.HasTrait(TraitType.Greedy)) t += 1;
-        return t;
-    }
+    /// <summary>Сколько редкого ресурса своего архетипа выпадает с капитана при убийстве игроком.</summary>
+    public static int RareDropFor(CaptainState c) => c.HasTrait(TraitType.Greedy) ? 2 : 1;
+
+    /// <summary>Награда ресурсом лагеря за победу над держателем (по рангу: 3/4/5).</summary>
+    public static int CampRewardFor(int rank) => Math.Clamp(rank, 1, 3) + 2;
 
     public static bool IsFireSource(string source) => source is "fire_bolt" or "fire_rune" or "burn";
     public static bool IsSpiritSource(string source) => source is "spirit_bolt" or "spirit_wolf" or "spirit_guardian";
@@ -768,7 +779,7 @@ public static class NemesisNames
 
 // ===== Мир Nemesis =====
 
-/// <summary>Мир Nemesis: ростер капитанов (15 слотов), дни, события, память, адаптации, трофеи. Вся логика детерминирована сидом.</summary>
+/// <summary>Мир Nemesis: ростер капитанов (15 слотов), дни, события, память, адаптации. Вся логика детерминирована сидом.</summary>
 public sealed class NemesisWorld
 {
     public const int MaxRoster = 15;
@@ -782,7 +793,6 @@ public sealed class NemesisWorld
     public int Day { get; private set; } = 1;
     public Dictionary<int, CaptainState> Captains { get; private set; } = new();
     public List<NemesisEventState> Events { get; private set; } = new();
-    public int Trophies { get; set; }
     public List<string> LastNews { get; private set; } = new();
     public int LastRestDay { get; private set; } = 1;
     private int _nextCaptainId = 1;
@@ -1460,8 +1470,8 @@ public sealed class NemesisWorld
         return Rng.Chance(chance);
     }
 
-    /// <summary>Капитан убит игроком. Возвращает список новостей.</summary>
-    public List<string> OnCaptainKilled(int captainId, string cause, string killingAbility, List<string> topSources, bool awardTrophies = true)
+    /// <summary>Капитан убит (игроком или в схватке). Возвращает список новостей.</summary>
+    public List<string> OnCaptainKilled(int captainId, string cause, string killingAbility, List<string> topSources, bool byPlayer = true)
     {
         var news = new List<string>();
         if (!Captains.TryGetValue(captainId, out CaptainState c) || !c.IsAlive) return news;
@@ -1478,16 +1488,10 @@ public sealed class NemesisWorld
         c.Known = true;
         if (c.AgendaDaysLeft > 0) c.AgendaDaysLeft = 0;
 
-        if (awardTrophies)
-        {
-            int trophies = CaptainRules.TrophiesForKill(c);
-            Trophies += trophies;
-            news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) погиб. Трофеи: +{trophies}.");
-        }
+        if (byPlayer)
+            news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) погиб.");
         else
-        {
             news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) пал в схватке.");
-        }
 
         // Память соперников.
         foreach (CaptainState other in Captains.Values.Where(o => o.IsAlive && o.Relations.TryGetValue(captainId, out RelationEntry r) && r.Kind == RelationKind.Rival))
@@ -1700,7 +1704,6 @@ public sealed class NemesisWorld
             LastRestDay = LastRestDay,
             NextCaptainId = _nextCaptainId,
             NextEventId = _nextEventId,
-            Trophies = Trophies,
             LastNews = new List<string>(LastNews),
             Captains = Captains.Values.OrderBy(c => c.Id).Select(CloneCaptain).ToList(),
             Events = Events.Select(CloneEvent).ToList(),
@@ -1744,7 +1747,6 @@ public sealed class NemesisWorld
             LastRestDay = s.LastRestDay,
             _nextCaptainId = s.NextCaptainId,
             _nextEventId = s.NextEventId,
-            Trophies = s.Trophies,
             LastNews = s.LastNews != null ? new List<string>(s.LastNews) : new List<string>(),
         };
         if (s.Captains != null)
@@ -1772,7 +1774,6 @@ public sealed class NemesisSnapshot
     public int LastRestDay { get; set; }
     public int NextCaptainId { get; set; }
     public int NextEventId { get; set; }
-    public int Trophies { get; set; }
     public List<string> LastNews { get; set; } = new();
     public List<CaptainState> Captains { get; set; } = new();
     public List<NemesisEventState> Events { get; set; } = new();

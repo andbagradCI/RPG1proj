@@ -128,6 +128,13 @@ public partial class TestRunner : Node
         Run("Nemesis.DialogueScenes", Nemesis_DialogueScenes);
         Run("Nemesis.EnemyArchetypesExtras", Nemesis_EnemyArchetypesExtras);
 
+        // 11. Ресурсы и крафт (M5)
+        Run("Resources.RegionResourceDefs", Resources_RegionResourceDefs);
+        Run("Crafting.Recipes", Crafting_Recipes);
+        Run("Crafting.WalletAndWardrobe", Crafting_WalletAndWardrobe);
+        Run("Crafting.BonusesAndBuild", Crafting_BonusesAndBuild);
+        Run("Crafting.RegionScoping", Crafting_RegionScoping);
+
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
     }
@@ -3177,7 +3184,6 @@ public partial class TestRunner : Node
         AssertEqual(w.AliveCount, NemesisWorld.InitialRoster, "Изначально 10 капитанов");
         AssertEqual(w.HolderCount, 5, "5 держателей");
         AssertEqual(w.ShadowCount, 5, "5 в тени");
-        AssertEqual(w.Trophies, 0, "Трофеев нет");
         AssertEqual(w.Captains.Values.Select(c => c.Archetype).Distinct().Count(), 5, "Все 5 архетипов представлены");
         foreach (CampDef camp in ForestLayout.Camps)
         {
@@ -3242,16 +3248,24 @@ public partial class TestRunner : Node
         NemesisWorld w = NemesisWorld.CreateNew(2024);
         CaptainState holder = w.Captains.Values.First(c => c.IsAlive && c.IsHolder);
         string camp = holder.CampId;
-        int expectedTrophies = CaptainRules.TrophiesForKill(holder);
+        int expectedRareDrop = holder.HasTrait(TraitType.Greedy) ? 2 : 1;
+        AssertEqual(CaptainRules.RareDropFor(holder), expectedRareDrop, "Редкий ресурс с капитана (жадный +1)");
         var news = w.OnCaptainKilled(holder.Id, "съеден живьём", "devour", new List<string> { "devour" });
         AssertEqual(holder.Status, CaptainStatus.Dead, "Держатель мёртв");
         AssertEqual(holder.CampId, "", "Лагерь освобождён");
         AssertEqual(holder.DeathCause, "съеден живьём", "Причина смерти");
         AssertEqual(holder.KilledByAbility, "devour", "Убит «Пожиранием»");
         AssertEqual(w.HolderOf(camp), null, "У лагеря нет держателя");
-        AssertEqual(w.Trophies, expectedTrophies, "Трофеи за капитана");
-        AssertTrue(news.Count >= 1 && news[0].Contains("Трофеи"), "Новость о смерти");
+        AssertTrue(news.Count >= 1 && news[0].Contains("погиб"), "Новость о смерти от игрока");
+        AssertTrue(news[0].Contains("devour") == false && news[0].Contains("("), "Формат новости: имя, архетип, ранг");
         AssertEqual(w.OnCaptainKilled(holder.Id, "x", "x", null).Count, 0, "Повторное убийство ничего не даёт");
+
+        // Капитан, павший не от игрока, — новость «пал в схватке».
+        NemesisWorld wOther = NemesisWorld.CreateNew(2025);
+        CaptainState shadow = wOther.Captains.Values.First(c => c.IsAlive && c.IsShadow);
+        var otherNews = wOther.OnCaptainKilled(shadow.Id, "распря", "melee", null, false);
+        AssertTrue(otherNews.Count >= 1 && otherNews[0].Contains("пал в схватке"), "Новость о смерти не от игрока");
+        AssertFalse(otherNews[0].Contains("погиб"), "Новость не от игрока без «погиб»");
 
         NemesisEventState ev = w.Events.FirstOrDefault(e => !e.Resolved && e.CampId == camp && e.Type == NemesisEventType.ContestCamp);
         AssertNotNull(ev, "Назначена схватка за лагерь");
@@ -3337,6 +3351,15 @@ public partial class TestRunner : Node
         AssertEqual(CaptainRules.SurvivalChance(probe, "devour"), 0.0, "«Пожирание» не оставляет шанса");
         AssertEqual(CaptainRules.SurvivalChance(new CaptainState { Traits = new List<TraitType> { TraitType.Cowardly, TraitType.Greedy } }, "melee"),
             Math.Clamp(0.56 + 0.45, 0.05, 0.95), "Трусливый+Жадный повышают шанс");
+
+        // Награды ресурсами: лагерь по рангу (3/4/5), редкий ресурс с капитана (жадный +1).
+        AssertEqual(CaptainRules.CampRewardFor(1), 3, "Награда за ранг 1");
+        AssertEqual(CaptainRules.CampRewardFor(2), 4, "Награда за ранг 2");
+        AssertEqual(CaptainRules.CampRewardFor(3), 5, "Награда за ранг 3");
+        AssertEqual(CaptainRules.CampRewardFor(0), 3, "Награда за ранг ниже 1 clamp");
+        AssertEqual(CaptainRules.CampRewardFor(99), 5, "Награда за ранг выше 3 clamp");
+        AssertEqual(CaptainRules.RareDropFor(new CaptainState { Traits = new List<TraitType> { TraitType.Greedy } }), 2, "Жадный: 2 редких ресурса");
+        AssertEqual(CaptainRules.RareDropFor(new CaptainState { Traits = new List<TraitType> { TraitType.Proud } }), 1, "Обычный капитан: 1 редкий ресурс");
     }
 
     private static CaptainState AdaptCaptain(params AdaptationType[] adaptations)
@@ -3412,7 +3435,7 @@ public partial class TestRunner : Node
 
     private static void Nemesis_TraitsAndRelations()
     {
-        // Черты: выживание, урон, скорость, блок, трофеи.
+        // Черты: выживание, урон, скорость, блок, награды ресурсами.
         var proud = new CaptainState { Traits = new List<TraitType> { TraitType.Proud } };
         var coward = new CaptainState { Traits = new List<TraitType> { TraitType.Cowardly } };
         var cold = new CaptainState { Traits = new List<TraitType> { TraitType.ColdBlooded } };
@@ -3424,8 +3447,11 @@ public partial class TestRunner : Node
         AssertTrue(CaptainRules.DamageMult(proud) > CaptainRules.DamageMult(new CaptainState()), "Гордый наносит +10% урона");
         AssertTrue(CaptainRules.AttackSpeedMult(cold) > CaptainRules.AttackSpeedMult(new CaptainState()), "Хладнокровный атакует быстрее");
         AssertNear(CaptainRules.BlockChanceBonus(cold), 0.15, "Хладнокровный чаще блокирует");
-        AssertTrue(CaptainRules.TrophiesForKill(new CaptainState { Rank = 1, Traits = new List<TraitType> { TraitType.Greedy } }) == 2, "Жадный даёт +1 трофей");
-        AssertTrue(CaptainRules.TrophiesForKill(new CaptainState { Rank = 3 }) == 3, "Командор даёт 3 трофея");
+        AssertEqual(CaptainRules.RareDropFor(greedy), 2, "Жадный даёт +1 редкий ресурс своего архетипа");
+        AssertEqual(CaptainRules.RareDropFor(new CaptainState { Traits = new List<TraitType> { TraitType.Proud } }), 1, "Не-жадный даёт 1 редкий ресурс");
+        AssertEqual(CaptainRules.CampRewardFor(3), 5, "Командор даёт 5 ресурсов лагеря");
+        AssertEqual(CaptainRules.CampRewardFor(1), 3, "Младший даёт 3 ресурса лагеря");
+        AssertTrue(NemesisDefs.Trait(TraitType.Greedy).Description.Contains("редкий ресурс"), "Описание «Жадного» про редкий ресурс");
         double baseDmg = CaptainRules.DamageMult(vengeful);
         vengeful.Memory.Add(new MemoryEntry { Type = "defeated_by_player", Day = 1 });
         AssertTrue(CaptainRules.DamageMult(vengeful) > baseDmg, "Мстительный после поражения бьёт сильнее");
@@ -3471,6 +3497,7 @@ public partial class TestRunner : Node
     private static void Nemesis_SimulationInvariants()
     {
         NemesisWorld w = NemesisWorld.CreateNew(9001);
+        int kills = 0;
         for (int d = 0; d < 40; d++)
         {
             w.AdvanceDay();
@@ -3510,9 +3537,9 @@ public partial class TestRunner : Node
                 CaptainState h = w.Captains.Values.FirstOrDefault(c => c.IsAlive && c.IsHolder);
                 if (h != null)
                 {
-                    int tr = w.Trophies;
-                    w.OnCaptainKilled(h.Id, "съеден живьём", "devour", new List<string> { "devour" });
-                    AssertTrue(w.Trophies > tr, "Трофеи растут");
+                    var killNews = w.OnCaptainKilled(h.Id, "съеден живьём", "devour", new List<string> { "devour" });
+                    AssertTrue(killNews.Count >= 1 && killNews[0].Contains("погиб"), "Новость о гибели держателя");
+                    kills++;
                 }
             }
         }
@@ -3525,7 +3552,8 @@ public partial class TestRunner : Node
             AssertTrue(w.HolderOf(camp.Id) != null || contested || freeShadow < 2, $"Лагерь {camp.Id}: есть держатель или активная заявка");
         }
         AssertTrue(w.Events.Any(e => e.Resolved), "События разрешаются");
-        AssertTrue(w.Trophies >= 1, "Трофеи накоплены");
+        AssertTrue(kills >= 1, "За 40 дней игрок убил хотя бы одного держателя");
+        AssertTrue(w.Captains.Values.All(c => c.Traits.Count == 2), "Ростер валиден");
 
         // Полный детерминизм неигрового прогона.
         NemesisWorld a = NemesisWorld.CreateNew(424242);
@@ -3548,7 +3576,6 @@ public partial class TestRunner : Node
         w.OnCaptainEscaped(esc.Id, new List<string> { "flurry", "melee" });
         w.AdvanceDay();
         w.AdvanceDay();
-        w.Trophies += 0;
         string json = SnapshotJson(w);
         NemesisSnapshot snap = System.Text.Json.JsonSerializer.Deserialize<NemesisSnapshot>(json);
         NemesisWorld r = NemesisWorld.FromSnapshot(snap);
@@ -3556,7 +3583,6 @@ public partial class TestRunner : Node
         AssertEqual(r.Seed, w.Seed, "Сид");
         AssertEqual(r.Day, w.Day, "День");
         AssertEqual(r.Rng.State, w.Rng.State, "Состояние ГПСЧ");
-        AssertEqual(r.Trophies, w.Trophies, "Трофеи");
         AssertEqual(r.Captains.Count, w.Captains.Count, "Капитаны");
         AssertEqual(r.Events.Count, w.Events.Count, "События");
         AssertEqual(r.LastNews.Count, w.LastNews.Count, "Новости");
@@ -3666,5 +3692,644 @@ public partial class TestRunner : Node
             if (arch == CaptainArchetype.Priest) AssertEqual(def.ProjectileKind, "holy_bolt", "Жрец бьёт святой магией");
             if (arch == CaptainArchetype.Ranger) AssertEqual(def.ProjectileKind, "arrow", "Егерь стреляет стрелами");
         }
+    }
+
+    // ---------- 11. Ресурсы и крафт (M5) ----------
+
+    private static EquipmentBonuses BaseBonusFor(EquipmentSlot slot)
+    {
+        var b = new EquipmentBonuses();
+        switch (slot)
+        {
+            case EquipmentSlot.Weapon: b.MeleeDamageMult *= 1.15; break;
+            case EquipmentSlot.Helmet: b.FocusMaxFlat += 10; break;
+            case EquipmentSlot.Chest: b.MaxHealthMult *= 1.10; break;
+            case EquipmentSlot.Bracers: b.MaxStaminaMult *= 1.10; break;
+            case EquipmentSlot.Greaves: b.MoveSpeedMult *= 1.04; break;
+            case EquipmentSlot.Cloak: b.MagicResistFlat += 0.04; break;
+        }
+        return b;
+    }
+
+    private static bool BonusesEqual(EquipmentBonuses a, EquipmentBonuses b)
+    {
+        foreach (var field in typeof(EquipmentBonuses).GetFields())
+        {
+            if (field.IsStatic || field.FieldType != typeof(double)) continue;
+            double va = (double)field.GetValue(a);
+            double vb = (double)field.GetValue(b);
+            if (Math.Abs(va - vb) > 1e-9) return false;
+        }
+        foreach (StatType stat in StatInfo.Order)
+        {
+            if (a.StatBonus[stat] != b.StatBonus[stat]) return false;
+        }
+        return true;
+    }
+
+    private static int StatBonusSum(EquipmentBonuses b)
+    {
+        int sum = 0;
+        foreach (StatType stat in StatInfo.Order) sum += Math.Abs(b.StatBonus[stat]);
+        return sum;
+    }
+
+    private static void Resources_RegionResourceDefs()
+    {
+        // Слоты.
+        AssertEqual(EquipmentSlots.Count, 6, "Слотов 6");
+        AssertEqual(EquipmentSlots.All.Length, 6, "All.Length == 6");
+        AssertEqual(EquipmentSlots.NameRu(EquipmentSlot.Weapon), "Оружие", "NameRu Weapon");
+        AssertEqual(EquipmentSlots.NounRu(EquipmentSlot.Weapon), "Тесак", "NounRu Weapon");
+        AssertEqual(EquipmentSlots.NounRu(EquipmentSlot.Bracers), "Наручи", "NounRu Bracers");
+        AssertEqual(EquipmentSlots.NounRu(EquipmentSlot.Greaves), "Поножи", "NounRu Greaves");
+        AssertTrue(EquipmentSlots.IsPlural(EquipmentSlot.Bracers), "Наручи — мн. число");
+        AssertTrue(EquipmentSlots.IsPlural(EquipmentSlot.Greaves), "Поножи — мн. число");
+        for (int i = 0; i < 6; i++)
+        {
+            var slot = (EquipmentSlot)i;
+            AssertEqual(EquipmentSlots.All[i], slot, "All[i] = слот i");
+            AssertFalse(string.IsNullOrWhiteSpace(EquipmentSlots.NameRu(slot)), $"{slot}: NameRu");
+            AssertFalse(string.IsNullOrWhiteSpace(EquipmentSlots.NounRu(slot)), $"{slot}: NounRu");
+            if (slot != EquipmentSlot.Bracers && slot != EquipmentSlot.Greaves)
+                AssertFalse(EquipmentSlots.IsPlural(slot), $"{slot}: не мн. число");
+        }
+
+        // Лес: обычные ресурсы лагерей.
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        AssertEqual(forest.CampResources.Length, 5, "Лес: 5 обычных ресурсов");
+        for (int i = 0; i < 5; i++)
+        {
+            ResourceDef r = forest.CampResources[i];
+            AssertNotNull(r, $"Лес, ресурс {i}");
+            AssertEqual(r.CampId, ForestLayout.Camps[i].Id, $"Ресурс {i}: CampId = лагерь {i}");
+            AssertEqual(r.CampSlotIndex, i, $"Ресурс {i}: CampSlotIndex");
+            AssertFalse(string.IsNullOrWhiteSpace(r.Id), $"Ресурс {i}: Id");
+            AssertFalse(string.IsNullOrWhiteSpace(r.NameRu), $"Ресурс {i}: NameRu");
+            AssertFalse(string.IsNullOrWhiteSpace(r.ColorHex), $"Ресурс {i}: ColorHex");
+            AssertFalse(string.IsNullOrWhiteSpace(r.CampNameRu), $"Ресурс {i}: CampNameRu");
+        }
+        AssertEqual(forest.CampResources.Select(r => r.Id).Distinct().Count(), 5, "Лес: id обычных ресурсов уникальны");
+        AssertEqual(forest.CampResources.Select(r => r.NameRu).Distinct().Count(), 5, "Лес: имена обычных ресурсов уникальны");
+        AssertEqual(forest.CampResources.Select(r => r.ColorHex).Distinct().Count(), 5, "Лес: цвета обычных ресурсов уникальны");
+        AssertEqual(forest.CampResources[0].Id, "forest_wood", "Лес: дерево первое");
+        AssertEqual(forest.CampResources[0].NameRu, "Дерево", "Лес: имя дерева");
+        AssertEqual(forest.CampResources[4].Id, "forest_resin", "Лес: смола пятая");
+
+        // Лес: редкие ресурсы.
+        AssertEqual(forest.RareResources.Length, 5, "Лес: 5 редких ресурсов");
+        for (int i = 0; i < 5; i++)
+        {
+            RareResourceDef rr = forest.RareResources[i];
+            AssertNotNull(rr, $"Лес, редкий {i}");
+            AssertEqual(rr.Archetype, (CaptainArchetype)i, $"Редкий {i}: архетип");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.Id), $"Редкий {i}: Id");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.NameRu), $"Редкий {i}: NameRu");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.ColorHex), $"Редкий {i}: ColorHex");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.PrefixM), $"Редкий {i}: PrefixM");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.PrefixPl), $"Редкий {i}: PrefixPl");
+            AssertFalse(string.IsNullOrWhiteSpace(rr.ChestStatRu), $"Редкий {i}: ChestStatRu");
+            AssertTrue((int)rr.ChestStat >= 0 && (int)rr.ChestStat < 6, $"Редкий {i}: ChestStat в диапазоне StatType");
+            AssertEqual(rr.Effects.Length, 6, $"Редкий {i}: Effects.Length == 6");
+            for (int s = 0; s < 6; s++)
+            {
+                EquipmentEffect e = rr.Effects[s];
+                AssertNotNull(e, $"Редкий {i}, слот {s}: эффект");
+                AssertEqual(e.Slot, (EquipmentSlot)s, $"Редкий {i}, слот {s}: Slot");
+                AssertFalse(string.IsNullOrWhiteSpace(e.TextRu), $"Редкий {i}, слот {s}: TextRu");
+                AssertFalse(string.IsNullOrWhiteSpace(e.NameRu), $"Редкий {i}, слот {s}: NameRu");
+                EquipmentEffect direct = CraftingDefs.Effect((EquipmentSlot)s, (CaptainArchetype)i);
+                AssertTrue(ReferenceEquals(direct, e), $"Effect({(EquipmentSlot)s}, {(CaptainArchetype)i}) — тот же эффект");
+            }
+        }
+        AssertEqual(forest.RareResources.Select(r => r.Id).Distinct().Count(), 5, "Лес: id редких уникальны");
+        AssertEqual(forest.RareResources.Select(r => r.NameRu).Distinct().Count(), 5, "Лес: имена редких уникальны");
+        AssertEqual(forest.RareResources.Select(r => r.ColorHex).Distinct().Count(), 5, "Лес: цвета редких уникальны");
+        AssertEqual(forest.RareResources[0].Id, "forest_steel", "Лес: сталь");
+        AssertEqual(forest.RareResources[0].NameRu, "Рыцарская сталь", "Лес: имя стали");
+        AssertEqual(forest.RareResources[1].Id, "forest_blade", "Лес: осколок клинка");
+        AssertEqual(forest.RareResources[3].Id, "forest_rune", "Лес: осколок руны");
+        AssertEqual(forest.RareResources[4].Id, "forest_seal", "Лес: святая печать");
+
+        // Все регионы: по 5 и 5; id/имена/цвета редких не пересекаются (в том числе с лесом).
+        NemesisRegionDef[] regions = NemesisDefs.Regions;
+        AssertEqual(regions.Length, 4, "4 региона");
+        var allCampIds = new HashSet<string>();
+        var allRareIds = new HashSet<string>();
+        var allRareNames = new HashSet<string>();
+        var allRareColors = new HashSet<string>();
+        foreach (NemesisRegionDef region in regions)
+        {
+            AssertEqual(region.CampResources.Length, 5, $"{region.Id}: 5 обычных ресурсов");
+            AssertEqual(region.RareResources.Length, 5, $"{region.Id}: 5 редких ресурсов");
+            for (int i = 0; i < 5; i++)
+            {
+                ResourceDef r = region.CampResources[i];
+                AssertNotNull(r, $"{region.Id}: обычный {i}");
+                AssertFalse(string.IsNullOrWhiteSpace(r.Id), $"{region.Id}: обычный {i} Id");
+                AssertTrue(allCampIds.Add(r.Id), $"{region.Id}: id обычного ресурса {r.Id} уникален между регионами");
+                AssertEqual(r.CampSlotIndex, i, $"{region.Id}: обычный {i} CampSlotIndex");
+                AssertEqual(r.CampId, region.Camps[i].Id, $"{region.Id}: обычный {i} привязан к лагерю {i}");
+                AssertFalse(string.IsNullOrWhiteSpace(r.NameRu), $"{region.Id}: обычный {i} NameRu");
+                AssertFalse(string.IsNullOrWhiteSpace(r.ColorHex), $"{region.Id}: обычный {i} ColorHex");
+
+                RareResourceDef rr = region.RareResources[i];
+                AssertNotNull(rr, $"{region.Id}: редкий {i}");
+                AssertEqual(rr.Archetype, (CaptainArchetype)i, $"{region.Id}: редкий {i} архетип");
+                AssertFalse(string.IsNullOrWhiteSpace(rr.Id), $"{region.Id}: редкий {i} Id");
+                AssertFalse(string.IsNullOrWhiteSpace(rr.NameRu), $"{region.Id}: редкий {i} NameRu");
+                AssertFalse(string.IsNullOrWhiteSpace(rr.ColorHex), $"{region.Id}: редкий {i} ColorHex");
+                AssertFalse(string.IsNullOrWhiteSpace(rr.PrefixM), $"{region.Id}: редкий {i} PrefixM");
+                AssertFalse(string.IsNullOrWhiteSpace(rr.PrefixPl), $"{region.Id}: редкий {i} PrefixPl");
+                AssertTrue(allRareIds.Add(rr.Id), $"{region.Id}: id редкого {rr.Id} уникален между регионами");
+                AssertTrue(allRareNames.Add(rr.NameRu), $"{region.Id}: имя редкого {rr.NameRu} уникально");
+                AssertTrue(allRareColors.Add(rr.ColorHex), $"{region.Id}: цвет редкого {rr.ColorHex} уникален");
+                AssertEqual(rr.Effects.Length, 6, $"{region.Id}: редкий {i} Effects.Length");
+                for (int s = 0; s < 6; s++)
+                {
+                    AssertFalse(string.IsNullOrWhiteSpace(rr.Effects[s].TextRu), $"{region.Id}: редкий {i}, слот {s} TextRu");
+                    AssertFalse(string.IsNullOrWhiteSpace(rr.Effects[s].NameRu), $"{region.Id}: редкий {i}, слот {s} NameRu");
+                }
+            }
+        }
+        foreach (string id in new[] { "swamp", "highlands", "underground" })
+        {
+            NemesisRegionDef region = NemesisDefs.Region(id);
+            AssertFalse(region.RareResources.Any(r => forest.RareResources.Any(f => f.Id == r.Id || f.ColorHex == r.ColorHex || f.NameRu == r.NameRu)),
+                $"{id}: редкие ресурсы отличаются от лесных");
+        }
+
+        // RareForArchetype / ItemName / CampResourceFor.
+        AssertEqual(CraftingDefs.RareForArchetype(forest, CaptainArchetype.Knight).Id, "forest_steel", "RareForArchetype Knight");
+        AssertEqual(CraftingDefs.RareForArchetype(forest, CaptainArchetype.Duelist).Id, "forest_blade", "RareForArchetype Duelist");
+        AssertEqual(CraftingDefs.RareForArchetype(null, CaptainArchetype.Knight), null, "RareForArchetype(null) → null");
+        AssertEqual(CraftingDefs.RareForArchetype(new NemesisRegionDef(), CaptainArchetype.Mage), null, "RareForArchetype(пустой регион) → null");
+        AssertEqual(CraftingDefs.RareForArchetype(forest, (CaptainArchetype)99).Id, "forest_steel", "RareForArchetype вне диапазона → первый доступный");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Knight, EquipmentSlot.Weapon, forest), "Стальной тесак", "Стальной тесак");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Mage, EquipmentSlot.Bracers, forest), "Рунные наручи", "Рунные наручи");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Priest, EquipmentSlot.Greaves, forest), "Освящённые поножи", "Освящённые поножи");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Duelist, EquipmentSlot.Cloak, forest), "Клинковый плащ", "Клинковый плащ");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Ranger, EquipmentSlot.Helmet, forest), "Клыкастый шлем", "Клыкастый шлем");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Mage, EquipmentSlot.Chest, forest), "Рунный нагрудник", "Рунный нагрудник");
+        AssertEqual(CraftingDefs.CampResourceFor(forest, 0).Id, "forest_wood", "CampResourceFor(0)");
+        AssertEqual(CraftingDefs.CampResourceFor(forest, 4).Id, "forest_resin", "CampResourceFor(4)");
+        AssertEqual(CraftingDefs.CampResourceFor(forest, -1), null, "CampResourceFor(-1) → null");
+        AssertEqual(CraftingDefs.CampResourceFor(forest, 5), null, "CampResourceFor(5) → null");
+        AssertEqual(CraftingDefs.CampResourceFor(null, 0), null, "CampResourceFor(null) → null");
+    }
+
+    private static void Crafting_Recipes()
+    {
+        AssertEqual(CraftingDefs.RareCount, 5, "RareCount == 5");
+        AssertEqual(CraftingDefs.Recipes.Length, 6, "6 рецептов");
+        int[][] expectedCosts =
+        {
+            new[] { 4, 0, 1, 0, 2 },
+            new[] { 3, 1, 0, 0, 2 },
+            new[] { 2, 4, 0, 0, 1 },
+            new[] { 2, 2, 1, 0, 0 },
+            new[] { 0, 3, 1, 2, 0 },
+            new[] { 0, 2, 1, 3, 0 },
+        };
+        var usedIndices = new HashSet<int>();
+        for (int s = 0; s < 6; s++)
+        {
+            var slot = (EquipmentSlot)s;
+            RecipeDef rec = CraftingDefs.Recipe(slot);
+            AssertNotNull(rec, $"{slot}: рецепт");
+            AssertTrue(ReferenceEquals(rec, CraftingDefs.Recipes[s]), $"{slot}: Recipe == Recipes[s]");
+            AssertEqual(rec.Slot, slot, $"{slot}: Slot");
+            AssertNotNull(rec.Cost, $"{slot}: Cost");
+            AssertEqual(rec.Cost.Length, 5, $"{slot}: Cost.Length == 5");
+            AssertTrue(rec.Cost.All(c => c >= 0), $"{slot}: все стоимости ≥ 0");
+            AssertTrue(rec.Cost.Sum() >= 5, $"{slot}: сумма ≥ 5");
+            AssertTrue(rec.Cost.Count(c => c > 0) >= 2, $"{slot}: минимум 2 разных материала");
+            AssertFalse(string.IsNullOrWhiteSpace(rec.BaseBonusRu), $"{slot}: BaseBonusRu");
+            AssertTrue(rec.Cost.SequenceEqual(expectedCosts[s]), $"{slot}: точная стоимость рецепта");
+            for (int i = 0; i < 5; i++)
+            {
+                if (rec.Cost[i] > 0) usedIndices.Add(i);
+            }
+            for (int a = 0; a < 5; a++)
+            {
+                var arch = (CaptainArchetype)a;
+                EquipmentEffect e = CraftingDefs.Effect(slot, arch);
+                AssertNotNull(e, $"{slot}/{arch}: эффект");
+                AssertEqual(e.Slot, slot, $"{slot}/{arch}: слот эффекта");
+                AssertFalse(string.IsNullOrWhiteSpace(e.TextRu), $"{slot}/{arch}: TextRu");
+                AssertFalse(string.IsNullOrWhiteSpace(e.NameRu), $"{slot}/{arch}: NameRu");
+            }
+        }
+        AssertEqual(usedIndices.Count, 5, "Суммарно задействованы все 5 индексов материалов");
+        var names = new HashSet<string>();
+        for (int s = 0; s < 6; s++)
+            for (int a = 0; a < 5; a++)
+                names.Add($"{CraftingDefs.Effect((EquipmentSlot)s, (CaptainArchetype)a).NameRu}");
+        AssertEqual(names.Count, 30, "Все 30 эффектов имеют своё имя");
+    }
+
+    private static void Crafting_WalletAndWardrobe()
+    {
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        RecipeDef weaponRecipe = CraftingDefs.Recipe(EquipmentSlot.Weapon);
+
+        // ResourceWallet.
+        var wtest = new ResourceWallet();
+        AssertEqual(wtest.Get("x"), 0, "Пустой кошелёк: Get == 0");
+        wtest.Add(null, 5);
+        wtest.Add("", 5);
+        wtest.Add("x", 0);
+        wtest.Add("x", -3);
+        AssertEqual(wtest.Get("x"), 0, "Некорректные Add игнорируются");
+        wtest.Add("x", 5);
+        AssertEqual(wtest.Get("x"), 5, "Add(x,5)");
+        AssertFalse(wtest.Spend("x", 6), "Spend больше остатка — false");
+        AssertEqual(wtest.Get("x"), 5, "Неудачный Spend не меняет счёт");
+        AssertFalse(wtest.Spend("x", 0), "Spend(0) — false");
+        AssertTrue(wtest.Spend("x", 2), "Spend(2) — true");
+        AssertEqual(wtest.Get("x"), 3, "Остаток 3");
+        ResourceWallet wclone = wtest.Clone();
+        wclone.Add("y", 4);
+        wclone.Spend("x", 1);
+        AssertEqual(wtest.Get("x"), 3, "Клон не влияет на оригинал (x)");
+        AssertEqual(wtest.Get("y"), 0, "Клон не влияет на оригинал (y)");
+        AssertEqual(wclone.Get("x"), 2, "Клон: x == 2");
+        AssertEqual(wclone.Get("y"), 4, "Клон: y == 4");
+        ResourceWalletSnapshot wsnap = wtest.ToSnapshot();
+        AssertEqual(wsnap.Counts.Count, 1, "Снапшот: только положительные");
+        AssertTrue(wsnap.Counts.Values.All(v => v > 0), "Снапшот: значения > 0");
+        ResourceWallet wfrom = ResourceWallet.FromSnapshot(wsnap);
+        AssertEqual(wfrom.Get("x"), 3, "FromSnapshot восстанавливает счёт");
+        AssertEqual(ResourceWallet.FromSnapshot(null).Counts.Count, 0, "FromSnapshot(null)");
+        wtest.Clear();
+        AssertEqual(wtest.Counts.Count, 0, "Clear очищает кошелёк");
+        AssertEqual(wtest.Get("x"), 0, "После Clear Get == 0");
+
+        // EquipmentState: базовые операции и снапшот.
+        var eqTest = EquipmentState.Empty();
+        AssertEqual(eqTest.WardrobeCount, 0, "Пустой гардероб");
+        AssertEqual(eqTest.OwnedMask.Length, 6, "OwnedMask.Length == 6");
+        AssertEqual(eqTest.Equipped.Length, 6, "Equipped.Length == 6");
+        AssertTrue(eqTest.Equipped.All(v => v == -1), "Equipped по умолчанию -1");
+        AssertFalse(eqTest.Equip(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Нельзя надеть вещь не из гардероба");
+        AssertFalse(eqTest.Owns(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Owns false на пустом");
+        AssertFalse(eqTest.Unequip(EquipmentSlot.Weapon), "Unequip на пустом — false");
+        AssertFalse(eqTest.Owns((EquipmentSlot)99, CaptainArchetype.Knight), "Owns: неверный слот");
+        AssertFalse(eqTest.Owns(EquipmentSlot.Weapon, (CaptainArchetype)99), "Owns: неверный архетип");
+        EquipmentState fromNull = EquipmentState.FromSnapshot(null);
+        AssertEqual(fromNull.WardrobeCount, 0, "FromSnapshot(null)");
+        var badSnap = new EquipmentSnapshot
+        {
+            OwnedMask = new[] { 0x7FFFFFFF, 1 },
+            Equipped = new[] { 99, 0, 2 },
+        };
+        EquipmentState fromBad = EquipmentState.FromSnapshot(badSnap);
+        AssertEqual(fromBad.OwnedMask[0], 31, "Мусорные биты обрезаны до 5 архетипов");
+        AssertEqual(fromBad.WardrobeCount, 6, "FromSnapshot: 5 бит слота 0 + 1 бит слота 1");
+        AssertEqual(fromBad.WardrobeCountForSlot(EquipmentSlot.Weapon), 5, "WardrobeCountForSlot(Weapon) == 5");
+        AssertEqual(fromBad.WardrobeCountForSlot((EquipmentSlot)5), 0, "WardrobeCountForSlot(5) == 0");
+        AssertEqual(fromBad.Equipped[0], -1, "Невалидный Equipped[0] → -1");
+        AssertEqual(fromBad.Equipped[1], 0, "Equipped[1] = 0 (бит есть)");
+        AssertEqual(fromBad.Equipped[2], -1, "Equipped без бита → -1");
+        EquipmentState eqRtSrc = EquipmentState.Empty();
+        eqRtSrc.AddToWardrobe(EquipmentSlot.Chest, CaptainArchetype.Mage, true);
+        EquipmentSnapshot eqSnap = eqRtSrc.ToSnapshot();
+        AssertEqual(eqSnap.OwnedMask.Length, 6, "EquipmentSnapshot.OwnedMask.Length");
+        AssertEqual(eqSnap.Equipped.Length, 6, "EquipmentSnapshot.Equipped.Length");
+        EquipmentState eqRt = EquipmentState.FromSnapshot(eqSnap);
+        AssertTrue(eqRt.Owns(EquipmentSlot.Chest, CaptainArchetype.Mage), "Roundtrip: Owns");
+        AssertTrue(eqRt.IsEquipped(EquipmentSlot.Chest, CaptainArchetype.Mage), "Roundtrip: IsEquipped");
+
+        // Сценарий крафта.
+        var wallet = new ResourceWallet();
+        var equipment = EquipmentState.Empty();
+        AssertFalse(CraftingRules.CanCraft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight, out string reason),
+            "Пустой кошелёк — крафт невозможен");
+        AssertFalse(string.IsNullOrWhiteSpace(reason), "Причина не пуста");
+        AssertTrue(reason.Contains("Не хватает"), "Причина про нехватку: " + reason);
+        AssertFalse(CraftingRules.Craft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Craft false на пустом");
+        AssertEqual(equipment.WardrobeCount, 0, "Гардероб не изменился");
+        AssertEqual(wallet.Counts.Count, 0, "Кошелёк не изменился");
+
+        // Ровно рецепт без редкого ресурса.
+        wallet.Add("forest_wood", 4);
+        wallet.Add("forest_resin", 2);
+        wallet.Add("forest_meat", 1);
+        AssertFalse(CraftingRules.CanCraft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight, out reason),
+            "Без редкого ресурса крафт невозможен");
+        AssertTrue(reason.Contains("редкий"), "Причина про редкий ресурс: " + reason);
+        AssertFalse(CraftingRules.Craft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Craft false без редкого");
+        AssertEqual(wallet.Get("forest_wood"), 4, "Ресурсы не списаны без редкого");
+        AssertEqual(wallet.Get("forest_resin"), 2, "Смола не списана без редкого");
+        AssertEqual(wallet.Get("forest_meat"), 1, "Мясо не списано без редкого");
+
+        // Добавляем редкий ресурс — крафт проходит.
+        wallet.Add("forest_steel", 1);
+        AssertTrue(CraftingRules.CanCraft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight, out reason),
+            "С редким ресурсом крафт доступен: " + reason);
+        AssertEqual(reason, "", "Причина успеха пуста");
+        AssertTrue(CraftingRules.Craft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Craft проходит");
+        AssertEqual(wallet.Get("forest_wood"), 0, "Дерево списано (4)");
+        AssertEqual(wallet.Get("forest_resin"), 0, "Смола списана (2)");
+        AssertEqual(wallet.Get("forest_meat"), 0, "Мясо списано (1)");
+        AssertEqual(wallet.Get("forest_steel"), 0, "Редкий ресурс списан (1)");
+        AssertTrue(equipment.Owns(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Owns(Weapon, Knight)");
+        AssertTrue(equipment.IsEquipped(EquipmentSlot.Weapon, CaptainArchetype.Knight), "IsEquipped(Weapon, Knight)");
+        AssertEqual(equipment.WardrobeCount, 1, "WardrobeCount == 1");
+
+        // Повторный крафт той же пары.
+        wallet.Add("forest_wood", 4);
+        wallet.Add("forest_resin", 2);
+        wallet.Add("forest_meat", 1);
+        wallet.Add("forest_steel", 1);
+        AssertFalse(CraftingRules.CanCraft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight, out reason),
+            "Повторный крафт пары невозможен");
+        AssertTrue(reason.Contains("уже есть"), "Причина «уже есть»: " + reason);
+        AssertFalse(CraftingRules.Craft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Повторный Craft false");
+        AssertEqual(wallet.Get("forest_wood"), 4, "Ресурсы не списаны при повторе (дерево)");
+        AssertEqual(wallet.Get("forest_steel"), 1, "Редкий ресурс не списан при повторе");
+        AssertEqual(equipment.WardrobeCount, 1, "Гардероб не вырос");
+
+        // Крафт второй вещи того же слота другим архетипом.
+        wallet.Add("forest_wood", 4);
+        wallet.Add("forest_resin", 2);
+        wallet.Add("forest_meat", 1);
+        wallet.Add("forest_blade", 1);
+        AssertTrue(CraftingRules.Craft(wallet, equipment, forest, EquipmentSlot.Weapon, CaptainArchetype.Duelist), "Craft Weapon+Duelist");
+        AssertTrue(equipment.Owns(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Owns(Weapon, Knight) остаётся");
+        AssertTrue(equipment.Owns(EquipmentSlot.Weapon, CaptainArchetype.Duelist), "Owns(Weapon, Duelist)");
+        AssertFalse(equipment.IsEquipped(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Knight больше не надет");
+        AssertTrue(equipment.IsEquipped(EquipmentSlot.Weapon, CaptainArchetype.Duelist), "Надет Duelist");
+        AssertEqual(equipment.WardrobeCount, 2, "WardrobeCount == 2");
+        AssertTrue(equipment.Equip(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Equip обратно Knight");
+        AssertTrue(equipment.IsEquipped(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Надет Knight");
+        AssertFalse(equipment.IsEquipped(EquipmentSlot.Weapon, CaptainArchetype.Duelist), "Duelist снят");
+        AssertTrue(equipment.Unequip(EquipmentSlot.Weapon), "Unequip(Weapon)");
+        AssertEqual(equipment.Equipped[(int)EquipmentSlot.Weapon], -1, "Оружие снято");
+        AssertNear(CraftingRules.ComputeBonuses(equipment, forest).MeleeDamageMult, 1.0, "После снятия бонус оружия исчез");
+
+        // Чужим редким ресурсом нельзя скрафтить Knight-вещь.
+        var wWrong = new ResourceWallet();
+        var eqWrong = EquipmentState.Empty();
+        wWrong.Add("forest_wood", 4);
+        wWrong.Add("forest_resin", 2);
+        wWrong.Add("forest_meat", 1);
+        wWrong.Add("forest_blade", 1);
+        AssertFalse(CraftingRules.CanCraft(wWrong, eqWrong, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight, out reason),
+            "Чужой редкий ресурс не подходит");
+        AssertTrue(reason.Contains("сталь"), "Причина про нужную сталь: " + reason);
+        AssertFalse(CraftingRules.Craft(wWrong, eqWrong, forest, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Craft с чужим редким — false");
+        AssertEqual(eqWrong.WardrobeCount, 0, "Гардероб пуст");
+        AssertEqual(wWrong.Get("forest_blade"), 1, "Чужой редкий ресурс не списан");
+
+        // Все 30 комбинаций.
+        var allW = new ResourceWallet();
+        var allEq = EquipmentState.Empty();
+        void GrantFor(EquipmentSlot slot, CaptainArchetype arch)
+        {
+            for (int i = 0; i < 5; i++)
+                allW.Add(forest.CampResources[i].Id, CraftingDefs.Recipe(slot).Cost[i]);
+            allW.Add(forest.RareResources[(int)arch].Id, 1);
+        }
+        foreach (EquipmentSlot slot in EquipmentSlots.All)
+        {
+            for (int a = 0; a < 5; a++)
+            {
+                var arch = (CaptainArchetype)a;
+                GrantFor(slot, arch);
+                AssertTrue(CraftingRules.Craft(allW, allEq, forest, slot, arch), $"Крафт {slot}/{arch}");
+                AssertTrue(allEq.IsEquipped(slot, arch), $"{slot}/{arch} надет после крафта");
+            }
+        }
+        AssertEqual(allEq.WardrobeCount, 30, "Все 30 вещей в гардеробе");
+        AssertEqual(allW.Counts.Count, 0, "Все выданные ресурсы потрачены");
+        foreach (EquipmentSlot slot in EquipmentSlots.All)
+        {
+            for (int a = 0; a < 5; a++)
+            {
+                var arch = (CaptainArchetype)a;
+                AssertFalse(CraftingRules.CanCraft(allW, allEq, forest, slot, arch, out string r31), $"31-й крафт {slot}/{arch} невозможен");
+                AssertTrue(r31.Contains("уже есть"), "Причина 31-го крафта: " + r31);
+                AssertFalse(CraftingRules.Craft(allW, allEq, forest, slot, arch), $"Craft {slot}/{arch} повторно — false");
+            }
+        }
+        AssertEqual(allEq.WardrobeCount, 30, "Гардероб по-прежнему 30");
+
+        // Clear / Empty.
+        allEq.Clear();
+        AssertEqual(allEq.WardrobeCount, 0, "Clear очищает гардероб");
+        AssertTrue(allEq.Equipped.All(v => v == -1), "Clear снимает всё");
+        AssertFalse(allEq.Owns(EquipmentSlot.Chest, CaptainArchetype.Mage), "После Clear Owns false");
+        AssertEqual(allEq.OwnedMask.Select(m => m).Sum(), 0, "After Clear маски нулевые");
+        var freshEq = EquipmentState.Empty();
+        AssertEqual(freshEq.WardrobeCount, 0, "Empty — пустой гардероб");
+        allW.Clear();
+        AssertEqual(allW.Counts.Count, 0, "Clear кошелька");
+
+        // CostText / RequirementText.
+        AssertEqual(CraftingRules.CostText(forest, EquipmentSlot.Weapon), "4 Дерево · 1 Мясо · 2 Смола", "CostText Weapon");
+        AssertEqual(CraftingRules.CostText(forest, EquipmentSlot.Cloak), "2 Шкуры · 1 Мясо · 3 Рыба", "CostText Cloak");
+        AssertFalse(string.IsNullOrWhiteSpace(CraftingRules.RequirementText(forest, EquipmentSlot.Weapon, CaptainArchetype.Knight)), "RequirementText не пуст");
+    }
+
+    private static void Crafting_BonusesAndBuild()
+    {
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+
+        // Пустая экипировка — нейтральные бонусы.
+        EquipmentBonuses empty = CraftingRules.ComputeBonuses(EquipmentState.Empty(), forest);
+        AssertNear(empty.MaxHealthMult, 1.0, "empty MaxHealthMult");
+        AssertNear(empty.MaxStaminaMult, 1.0, "empty MaxStaminaMult");
+        AssertNear(empty.FocusRegenMult, 1.0, "empty FocusRegenMult");
+        AssertNear(empty.AttackSpeedMult, 1.0, "empty AttackSpeedMult");
+        AssertNear(empty.MeleeDamageMult, 1.0, "empty MeleeDamageMult");
+        AssertNear(empty.SpellDamageMult, 1.0, "empty SpellDamageMult");
+        AssertNear(empty.MoveSpeedMult, 1.0, "empty MoveSpeedMult");
+        AssertNear(empty.DamageTakenMult, 1.0, "empty DamageTakenMult");
+        AssertNear(empty.DodgeCooldownMult, 1.0, "empty DodgeCooldownMult");
+        AssertNear(empty.StaggerPowerMult, 1.0, "empty StaggerPowerMult");
+        AssertNear(empty.AttackStaminaMult, 1.0, "empty AttackStaminaMult");
+        AssertNear(empty.DodgeStaminaMult, 1.0, "empty DodgeStaminaMult");
+        AssertNear(empty.BlockStaminaMult, 1.0, "empty BlockStaminaMult");
+        AssertNear(empty.HealingMult, 1.0, "empty HealingMult");
+        AssertNear(empty.CooldownMult, 1.0, "empty CooldownMult");
+        AssertNear(empty.StaminaRegenMult, 1.0, "empty StaminaRegenMult");
+        AssertNear(empty.PetDamageMult, 1.0, "empty PetDamageMult");
+        AssertNear(empty.FocusMaxFlat, 0.0, "empty FocusMaxFlat");
+        AssertNear(empty.MagicResistFlat, 0.0, "empty MagicResistFlat");
+        AssertNear(empty.GuardBreakBonus, 0.0, "empty GuardBreakBonus");
+        AssertNear(empty.ParryWindowBonus, 0.0, "empty ParryWindowBonus");
+        AssertNear(empty.PostDodgeDamageBonus, 0.0, "empty PostDodgeDamageBonus");
+        AssertNear(empty.LowHpDamageBonus, 0.0, "empty LowHpDamageBonus");
+        AssertNear(empty.SpellLifesteal, 0.0, "empty SpellLifesteal");
+        AssertNear(empty.LifeStealMelee, 0.0, "empty LifeStealMelee");
+        AssertNear(empty.KillHeal, 0.0, "empty KillHeal");
+        AssertNear(empty.HealthRegen, 0.0, "empty HealthRegen");
+        AssertNear(empty.InCombatRegen, 0.0, "empty InCombatRegen");
+        AssertEqual(StatBonusSum(empty), 0, "empty StatBonus == 0");
+
+        // Weapon+Knight и Weapon+Mage.
+        var eq = EquipmentState.Empty();
+        eq.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Knight);
+        EquipmentBonuses bKnight = CraftingRules.ComputeBonuses(eq, forest);
+        AssertNear(bKnight.MeleeDamageMult, 1.15, "Weapon base MeleeDamageMult");
+        AssertNear(bKnight.StaggerPowerMult, 1.2, "Weapon Knight StaggerPowerMult");
+        AssertEqual(StatBonusSum(bKnight), 0, "Weapon не даёт статов");
+        // Отличие от чистой базы слота — ровно одно поле (StaggerPowerMult).
+        var expectedKnight = BaseBonusFor(EquipmentSlot.Weapon);
+        expectedKnight.StaggerPowerMult *= 1.2;
+        AssertTrue(BonusesEqual(bKnight, expectedKnight), "Weapon Knight = база + ровно StaggerPowerMult");
+
+        eq.Clear();
+        eq.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Mage);
+        EquipmentBonuses bMage = CraftingRules.ComputeBonuses(eq, forest);
+        AssertNear(bMage.MeleeDamageMult, 1.15, "Weapon Mage: база MeleeDamageMult");
+        AssertNear(bMage.SpellDamageMult, 1.15, "Weapon Mage: SpellDamageMult");
+        AssertNear(bMage.StaggerPowerMult, 1.0, "Weapon Mage: без оглушения");
+
+        // Владеть, но не надеть — бонусов нет.
+        eq.Clear();
+        eq.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Knight, equip: false);
+        EquipmentBonuses bUnequipped = CraftingRules.ComputeBonuses(eq, forest);
+        AssertNear(bUnequipped.MeleeDamageMult, 1.0, "Снятое оружие не даёт базы");
+        AssertNear(bUnequipped.StaggerPowerMult, 1.0, "Снятое оружие не даёт эффекта");
+
+        // Все 30 комбинаций: эффект меняет базу; StatBonus только у Chest, ровно +1 в ожидаемый стат.
+        var chestStatByArch = new Dictionary<CaptainArchetype, StatType>
+        {
+            [CaptainArchetype.Knight] = StatType.Strength,
+            [CaptainArchetype.Duelist] = StatType.Agility,
+            [CaptainArchetype.Ranger] = StatType.Dexterity,
+            [CaptainArchetype.Mage] = StatType.Intellect,
+            [CaptainArchetype.Priest] = StatType.Wisdom,
+        };
+        foreach (EquipmentSlot slot in EquipmentSlots.All)
+        {
+            EquipmentBonuses baseOnly = BaseBonusFor(slot);
+            for (int a = 0; a < 5; a++)
+            {
+                var arch = (CaptainArchetype)a;
+                eq.Clear();
+                eq.AddToWardrobe(slot, arch);
+                EquipmentBonuses b = CraftingRules.ComputeBonuses(eq, forest);
+                AssertFalse(BonusesEqual(b, baseOnly), $"{slot}/{arch}: редкий эффект меняет бонусы относительно базы");
+                if (slot == EquipmentSlot.Chest)
+                {
+                    StatType expectedStat = chestStatByArch[arch];
+                    foreach (StatType st in StatInfo.Order)
+                    {
+                        int expected = st == expectedStat ? 1 : 0;
+                        AssertEqual(b.StatBonus[st], expected, $"Chest/{arch}: StatBonus[{st}]");
+                    }
+                    AssertEqual(StatBonusSum(b), 1, $"Chest/{arch}: ровно +1 стат");
+                }
+                else
+                {
+                    AssertEqual(StatBonusSum(b), 0, $"{slot}/{arch}: StatBonus нулевой вне Chest");
+                }
+            }
+        }
+
+        // Полный сет: Chest+Mage, Weapon+Knight, Helmet+Priest, Bracers+Duelist, Greaves+Ranger, Cloak+Mage.
+        var full = EquipmentState.Empty();
+        full.AddToWardrobe(EquipmentSlot.Chest, CaptainArchetype.Mage);
+        full.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Knight);
+        full.AddToWardrobe(EquipmentSlot.Helmet, CaptainArchetype.Priest);
+        full.AddToWardrobe(EquipmentSlot.Bracers, CaptainArchetype.Duelist);
+        full.AddToWardrobe(EquipmentSlot.Greaves, CaptainArchetype.Ranger);
+        full.AddToWardrobe(EquipmentSlot.Cloak, CaptainArchetype.Mage);
+        EquipmentBonuses bf = CraftingRules.ComputeBonuses(full, forest);
+        AssertNear(bf.MaxHealthMult, 1.10, "Сет: MaxHealthMult");
+        AssertNear(bf.MaxStaminaMult, 1.10, "Сет: MaxStaminaMult (только база наручей)");
+        AssertNear(bf.FocusMaxFlat, 10.0, "Сет: FocusMaxFlat");
+        AssertNear(bf.HealthRegen, 0.8, "Сет: HealthRegen (Helmet+Priest)");
+        AssertNear(bf.MoveSpeedMult, 1.04 * 1.06, "Сет: MoveSpeedMult");
+        AssertNear(bf.MagicResistFlat, 0.04, "Сет: MagicResistFlat (база плаща; в сете Cloak+Mage)");
+        AssertNear(bf.StaggerPowerMult, 1.2, "Сет: StaggerPowerMult (Weapon+Knight)");
+        AssertNear(bf.ParryWindowBonus, 0.08, "Сет: ParryWindowBonus (Bracers+Duelist)");
+        AssertNear(bf.PetDamageMult, 1.15, "Сет: PetDamageMult (Cloak+Mage)");
+        AssertNear(bf.MeleeDamageMult, 1.15, "Сет: MeleeDamageMult");
+        AssertEqual(bf.StatBonus[StatType.Intellect], 1, "Сет: +1 Intellect от нагрудника");
+        AssertEqual(StatBonusSum(bf), 1, "Сет: только один стат-бонус");
+        // Плащ жреца добавляет +5% сопротивления магии поверх базы +4%.
+        var cloakPriest = EquipmentState.Empty();
+        cloakPriest.AddToWardrobe(EquipmentSlot.Cloak, CaptainArchetype.Priest);
+        AssertNear(CraftingRules.ComputeBonuses(cloakPriest, forest).MagicResistFlat, 0.04 + 0.05, "Cloak+Priest: MagicResistFlat 0.09");
+
+        // ApplyBonuses напрямую.
+        var modsDirect = new Modifiers();
+        var statsDirect = StatBlock.Base();
+        CraftingRules.ApplyBonuses(CraftingRules.ComputeBonuses(full, forest), modsDirect, statsDirect);
+        AssertEqual(statsDirect[StatType.Intellect], 4, "ApplyBonuses: Intellect 3 + 1");
+        AssertNear(modsDirect.MaxHealthMult, 1.10, "ApplyBonuses: MaxHealthMult");
+        AssertNear(modsDirect.MeleeDamageMult, 1.15, "ApplyBonuses: MeleeDamageMult");
+        AssertNear(modsDirect.MoveSpeedMult, 1.04 * 1.06, "ApplyBonuses: MoveSpeedMult");
+        AssertNear(modsDirect.MagicResistFlat, 0.04, "ApplyBonuses: MagicResistFlat");
+        AssertNear(modsDirect.FocusMaxFlat, 10.0, "ApplyBonuses: FocusMaxFlat");
+        AssertNear(modsDirect.PetDamageMult, 1.15, "ApplyBonuses: PetDamageMult");
+
+        // ApplyToBuild: Chest+Mage.
+        TreeBuild b0 = PassiveTreeRules.Build(new PassiveTreeState());
+        int b0Int = b0.Stats[StatType.Intellect];
+        int b0End = b0.Stats[StatType.Endurance];
+        int b0Str = b0.Stats[StatType.Strength];
+        var eqChestMage = EquipmentState.Empty();
+        eqChestMage.AddToWardrobe(EquipmentSlot.Chest, CaptainArchetype.Mage);
+        TreeBuild b1 = CraftingRules.ApplyToBuild(b0, eqChestMage, forest);
+        AssertEqual(b0.Stats[StatType.Intellect], b0Int, "Исходный билд не мутирован");
+        AssertEqual(b1.Stats[StatType.Intellect], b0Int + 1, "b1: Intellect +1");
+        AssertTrue(b1.Derived.MaxHealth > b0.Derived.MaxHealth, "b1: MaxHealth вырос");
+        AssertEqual(b1.Derived.MaxHealth, (int)Math.Round((100 + 10 * b0End + 2 * b0Str) * 1.10), "b1: MaxHealth == база × 1.10");
+        AssertTrue(b1.Derived.SpellPower > b0.Derived.SpellPower, "b1: SpellPower вырос от +1 Intellect");
+        AssertNear(b1.Mods.MaxHealthMult, 1.10, "b1: Mods.MaxHealthMult");
+        AssertTrue(ReferenceEquals(b1.Effects, b0.Effects), "b1: Effects сохраняются");
+        AssertTrue(b1.Abilities.SequenceEqual(b0.Abilities), "b1: Abilities сохраняются");
+
+        // ApplyToBuild: Weapon+Knight — MeleeDamageMult в Mods, Derived.MeleeDamage не умножается.
+        var eqWK = EquipmentState.Empty();
+        eqWK.AddToWardrobe(EquipmentSlot.Weapon, CaptainArchetype.Knight);
+        TreeBuild b2 = CraftingRules.ApplyToBuild(b0, eqWK, forest);
+        AssertNear(b2.Mods.MeleeDamageMult, 1.15, "b2: Mods.MeleeDamageMult");
+        AssertNear(b2.Mods.StaggerPowerMult, 1.2, "b2: Mods.StaggerPowerMult");
+        AssertNear(b2.Derived.MeleeDamage, b0.Derived.MeleeDamage, "b2: Derived.MeleeDamage без множителя (он в PlayerController)");
+        AssertNear(b0.Mods.MeleeDamageMult, 1.0, "Повторный ApplyToBuild не портит исходный билд");
+        AssertNear(b0.Mods.StaggerPowerMult, 1.0, "Исходный StaggerPowerMult не изменён");
+    }
+
+    private static void Crafting_RegionScoping()
+    {
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        NemesisRegionDef swamp = NemesisDefs.Region("swamp");
+        var wallet = new ResourceWallet();
+        var eq = EquipmentState.Empty();
+        foreach (ResourceDef res in forest.CampResources) wallet.Add(res.Id, 10);
+        wallet.Add("forest_steel", 3);
+
+        AssertFalse(CraftingRules.CanCraft(wallet, eq, swamp, EquipmentSlot.Weapon, CaptainArchetype.Knight, out string reason),
+            "В болотах лесные ресурсы не засчитываются");
+        AssertTrue(reason.Contains("Не хватает"), "Причина про нехватку болотных: " + reason);
+        AssertTrue(reason.Contains(swamp.CampResources[0].NameRu), "В причине назван болотный ресурс: " + reason);
+        AssertFalse(CraftingRules.Craft(wallet, eq, swamp, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Крафт в болотах без болотных ресурсов — false");
+        AssertEqual(eq.WardrobeCount, 0, "Гардероб пуст");
+        foreach (ResourceDef res in forest.CampResources) AssertEqual(wallet.Get(res.Id), 10, $"Лесной ресурс {res.Id} не тронут");
+        AssertEqual(wallet.Get("forest_steel"), 3, "Лесная сталь не тронута");
+
+        // Выдаём болотные ресурсы по рецепту + болотный редкий.
+        RecipeDef weapon = CraftingDefs.Recipe(EquipmentSlot.Weapon);
+        for (int i = 0; i < 5; i++) wallet.Add(swamp.CampResources[i].Id, weapon.Cost[i]);
+        string swampRareId = swamp.RareResources[0].Id;
+        AssertTrue(swampRareId != forest.RareResources[0].Id, "Болотный редкий отличается от лесного");
+        wallet.Add(swampRareId, 1);
+
+        AssertTrue(CraftingRules.CanCraft(wallet, eq, swamp, EquipmentSlot.Weapon, CaptainArchetype.Knight, out reason),
+            "С болотными ресурсами крафт доступен: " + reason);
+        AssertTrue(CraftingRules.Craft(wallet, eq, swamp, EquipmentSlot.Weapon, CaptainArchetype.Knight), "Крафт в болотах проходит");
+        for (int i = 0; i < 5; i++) AssertEqual(wallet.Get(swamp.CampResources[i].Id), 0, $"Болотный ресурс {i} списан");
+        AssertEqual(wallet.Get(swampRareId), 0, "Болотный редкий списан");
+        foreach (ResourceDef res in forest.CampResources) AssertEqual(wallet.Get(res.Id), 10, $"Лесной ресурс {res.Id} остался нетронут");
+        AssertEqual(wallet.Get("forest_steel"), 3, "Лесная сталь осталась нетронута");
+        AssertTrue(eq.Owns(EquipmentSlot.Weapon, CaptainArchetype.Knight), "Вещь в гардеробе");
+        AssertEqual(CraftingDefs.ItemName(CaptainArchetype.Knight, EquipmentSlot.Weapon, swamp), "Топяной тесак", "Имя вещи по региону");
+        AssertTrue(CraftingRules.CostText(swamp, EquipmentSlot.Weapon).Contains(swamp.CampResources[0].NameRu), "CostText использует болотные названия");
     }
 }

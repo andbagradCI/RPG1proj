@@ -159,6 +159,29 @@ public partial class ScreenshotDirector : Node
         }
         // Ещё одна новость для панели «Что нового в лесу».
         world.LastNews.Add("Слухи: у «Сухого оврага» кто-то проводит обряд.");
+
+        // Ресурсы, гардероб и надетый сет для показа кузни и разноцветной экипировки на тролле.
+        NemesisRegionDef region = _game.CurrentRegion;
+        _game.Wallet.Clear();
+        _game.Equipment.Clear();
+        foreach (ResourceDef res in region.CampResources) _game.Wallet.Add(res.Id, 60);
+        foreach (RareResourceDef rareRes in region.RareResources) _game.Wallet.Add(rareRes.Id, 6);
+        (EquipmentSlot slot, CaptainArchetype arch)[] prep =
+        {
+            (EquipmentSlot.Weapon, CaptainArchetype.Knight), (EquipmentSlot.Weapon, CaptainArchetype.Ranger), (EquipmentSlot.Weapon, CaptainArchetype.Mage),
+            (EquipmentSlot.Helmet, CaptainArchetype.Duelist), (EquipmentSlot.Helmet, CaptainArchetype.Mage),
+            (EquipmentSlot.Chest, CaptainArchetype.Mage), (EquipmentSlot.Chest, CaptainArchetype.Knight), (EquipmentSlot.Chest, CaptainArchetype.Ranger),
+            (EquipmentSlot.Bracers, CaptainArchetype.Ranger), (EquipmentSlot.Bracers, CaptainArchetype.Duelist),
+            (EquipmentSlot.Greaves, CaptainArchetype.Priest), (EquipmentSlot.Greaves, CaptainArchetype.Knight),
+            (EquipmentSlot.Cloak, CaptainArchetype.Mage), (EquipmentSlot.Cloak, CaptainArchetype.Duelist), (EquipmentSlot.Cloak, CaptainArchetype.Priest),
+        };
+        foreach (var (slot, arch) in prep) _game.TryCraftItem(slot, arch);
+        _game.TryEquipItem(EquipmentSlot.Weapon, CaptainArchetype.Duelist);
+        _game.TryEquipItem(EquipmentSlot.Helmet, CaptainArchetype.Duelist);
+        _game.TryEquipItem(EquipmentSlot.Chest, CaptainArchetype.Knight);
+        _game.TryEquipItem(EquipmentSlot.Bracers, CaptainArchetype.Ranger);
+        _game.TryEquipItem(EquipmentSlot.Greaves, CaptainArchetype.Priest);
+        _game.TryEquipItem(EquipmentSlot.Cloak, CaptainArchetype.Mage);
     }
 
     private async void Run()
@@ -392,10 +415,20 @@ public partial class ScreenshotDirector : Node
             await Shot("09_map.png");
             _game.CloseMap();
 
-            // 13. Журнал капитанов в пещере: модели известных капитанов и тени неизвестных.
+            // 15. Кузня в пещере: слот «Шлем», выбран несозданный вариант (Стальной шлем), виден гардероб и ресурсы.
             await Frames(3);
             _game.EnterCave("Тролль вернулся в логово.");
             await Frames(4);
+            _game.OpenCraft();
+            _game.CraftScreen.DebugSelect(EquipmentSlot.Helmet, CaptainArchetype.Knight);
+            await Frames(6);
+            Input.WarpMouse(new Vector2(1050f, 520f));
+            await Frames(4);
+            await Shot("15_craft.png");
+            _game.CloseCraft();
+            await Frames(3);
+
+            // 13. Журнал капитанов в пещере: модели известных капитанов и тени неизвестных.
             _game.OpenJournal();
             _game.JournalScreen.DebugShowAll(true);
             _game.JournalScreen.DebugScrollRows(2);

@@ -40,6 +40,8 @@ public partial class Enemy : CharacterBody3D
     public bool InEventBattle { get; private set; }
     /// <summary>Последний смертельный удар нанёс игрок (для наград и памяти).</summary>
     public bool KilledByPlayer { get; private set; }
+    /// <summary>Капитан пустился в бегство после удара игрока (награды за держателя лагеря).</summary>
+    public bool EscapedByPlayer { get; private set; }
     private float _playerHostileTimer;
     private float _foeScanTimer;
     public bool IsHostileToPlayer => _playerHostileTimer > 0f;

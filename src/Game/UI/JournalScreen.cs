@@ -313,7 +313,7 @@ public partial class JournalScreen : Control
         Txt(font, new Vector2(Left, 46f), "ЖУРНАЛ КАПИТАНОВ", 25, Palette.Hex("#e9dfc8"));
         DrawLine(new Vector2(Left, 58f), new Vector2(Left + 240f, 58f), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
         int hidden = world.Captains.Values.Count(c => c.IsAlive && !c.Known && !c.IsHolder);
-        string summary = $"День {world.Day}   ·   Трофеи: {world.Trophies}   ·   Живых: {world.AliveCount}/{NemesisWorld.MaxRoster}   ·   Лагерей занято: {world.HolderCount}   ·   В тени: {hidden}";
+        string summary = $"День {world.Day}   ·   Живых: {world.AliveCount}/{NemesisWorld.MaxRoster}   ·   Лагерей занято: {world.HolderCount}   ·   В тени: {hidden}";
         Txt(font, new Vector2(Left + 300f, 44f), summary, 12, Palette.Hex("#a7b0c2"));
 
         Txt(font, new Vector2(Left, view.Y - 16f), "N / Esc — закрыть   ·   F — все слоты", 11, Palette.Hex("#6f7a8d"));

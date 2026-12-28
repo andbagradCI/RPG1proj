@@ -61,3 +61,6 @@ jobs:
 
       - name: Nemesis smoke (simulation, captains, retreat/escape)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-nemesis'
+
+      - name: Craft smoke (resources, wallet, wardrobe, equipment bonuses)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-craft'

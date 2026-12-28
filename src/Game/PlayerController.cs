@@ -67,6 +67,11 @@ public partial class PlayerController : CharacterBody3D
     private Node3D _model;
     private Node3D _armPivot;
     private MeshInstance3D _club;
+    private MeshInstance3D _clubHead;
+    private Node3D _equipRoot;
+    private Node3D _weaponEquipRoot;
+    private const string DefaultClubHex = "#7c5a3c";
+    private const string DefaultClubHeadHex = "#6d4e34";
 
     private float _yaw;
     private float _pitch = -0.22f;
@@ -143,6 +148,10 @@ public partial class PlayerController : CharacterBody3D
         _model = new Node3D();
         AddChild(_model);
         BuildModel();
+        _equipRoot = new Node3D { Name = "Equipment" };
+        _model.AddChild(_equipRoot);
+        _weaponEquipRoot = new Node3D { Name = "WeaponEquipment" };
+        _armPivot.AddChild(_weaponEquipRoot);
 
         _rig = new Node3D();
         _game.WorldRoot.AddChild(_rig);
@@ -178,11 +187,71 @@ public partial class PlayerController : CharacterBody3D
         _armPivot = new Node3D { Position = new Vector3(0.72f, 1.55f, -0.05f) };
         _model.AddChild(_armPivot);
         Palette.Capsule(0.17f, 0.75f, skinDark, new Vector3(0, -0.2f, 0), _armPivot);
-        _club = Palette.Box(new Vector3(0.28f, 0.28f, 1.45f), Palette.Hex("#7c5a3c"), new Vector3(0, -0.35f, -0.72f), false, _armPivot);
-        Palette.Sphere(0.22f, Palette.Hex("#6d4e34"), new Vector3(0, -0.35f, -1.42f), false, _armPivot);
+        _club = Palette.Box(new Vector3(0.28f, 0.28f, 1.45f), Palette.Hex(DefaultClubHex), new Vector3(0, -0.35f, -0.72f), false, _armPivot);
+        _clubHead = Palette.Sphere(0.22f, Palette.Hex(DefaultClubHeadHex), new Vector3(0, -0.35f, -1.42f), false, _armPivot);
         Palette.Box(new Vector3(0.36f, 0.1f, 0.3f), Palette.Hex("#9b7550"), new Vector3(0, -0.35f, -1.1f), false, _armPivot);
         // Вторая рука
         Palette.Capsule(0.16f, 0.7f, skinDark, new Vector3(-0.62f, 1.35f, -0.05f), _model);
+    }
+
+    /// <summary>Визуал надетой экипировки: детали на модели тролля, тонированные цветом редкого ресурса.</summary>
+    public void ApplyEquipmentVisuals(EquipmentState equipment, NemesisRegionDef region)
+    {
+        if (_equipRoot == null || _weaponEquipRoot == null) return;
+        foreach (Node n in _equipRoot.GetChildren()) n.QueueFree();
+        foreach (Node n in _weaponEquipRoot.GetChildren()) n.QueueFree();
+        if (_club != null) _club.MaterialOverride = Palette.Mat(Palette.Hex(DefaultClubHex));
+        if (_clubHead != null) _clubHead.MaterialOverride = Palette.Mat(Palette.Hex(DefaultClubHeadHex));
+        if (equipment == null || region == null) return;
+
+        for (int s = 0; s < EquipmentSlots.Count; s++)
+        {
+            EquipmentSlot slot = (EquipmentSlot)s;
+            int a = s < equipment.Equipped.Length ? equipment.Equipped[s] : -1;
+            if (a < 0 || a >= CraftingDefs.RareCount) continue;
+            CaptainArchetype arch = (CaptainArchetype)a;
+            if (!equipment.Owns(slot, arch)) continue;
+            RareResourceDef rare = CraftingDefs.RareForArchetype(region, arch);
+            if (rare == null) continue;
+            Color col = Palette.Hex(rare.ColorHex);
+            Color accent = col.Lightened(0.15f);
+            Color dark = col.Darkened(0.3f);
+            switch (slot)
+            {
+                case EquipmentSlot.Weapon:
+                    if (_club != null) _club.MaterialOverride = Palette.Mat(dark);
+                    if (_clubHead != null) _clubHead.MaterialOverride = Palette.Mat(col);
+                    Palette.Box(new Vector3(0.36f, 0.34f, 0.16f), accent, new Vector3(0, -0.35f, -1.02f), false, _weaponEquipRoot);
+                    Palette.Box(new Vector3(0.34f, 0.34f, 0.1f), accent, new Vector3(0, -0.35f, -0.34f), false, _weaponEquipRoot);
+                    break;
+                case EquipmentSlot.Helmet:
+                    Palette.Cylinder(0.27f, 0.36f, 0.24f, col, new Vector3(0, 2.33f, -0.04f), 10, false, _equipRoot);
+                    Palette.Box(new Vector3(0.07f, 0.17f, 0.36f), accent, new Vector3(0, 2.48f, -0.02f), false, _equipRoot);
+                    Palette.Box(new Vector3(0.5f, 0.06f, 0.08f), accent, new Vector3(0, 2.25f, -0.36f), false, _equipRoot);
+                    break;
+                case EquipmentSlot.Chest:
+                    Palette.Box(new Vector3(0.9f, 0.66f, 0.16f), col, new Vector3(0, 1.42f, -0.52f), false, _equipRoot);
+                    Palette.Box(new Vector3(1.0f, 0.11f, 0.86f), accent, new Vector3(0, 1.06f, 0f), false, _equipRoot);
+                    Palette.Sphere(0.2f, col, new Vector3(-0.64f, 1.7f, 0f), false, _equipRoot);
+                    Palette.Sphere(0.2f, col, new Vector3(0.64f, 1.7f, 0f), false, _equipRoot);
+                    break;
+                case EquipmentSlot.Bracers:
+                    Palette.Cylinder(0.2f, 0.23f, 0.22f, col, new Vector3(0.72f, 1.26f, -0.07f), 8, false, _equipRoot);
+                    Palette.Cylinder(0.19f, 0.22f, 0.22f, col, new Vector3(-0.62f, 1.3f, -0.05f), 8, false, _equipRoot);
+                    Palette.Cylinder(0.21f, 0.24f, 0.05f, accent, new Vector3(0.72f, 1.33f, -0.07f), 8, false, _equipRoot);
+                    break;
+                case EquipmentSlot.Greaves:
+                    Palette.Cylinder(0.27f, 0.29f, 0.36f, col, new Vector3(-0.28f, 0.34f, 0f), 8, false, _equipRoot);
+                    Palette.Cylinder(0.27f, 0.29f, 0.36f, col, new Vector3(0.28f, 0.34f, 0f), 8, false, _equipRoot);
+                    Palette.Box(new Vector3(0.2f, 0.08f, 0.1f), accent, new Vector3(-0.28f, 0.56f, -0.22f), false, _equipRoot);
+                    Palette.Box(new Vector3(0.2f, 0.08f, 0.1f), accent, new Vector3(0.28f, 0.56f, -0.22f), false, _equipRoot);
+                    break;
+                case EquipmentSlot.Cloak:
+                    Palette.Box(new Vector3(0.76f, 1.05f, 0.08f), col.Darkened(0.12f), new Vector3(0, 1.3f, 0.6f), false, _equipRoot);
+                    Palette.Box(new Vector3(0.94f, 0.12f, 0.3f), accent, new Vector3(0, 1.82f, 0.44f), false, _equipRoot);
+                    break;
+            }
+        }
     }
 
     public override void _Input(InputEvent @event)

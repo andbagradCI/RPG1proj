@@ -109,7 +109,7 @@ public partial class Hud : Control
         if (world == null) return;
         float x = 24f;
         float y = size.Y - 22f;
-        Text(font, new Vector2(x, y), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 11, new Color(0.82f, 0.85f, 0.9f, 0.75f));
+        Text(font, new Vector2(x, y), $"День {world.Day}", 11, new Color(0.82f, 0.85f, 0.9f, 0.75f));
         var known = world.GetKnownActiveEvents().ToList();
         if (known.Count == 0) return;
         float ry = y - 18f;

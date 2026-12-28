@@ -31,6 +31,10 @@ public partial class GameRoot : Node
     public TreeBuild Build { get; private set; }
     public NemesisWorld Nemesis { get; private set; }
     public List<Enemy> Enemies { get; private set; } = new();
+    /// <summary>Ресурсы лагерей и редкие ресурсы капитанов.</summary>
+    public ResourceWallet Wallet { get; private set; } = new();
+    /// <summary>Гардероб и надетая экипировка (максимум 1 вещь на пару слот+архетип).</summary>
+    public EquipmentState Equipment { get; private set; } = EquipmentState.Empty();
 
     public PlayerController Player { get; private set; }
     public Node3D WorldRoot { get; private set; }
@@ -38,6 +42,7 @@ public partial class GameRoot : Node
     public Hud Hud { get; private set; }
     public TreeScreen TreeScreen { get; private set; }
     public JournalScreen JournalScreen { get; private set; }
+    public CraftScreen CraftScreen { get; private set; }
     public CaveMenu CaveMenu { get; private set; }
     public MapScreen MapScreen { get; private set; }
     public GameScreen Screen { get; private set; } = GameScreen.Cave;
@@ -47,7 +52,10 @@ public partial class GameRoot : Node
     public bool IsForestPlaying => Screen == GameScreen.Forest && Player != null;
     public bool IsTreeOpen => TreeScreen != null && TreeScreen.Visible;
     public bool IsJournalOpen => JournalScreen != null && JournalScreen.Visible;
+    public bool IsCraftOpen => CraftScreen != null && CraftScreen.Visible;
     public bool IsMapOpen => MapScreen != null && MapScreen.Visible;
+    /// <summary>Определения текущего региона (ресурсы, рецепты, редкие материалы).</summary>
+    public NemesisRegionDef CurrentRegion => NemesisDefs.Region(Nemesis != null ? Nemesis.RegionId : "forest");
     public bool IsDialogueOpen => _dialogueScene != null;
     public DialogueScene ActiveDialogue => _dialogueScene;
     public int DialogueHover { get; set; } = -1;
@@ -60,6 +68,10 @@ public partial class GameRoot : Node
     private bool _nemesisSmokeDone;
     private bool _nemesisSmokeOk = true;
     private string _nemesisSmokeFail = "";
+    private bool _smokeCraft;
+    private bool _craftSmokeDone;
+    private bool _craftSmokeOk = true;
+    private string _craftSmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -68,7 +80,7 @@ public partial class GameRoot : Node
     private CanvasLayer _uiLayer;
     private CaveScene _caveScene;
     private ForestWorld _forestWorld;
-    private bool _prevEsc, _prevF, _prevM;
+    private bool _prevEsc, _prevF, _prevM, _prevK;
     private float _deathTimer = -1f;
     private int _nextEnemySeed = 1;
     private readonly HashSet<int> _deadSpawnKeys = new();
@@ -92,8 +104,9 @@ public partial class GameRoot : Node
             if (a == "--screenshots") ScreenshotMode = true;
             if (a == "--smoke-forest") _smokeForest = true;
             if (a == "--smoke-nemesis") _smokeNemesis = true;
+            if (a == "--smoke-craft") _smokeCraft = true;
         }
-        if (_smokeForest || _smokeNemesis) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis || _smokeCraft) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -117,6 +130,10 @@ public partial class GameRoot : Node
         JournalScreen = new JournalScreen();
         JournalScreen.Setup(this);
         _uiLayer.AddChild(JournalScreen);
+
+        CraftScreen = new CraftScreen();
+        CraftScreen.Setup(this);
+        _uiLayer.AddChild(CraftScreen);
 
         Nemesis = NemesisWorld.CreateNew(FixedSeed);
         RecomputeBuild();
@@ -146,6 +163,10 @@ public partial class GameRoot : Node
         if (_smokeNemesis)
         {
             CallDeferred(nameof(RunNemesisSmoke));
+        }
+        if (_smokeCraft)
+        {
+            CallDeferred(nameof(RunCraftSmoke));
         }
     }
 
@@ -180,7 +201,7 @@ public partial class GameRoot : Node
             string camp = holder.CampId;
             w.OnCaptainKilled(holder.Id, "съеден живьём", "devour", new List<string> { "devour" });
             Check(holder.Status == CaptainStatus.Dead, "holder dead");
-            Check(w.Trophies >= 1, "trophies granted");
+            Check(CaptainRules.CampRewardFor(1) == 3 && CaptainRules.CampRewardFor(2) == 4 && CaptainRules.CampRewardFor(3) == 5, "camp reward by rank");
             w.AdvanceDay();
             Check(w.HolderOf(camp) != null || w.GetActiveEvents().Any(e => e.CampId == camp && e.Type == NemesisEventType.ContestCamp), "camp contested or refilled");
             for (int d = 0; d < 6; d++) w.AdvanceDay();
@@ -199,7 +220,7 @@ public partial class GameRoot : Node
             // 2c. Сериализация.
             string json = JsonSerializer.Serialize(w2.ToSnapshot());
             NemesisWorld w3 = NemesisWorld.FromSnapshot(JsonSerializer.Deserialize<NemesisSnapshot>(json));
-            Check(w3.Day == w2.Day && w3.Captains.Count == w2.Captains.Count && w3.Trophies == w2.Trophies, "snapshot roundtrip");
+            Check(w3.Day == w2.Day && w3.Captains.Count == w2.Captains.Count, "snapshot roundtrip");
             w3.AdvanceDay();
             w2.AdvanceDay();
             Check(w3.Day == w2.Day && w3.Rng.State == w2.Rng.State, "deterministic after roundtrip");
@@ -247,10 +268,16 @@ public partial class GameRoot : Node
             {
                 int id = capEnemy.Captain.Id;
                 int xpBefore = Progress.Xp;
+                RareResourceDef rare = CraftingDefs.RareForArchetype(CurrentRegion, capEnemy.Captain.Archetype);
+                ResourceDef campRes = CurrentRegion.CampResources.FirstOrDefault(r => r.CampId == capEnemy.Captain.CampId);
+                int rareBefore = rare != null ? Wallet.Get(rare.Id) : 0;
+                int campBefore = campRes != null ? Wallet.Get(campRes.Id) : 0;
+                int expectedCamp = CaptainRules.CampRewardFor(capEnemy.Captain.Rank);
                 capEnemy.ReceiveUnblockableDamage(999999, 0f, false, "devour");
                 Check(Nemesis.Captains[id].Status == CaptainStatus.Dead, "captain died in combat");
                 Check(Progress.Xp > xpBefore, "xp granted for captain");
-                Check(Nemesis.Trophies >= 1, "trophies after kill");
+                Check(rare == null || Wallet.Get(rare.Id) == rareBefore + 1 || capEnemy.Captain.HasTrait(TraitType.Greedy), "rare resource after kill");
+                Check(campRes != null && Wallet.Get(campRes.Id) == campBefore + expectedCamp, "camp resource after holder kill");
             }
 
             // 3c. Побег капитана: летальный удар → отступление → побег → изменения → сцена прощания.
@@ -347,7 +374,7 @@ public partial class GameRoot : Node
                         }
                     }
                 }
-                GD.Print($"[smoke] battle: {battle.TypeRu} ({Nemesis.EventPlaceName(battle)}) -> {battle.Outcome}; fight={fightTime:0.0}s game, player xp={Progress.Xp}, trophies={Nemesis.Trophies}");
+                GD.Print($"[smoke] battle: {battle.TypeRu} ({Nemesis.EventPlaceName(battle)}) -> {battle.Outcome}; fight={fightTime:0.0}s game, player xp={Progress.Xp}, wallet={Wallet.Counts.Values.Sum()}");
                 Check(anyDamage, "fighters dealt damage to each other");
                 Check(battle.ResolvedDay == Nemesis.Day, "resolved by combat, not by expiry");
                 Check(battle.Outcome.Contains("побежда") || battle.Outcome.Contains("победил"), "battle outcome has winner: " + battle.Outcome);
@@ -383,6 +410,133 @@ public partial class GameRoot : Node
         }
     }
 
+    // ===== Smoke-прогон ресурсов и крафта (headless, без сохранения) =====
+
+    private void RunCraftSmoke()
+    {
+        bool ok = true;
+        string fail = "";
+        void Check(bool cond, string what)
+        {
+            if (!cond) { ok = false; fail += what + "; "; }
+        }
+        try
+        {
+            NemesisRegionDef region = CurrentRegion;
+            Check(region.CampResources.Length == 5 && region.RareResources.Length == 5, "forest resource defs");
+
+            // Чистый старт.
+            Wallet.Clear();
+            Equipment.Clear();
+            RecomputeBuild();
+            int baseInt = Build.Stats[StatType.Intellect];
+            int baseStr = Build.Stats[StatType.Strength];
+            int baseHp = Build.Derived.MaxHealth;
+            double baseSpeed = Build.Mods.MoveSpeedMult;
+
+            // Без ресурсов сковать нельзя.
+            Check(!TryCraftItem(EquipmentSlot.Chest, CaptainArchetype.Mage), "cannot craft without resources");
+            Check(Equipment.WardrobeCount == 0, "wardrobe stays empty");
+
+            // Ресурсы и нагрудник с осколком руны (+1 Интеллект, +10% HP).
+            foreach (ResourceDef res in region.CampResources) Wallet.Add(res.Id, 100);
+            foreach (RareResourceDef rareRes in region.RareResources) Wallet.Add(rareRes.Id, 10);
+            int hidesBefore = Wallet.Get(region.CampResources[1].Id);
+            int runeBefore = Wallet.Get(region.RareResources[(int)CaptainArchetype.Mage].Id);
+            Check(TryCraftItem(EquipmentSlot.Chest, CaptainArchetype.Mage), "craft chest+rune");
+            Check(Equipment.Owns(EquipmentSlot.Chest, CaptainArchetype.Mage) && Equipment.IsEquipped(EquipmentSlot.Chest, CaptainArchetype.Mage), "chest equipped");
+            Check(Wallet.Get(region.CampResources[1].Id) == hidesBefore - 4, "hides spent");
+            Check(Wallet.Get(region.RareResources[(int)CaptainArchetype.Mage].Id) == runeBefore - 1, "rare spent");
+            Check(Build.Stats[StatType.Intellect] == baseInt + 1, "chest+rune adds +1 Intellect");
+            Check(Build.Derived.MaxHealth > baseHp, "max hp grows from chest");
+            Check(!TryCraftItem(EquipmentSlot.Chest, CaptainArchetype.Mage), "duplicate wardrobe item blocked");
+
+            // Оружие со сталью: +15% ближнего урона (база) и +20% силы оглушения.
+            Check(TryCraftItem(EquipmentSlot.Weapon, CaptainArchetype.Knight), "craft weapon+steel");
+            Check(Math.Abs(Build.Mods.MeleeDamageMult - 1.15) < 1e-6, "weapon base melee mult");
+            Check(Math.Abs(Build.Mods.StaggerPowerMult - 1.2) < 1e-6, "weapon steel stagger mult");
+            Check(Math.Abs(Build.Mods.MoveSpeedMult - baseSpeed) < 1e-9, "no move speed without greaves");
+
+            // Поножи с клыком: база +4% и +6% скорости перемещения.
+            Check(TryCraftItem(EquipmentSlot.Greaves, CaptainArchetype.Ranger), "craft greaves+fang");
+            Check(Math.Abs(Build.Mods.MoveSpeedMult - baseSpeed * 1.04 * 1.06) < 1e-6, "greaves move speed mults");
+
+            // Гардероб: все 30 вещей (по 1 на пару слот+архетип), 31-я невозможна.
+            foreach (EquipmentSlot slot in EquipmentSlots.All)
+            {
+                foreach (CaptainArchetype arch in Enum.GetValues<CaptainArchetype>())
+                {
+                    if (!Equipment.Owns(slot, arch)) Check(TryCraftItem(slot, arch), $"craft {slot}/{arch}");
+                }
+            }
+            Check(Equipment.WardrobeCount == 30, "wardrobe holds 30 items");
+            Check(!TryCraftItem(EquipmentSlot.Weapon, CaptainArchetype.Knight), "no 31st item");
+
+            // Смена надетого нагрудника меняет стат: Руна → Сталь (Интеллект −1, Сила +1), снятие убирает стат.
+            Check(TryEquipItem(EquipmentSlot.Chest, CaptainArchetype.Knight), "equip chest+steel");
+            Check(Build.Stats[StatType.Intellect] == baseInt && Build.Stats[StatType.Strength] == baseStr + 1, "chest stat switches to Strength");
+            Check(TryUnequipItem(EquipmentSlot.Chest), "unequip chest");
+            Check(Build.Stats[StatType.Strength] == baseStr && Build.Stats[StatType.Intellect] == baseInt, "unequip removes stat");
+
+            // Снапшот кошелька и гардероба.
+            string walletJson = JsonSerializer.Serialize(Wallet.ToSnapshot());
+            ResourceWallet walletCopy = ResourceWallet.FromSnapshot(JsonSerializer.Deserialize<ResourceWalletSnapshot>(walletJson));
+            Check(walletCopy.Counts.Count == Wallet.Counts.Count && walletCopy.Get(region.RareResources[0].Id) == Wallet.Get(region.RareResources[0].Id), "wallet snapshot");
+            string eqJson = JsonSerializer.Serialize(Equipment.ToSnapshot());
+            EquipmentState eqCopy = EquipmentState.FromSnapshot(JsonSerializer.Deserialize<EquipmentSnapshot>(eqJson));
+            Check(eqCopy.WardrobeCount == Equipment.WardrobeCount && eqCopy.Owns(EquipmentSlot.Chest, CaptainArchetype.Knight) && !eqCopy.IsEquipped(EquipmentSlot.Chest, CaptainArchetype.Knight), "equipment snapshot");
+
+            // Живой лес: убийство держателя игроком даёт редкий ресурс и ресурс лагеря; чужая победа — нет.
+            Wallet.Clear();
+            Equipment.Clear();
+            RecomputeBuild();
+            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            _deadSpawnKeys.Clear();
+            _talkedCaptains.Clear();
+            _spawnDay = 0;
+            EnterForest();
+            Enemy holderEnemy = Enemies.FirstOrDefault(e => e != null && e.IsCaptain && e.Captain.IsHolder && !e.Dormant);
+            Check(holderEnemy != null, "holder spawned");
+            if (holderEnemy != null)
+            {
+                CaptainState hc = holderEnemy.Captain;
+                RareResourceDef rare = CraftingDefs.RareForArchetype(region, hc.Archetype);
+                ResourceDef campRes = region.CampResources.FirstOrDefault(r => r.CampId == hc.CampId);
+                int expectedRare = CaptainRules.RareDropFor(hc);
+                int expectedCamp = CaptainRules.CampRewardFor(hc.Rank);
+                int rareBefore = rare != null ? Wallet.Get(rare.Id) : 0;
+                int campBefore = campRes != null ? Wallet.Get(campRes.Id) : 0;
+                holderEnemy.ReceiveUnblockableDamage(999999, 0f, false, "devour");
+                Check(rare != null && Wallet.Get(rare.Id) == rareBefore + expectedRare, "rare drop on player kill");
+                Check(campRes != null && Wallet.Get(campRes.Id) == campBefore + expectedCamp, "camp resource for holder kill");
+                Check(campRes != null && Wallet.Get(campRes.Id) == 3, "rank-1 holder gives 3 camp resource");
+                Check(RareDropName(rare), "rare resource has name");
+            }
+            Enemy rivalEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder && !e.Dormant);
+            Check(rivalEnemy != null, "second holder spawned");
+            if (rivalEnemy != null)
+            {
+                int totalBefore = Wallet.Counts.Values.Sum();
+                rivalEnemy.ReceiveFoeProjectile(999999, "melee");
+                Check(!rivalEnemy.IsAlive || !rivalEnemy.KilledByPlayer, "rival kill is not by player");
+                Check(Wallet.Counts.Values.Sum() == totalBefore, "no rewards for rival kill");
+            }
+            CloseDialogue();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        catch (Exception ex)
+        {
+            ok = false;
+            fail += "exception: " + ex.Message + " @ " + ex.StackTrace?.Split('\n').FirstOrDefault();
+        }
+        _craftSmokeOk = ok;
+        _craftSmokeFail = fail;
+        _craftSmokeDone = true;
+    }
+
+    private static bool RareDropName(RareResourceDef rare) => rare != null && !string.IsNullOrEmpty(rare.NameRu);
+
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
@@ -393,6 +547,16 @@ public partial class GameRoot : Node
                 _nemesisSmokeDone = false;
                 GD.Print($"[smoke] nemesis ok={_nemesisSmokeOk}{(_nemesisSmokeOk ? "" : " fail=" + _nemesisSmokeFail)}");
                 GetTree().Quit(_nemesisSmokeOk ? 0 : 1);
+            }
+            return;
+        }
+        if (_smokeCraft)
+        {
+            if (_craftSmokeDone)
+            {
+                _craftSmokeDone = false;
+                GD.Print($"[smoke] craft ok={_craftSmokeOk}{(_craftSmokeOk ? "" : " fail=" + _craftSmokeFail)}");
+                GetTree().Quit(_craftSmokeOk ? 0 : 1);
             }
             return;
         }
@@ -447,15 +611,18 @@ public partial class GameRoot : Node
         bool f = Input.IsKeyPressed(Key.F);
         bool m = Input.IsKeyPressed(Key.M);
         bool n = Input.IsKeyPressed(Key.N);
+        bool k = Input.IsKeyPressed(Key.K);
         bool escPressed = esc && !_prevEsc;
         bool fPressed = f && !_prevF;
         bool mPressed = m && !_prevM;
         bool nPressed = n && !_prevN;
+        bool kPressed = k && !_prevK;
         bool tPressed = Input.IsKeyPressed(Key.T);
         _prevEsc = esc;
         _prevF = f;
         _prevM = m;
         _prevN = n;
+        _prevK = k;
 
         // Диалог Nemesis (пауза боя): выбор действием 1/2/3, Esc — уйти/закрыть.
         if (IsDialogueOpen)
@@ -518,6 +685,10 @@ public partial class GameRoot : Node
         {
             if (escPressed || nPressed) CloseJournal();
         }
+        else if (IsCraftOpen)
+        {
+            if (escPressed || kPressed) CloseCraft();
+        }
     }
 
     private string _pendingDeathNote = "";
@@ -548,6 +719,8 @@ public partial class GameRoot : Node
     {
         Progress.Reset();
         Tree.Respec();
+        Wallet.Clear();
+        Equipment.Clear();
         Nemesis = NemesisWorld.CreateNew(NextSeed());
         ResetForestAfterRest();
         RecomputeBuild();
@@ -723,7 +896,49 @@ public partial class GameRoot : Node
     public void RecomputeBuild()
     {
         Tree.SetTotalPoints(Progress.TotalPoints);
-        Build = PassiveTreeRules.Build(Tree);
+        TreeBuild treeBuild = PassiveTreeRules.Build(Tree);
+        Build = CraftingRules.ApplyToBuild(treeBuild, Equipment, CurrentRegion);
+    }
+
+    // ===== Кузня и экипировка =====
+
+    public bool TryCraftItem(EquipmentSlot slot, CaptainArchetype arch)
+    {
+        if (!CraftingRules.Craft(Wallet, Equipment, CurrentRegion, slot, arch)) return false;
+        RecomputeBuild();
+        SaveProgress();
+        if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
+        return true;
+    }
+
+    public bool TryEquipItem(EquipmentSlot slot, CaptainArchetype arch)
+    {
+        if (!Equipment.Equip(slot, arch)) return false;
+        RecomputeBuild();
+        SaveProgress();
+        if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
+        return true;
+    }
+
+    public bool TryUnequipItem(EquipmentSlot slot)
+    {
+        if (!Equipment.Unequip(slot)) return false;
+        RecomputeBuild();
+        SaveProgress();
+        if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
+        return true;
+    }
+
+    /// <summary>Начисляет ресурс лагеря за победу над его держателем (n = 3/4/5 по рангу держателя).</summary>
+    private void AwardCampResource(string campId, int rank)
+    {
+        if (string.IsNullOrEmpty(campId)) return;
+        NemesisRegionDef region = CurrentRegion;
+        ResourceDef res = region.CampResources.FirstOrDefault(r => r.CampId == campId);
+        if (res == null) return;
+        int amount = CaptainRules.CampRewardFor(rank);
+        Wallet.Add(res.Id, amount);
+        Hud.PushMessage($"+{amount} {res.NameRu} ({res.CampNameRu})", Palette.Hex(res.ColorHex), 2.8f);
     }
 
     public bool TryAllocateNode(string id)
@@ -766,6 +981,8 @@ public partial class GameRoot : Node
             {
                 cfg.SetValue("nemesis", "json", JsonSerializer.Serialize(Nemesis.ToSnapshot()));
             }
+            cfg.SetValue("resources", "json", JsonSerializer.Serialize(Wallet.ToSnapshot()));
+            cfg.SetValue("equipment", "json", JsonSerializer.Serialize(Equipment.ToSnapshot()));
             cfg.Save(SavePath);
         }
         catch (Exception ex)
@@ -800,6 +1017,26 @@ public partial class GameRoot : Node
             {
                 NemesisSnapshot snap = JsonSerializer.Deserialize<NemesisSnapshot>(json);
                 if (snap != null) Nemesis = NemesisWorld.FromSnapshot(snap);
+            }
+            string resJson = (string)cfg.GetValue("resources", "json", "");
+            if (!string.IsNullOrEmpty(resJson))
+            {
+                ResourceWalletSnapshot resSnap = JsonSerializer.Deserialize<ResourceWalletSnapshot>(resJson);
+                Wallet = ResourceWallet.FromSnapshot(resSnap);
+            }
+            else
+            {
+                Wallet.Clear();
+            }
+            string eqJson = (string)cfg.GetValue("equipment", "json", "");
+            if (!string.IsNullOrEmpty(eqJson))
+            {
+                EquipmentSnapshot eqSnap = JsonSerializer.Deserialize<EquipmentSnapshot>(eqJson);
+                Equipment = EquipmentState.FromSnapshot(eqSnap);
+            }
+            else
+            {
+                Equipment.Clear();
             }
         }
         catch (Exception ex)
@@ -847,6 +1084,7 @@ public partial class GameRoot : Node
         Hud.Visible = false;
         TreeScreen.Close();
         JournalScreen.Close();
+        CraftScreen.Close();
         MapScreen.Close();
         CaveMenu.Visible = true;
         CaveMenu.Note = note;
@@ -870,6 +1108,7 @@ public partial class GameRoot : Node
         Player = new PlayerController();
         Player.Setup(this, Build.Derived, Build.Abilities, new Vector3(ForestLayout.SpawnX, 0.15f, ForestLayout.SpawnZ));
         WorldRoot.AddChild(Player);
+        Player.ApplyEquipmentVisuals(Equipment, CurrentRegion);
         ActiveCamera = Player.Camera;
 
         SpawnForestEnemies();
@@ -879,6 +1118,7 @@ public partial class GameRoot : Node
         CaveMenu.Visible = false;
         TreeScreen.Close();
         JournalScreen.Close();
+        CraftScreen.Close();
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage("Лес людей. Изгоните их!", Palette.Hex("#ffd98a"), 3.0f);
@@ -1203,6 +1443,24 @@ public partial class GameRoot : Node
         }
     }
 
+    public void OpenCraft()
+    {
+        if (Screen != GameScreen.Cave) return;
+        CaveMenu.Visible = false;
+        CraftScreen.Open();
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    public void CloseCraft()
+    {
+        CraftScreen.Close();
+        if (Screen == GameScreen.Cave)
+        {
+            CaveMenu.Visible = true;
+            CaveMenu.QueueRedraw();
+        }
+    }
+
     public void OpenMap()
     {
         if (Screen != GameScreen.Forest || Player == null || Player.State == PlayerState.Dead) return;
@@ -1264,16 +1522,28 @@ public partial class GameRoot : Node
         if (cap == null) return;
         bool byPlayer = enemy.KilledByPlayer;
         int eventId = enemy.EventId;
+        // Фиксируем титул держателя лагеря до того, как мир обработает смерть.
+        bool wasHolder = cap.Status == CaptainStatus.Holder;
+        string holderCamp = wasHolder ? cap.CampId : "";
+        int holderRank = cap.Rank;
         int xp = 120 + 60 * (Math.Clamp(cap.Rank, 1, 3) - 1);
-        int trophiesBefore = Nemesis.Trophies;
         var news = Nemesis.OnCaptainKilled(cap.Id, enemy.CaptainDeathCause, enemy.CaptainDeathAbility, enemy.TopDamageSources(), byPlayer);
-        int trophies = Nemesis.Trophies - trophiesBefore;
         if (byPlayer)
         {
+            // Редкий ресурс архетипа (обычно 1; «Жадный» даёт 2).
+            RareResourceDef rare = CraftingDefs.RareForArchetype(CurrentRegion, cap.Archetype);
+            if (rare != null)
+            {
+                int drop = CaptainRules.RareDropFor(cap);
+                Wallet.Add(rare.Id, drop);
+                Hud.PushMessage($"+{drop} {rare.NameRu}", Palette.Hex(rare.ColorHex), 2.6f);
+            }
+            // Ресурс лагеря за победу над его держателем (n = 3/4/5 по рангу держателя).
+            if (wasHolder) AwardCampResource(holderCamp, holderRank);
             int levelsGained = Progress.AddXp(xp);
             Tree.SetTotalPoints(Progress.TotalPoints);
             if (Player != null) Player.OnEnemyKilledByPlayer();
-            Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта, трофеи +{trophies}.", Palette.Hex("#ffd98a"), 3.2f);
+            Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта.", Palette.Hex("#ffd98a"), 3.2f);
             if (levelsGained > 0)
             {
                 Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
@@ -1286,7 +1556,7 @@ public partial class GameRoot : Node
         }
         else
         {
-            // Капитан пал в схватке с другим капитаном — тролль не получает трофеев и опыта.
+            // Капитан пал в схватке с другим капитаном — тролль не получает ни опыта, ни ресурсов.
             Hud.PushMessage($"Капитан пал в схватке: {cap.Name} ({cap.ArchetypeNameRu}).", Palette.Hex("#ff9a5c"), 2.8f);
         }
         if (news.Count > 0)
@@ -1303,11 +1573,14 @@ public partial class GameRoot : Node
         if (enemy == null || enemy.Captain == null) return;
         CaptainState cap = enemy.Captain;
         int eventId = enemy.EventId;
+        bool byPlayer = enemy.EscapedByPlayer;
         bool wasHolder = cap.Status == CaptainStatus.Holder;
-        string oldCamp = cap.CampId;
+        string oldCamp = wasHolder ? cap.CampId : "";
+        int holderRank = cap.Rank;
         string lostCampName = wasHolder ? NemesisDefs.CampName(oldCamp) : "";
         var news = Nemesis.OnCaptainEscaped(cap.Id, enemy.TopDamageSources());
         // Не удаляем врага из Enemies синхронно: он уже QueueFree и не IsAlive; удаление сломало бы идущий перебор списка.
+        if (byPlayer && wasHolder) AwardCampResource(oldCamp, holderRank);
         if (eventId >= 0) CleanupEventBattle(eventId);
         Hud.PushMessage($"Капитан сбежал и изменился: {cap.Name} ({cap.RankRu}).", Palette.Hex("#ff8a5c"), 3.0f);
         if (news.Count > 0) Hud.PushMessage(news[^1], Palette.Hex("#a7b0c2"), 3.0f);
