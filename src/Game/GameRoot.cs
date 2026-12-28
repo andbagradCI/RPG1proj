@@ -186,7 +186,31 @@ public partial class GameRoot : Node
             for (int d = 0; d < 6; d++) w.AdvanceDay();
             Check(w.HolderOf(camp) != null, "camp holder restored");
 
-            // 3. Живой прогон: спавн капитанов в лесу и убийство держателя в бою.
+            // 2b. Побег капитана (чистая логика): отступление и разительные изменения.
+            NemesisWorld w2 = NemesisWorld.CreateNew(FixedSeed + 7);
+            CaptainState victim = w2.Captains.Values.First(c => c.IsAlive && c.IsHolder);
+            var escapeNews = w2.OnCaptainEscaped(victim.Id, new List<string> { "fire_bolt", "melee" });
+            Check(victim.IsShadow && victim.CampId == "", "escaped holder -> shadow");
+            Check(victim.Adaptations.Contains(AdaptationType.FireWard), "escape adaptation from fire");
+            Check(victim.HasTrait(TraitType.Vengeful), "escape trait vengeful");
+            Check(victim.Rank == 2 && victim.ScarLevel == 1 && victim.Epithet.Length > 0, "escape rank/scar/epithet");
+            Check(escapeNews.Count > 0, "escape news");
+
+            // 2c. Сериализация.
+            string json = JsonSerializer.Serialize(w2.ToSnapshot());
+            NemesisWorld w3 = NemesisWorld.FromSnapshot(JsonSerializer.Deserialize<NemesisSnapshot>(json));
+            Check(w3.Day == w2.Day && w3.Captains.Count == w2.Captains.Count && w3.Trophies == w2.Trophies, "snapshot roundtrip");
+            w3.AdvanceDay();
+            w2.AdvanceDay();
+            Check(w3.Day == w2.Day && w3.Rng.State == w2.Rng.State, "deterministic after roundtrip");
+
+            // 2d. Диалоги и регионы.
+            DialogueScene scene = NemesisDialogue.FirstMeeting(victim, rematch: true, atCamp: false);
+            Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
+            Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented == false, "region framework");
+
+            // 3. Живой прогон в одном лесу (один мир — как в --smoke-forest): спавн капитанов, убийство Пожиранием,
+            //    затем летальный удар по другому держателю → отступление → побег → разительные изменения → сцена прощания.
             Nemesis = NemesisWorld.CreateNew(FixedSeed);
             _deadSpawnKeys.Clear();
             _talkedCaptains.Clear();
@@ -206,37 +230,9 @@ public partial class GameRoot : Node
                 Check(Progress.Xp > xpBefore, "xp granted for captain");
                 Check(Nemesis.Trophies >= 1, "trophies after kill");
             }
-            // 4. Побег капитана: отступление и разительные изменения.
-            NemesisWorld w2 = NemesisWorld.CreateNew(FixedSeed + 7);
-            CaptainState victim = w2.Captains.Values.First(c => c.IsAlive && c.IsHolder);
-            string victimArch = victim.ArchetypeNameRu;
-            var escapeNews = w2.OnCaptainEscaped(victim.Id, new List<string> { "fire_bolt", "melee" });
-            Check(victim.IsShadow && victim.CampId == "", "escaped holder -> shadow");
-            Check(victim.Adaptations.Contains(AdaptationType.FireWard), "escape adaptation from fire");
-            Check(victim.HasTrait(TraitType.Vengeful), "escape trait vengeful");
-            Check(victim.Rank == 2 && victim.ScarLevel == 1 && victim.Epithet.Length > 0, "escape rank/scar/epithet");
-            Check(escapeNews.Count > 0, "escape news");
-            // 5. Сериализация.
-            string json = JsonSerializer.Serialize(w2.ToSnapshot());
-            NemesisWorld w3 = NemesisWorld.FromSnapshot(JsonSerializer.Deserialize<NemesisSnapshot>(json));
-            Check(w3.Day == w2.Day && w3.Captains.Count == w2.Captains.Count && w3.Trophies == w2.Trophies, "snapshot roundtrip");
-            w3.AdvanceDay();
-            w2.AdvanceDay();
-            Check(w3.Day == w2.Day && w3.Rng.State == w2.Rng.State, "deterministic after roundtrip");
-            // 6. Диалоги и регионы.
-            DialogueScene scene = NemesisDialogue.FirstMeeting(victim, rematch: true, atCamp: false);
-            Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
-            Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented == false, "region framework");
 
-            // 7. Живой бой: смертельное ранение капитана → отступление → побег → разительные изменения.
-            Nemesis = NemesisWorld.CreateNew(FixedSeed);
-            _deadSpawnKeys.Clear();
-            _talkedCaptains.Clear();
-            _spawnDay = 0;
-            EnterCave("");
-            EnterForest();
-            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsCaptain && e.Captain.IsHolder);
-            Check(fleeEnemy != null, "holder spawned for flee test");
+            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder);
+            Check(fleeEnemy != null, "second holder spawned for flee test");
             if (fleeEnemy != null)
             {
                 int fleeId = fleeEnemy.Captain.Id;
@@ -265,7 +261,12 @@ public partial class GameRoot : Node
                 Check(Nemesis.HasAnyEvent(fleeId), "escaped captain got contest event for his camp");
                 Check(Nemesis.GetActiveEventForCaptain(fleeId)?.CampId == oldCamp || Nemesis.Events.Any(e => !e.Resolved && e.CampId == oldCamp && e.Participants.Contains(fleeId)), "contest for lost camp includes survivor");
                 Check(IsDialogueOpen, "post-escape scene opened");
+                CloseDialogue();
             }
+            // Даём кадру завершить QueueFree и собираем мусор до выхода (на Linux важно для чистого teardown mono).
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
         }
         catch (Exception ex)
         {
