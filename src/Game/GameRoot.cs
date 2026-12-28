@@ -209,18 +209,40 @@ public partial class GameRoot : Node
             Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
             Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented == false, "region framework");
 
-            // 3. Живой прогон в одном лесу (один мир — как в --smoke-forest): спавн капитанов, убийство Пожиранием,
-            //    затем летальный удар по другому держателю → отступление → побег → разительные изменения → сцена прощания.
+            // 3. Живой прогон в одном лесу: мир доводится до дня с активной битвой события (распря/схватка/вызов),
+            //    затем один EnterForest: спящие участники, убийство Пожиранием, побег, активная битва по приближении.
             Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            for (int guard = 0; guard < 16 && !Nemesis.GetActiveEvents().Any(e => Nemesis.IsBattleEvent(e.Type) && e.Participants.Count >= 2); guard++)
+            {
+                Nemesis.AdvanceDay();
+            }
+            NemesisEventState battle = Nemesis.GetActiveEvents().FirstOrDefault(e => Nemesis.IsBattleEvent(e.Type) && e.Participants.Count >= 2);
+            Check(battle != null, "battle event exists in showcase day");
             _deadSpawnKeys.Clear();
             _talkedCaptains.Clear();
             _spawnDay = 0;
+            ScreenshotInvulnerable = true;
             EnterForest();
             List<Enemy> captains = Enemies.Where(e => e != null && e.IsCaptain).ToList();
             Check(captains.Count >= 5, $"captains spawned ({captains.Count})");
             Check(Enemies.Count(e => e != null && e.IsBodyguard) >= 10, "bodyguards spawned");
-            Enemy capEnemy = captains.FirstOrDefault(e => e.Captain.IsHolder);
-            Check(capEnemy != null, "holder enemy exists");
+
+            bool InBattle(Enemy e, NemesisEventState ev) => e != null && e.IsAlive && ev != null && e.EventId == ev.Id;
+            List<Enemy> battleMates = battle == null ? new List<Enemy>() : Enemies.Where(e => InBattle(e, battle)).ToList();
+            Check(battleMates.Count(e => e.IsCaptain) == 2, "two captains in battle event");
+            Check(battleMates.Any(e => e.Faction == 1) && battleMates.Any(e => e.Faction == 2), "two factions assigned");
+            Check(battleMates.All(e => e.Dormant && e.InEventBattle), "battle participants dormant before player approaches");
+
+            // 3a. Пока игрок далеко (у логова) — участники битвы спят и не получают урон.
+            Engine.TimeScale = 5.0;
+            await WaitPhysicsSeconds(0.6f);
+            Check(battleMates.Where(e => IsInstanceValid(e)).All(e => Math.Abs(e.Health - e.MaxHealth) < 0.01), "dormant battle does not run without player");
+            UpdateEventBattles();
+            Check(battle != null && !_activeBattles.Contains(battle.Id), "battle not active while player far");
+
+            // 3b. Убийство держателя Пожиранием (не участника битвы).
+            Enemy capEnemy = captains.FirstOrDefault(e => e.IsAlive && e.Captain.IsHolder && !InBattle(e, battle));
+            Check(capEnemy != null, "free holder enemy exists");
             if (capEnemy != null)
             {
                 int id = capEnemy.Captain.Id;
@@ -231,8 +253,9 @@ public partial class GameRoot : Node
                 Check(Nemesis.Trophies >= 1, "trophies after kill");
             }
 
-            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder);
-            Check(fleeEnemy != null, "second holder spawned for flee test");
+            // 3c. Побег капитана: летальный удар → отступление → побег → изменения → сцена прощания.
+            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder && !InBattle(e, battle));
+            Check(fleeEnemy != null, "second free holder for flee test");
             if (fleeEnemy != null)
             {
                 int fleeId = fleeEnemy.Captain.Id;
@@ -253,7 +276,7 @@ public partial class GameRoot : Node
                     }
                     Check(!IsInstanceValid(fleeEnemy) || !fleeEnemy.IsRetreating, "retreat completes");
                 }
-                Engine.TimeScale = 1.0;
+                Engine.TimeScale = 5.0;
                 CaptainState st = Nemesis.Captains[fleeId];
                 Check(st.IsAlive && st.Status == CaptainStatus.InShadow && st.CampId == "", "escaped holder went into shadow");
                 Check(st.Epithet.Length > 0 && st.ScarLevel >= 1 && st.Rank >= 2 && st.Adaptations.Count >= 1, "escaped captain changed dramatically");
@@ -263,6 +286,76 @@ public partial class GameRoot : Node
                 Check(IsDialogueOpen, "post-escape scene opened");
                 CloseDialogue();
             }
+
+            // 3d. Активная битва события: приближение активирует, уход усыпляет, затем бой доигрывается и событие разрешается.
+            if (battle != null)
+            {
+                Check(Nemesis.TryEventPoint(battle, out float ex, out float ez), "battle point");
+                Vector3 center = new Vector3(ex, 0f, ez);
+                Vector3 towardCenter = new Vector3(-ex, 0f, -ez);
+                if (towardCenter.LengthSquared() < 0.01f) towardCenter = new Vector3(0f, 0f, -1f);
+                Vector3 nearPos = center + towardCenter.Normalized() * 20f;
+                nearPos.Y = Terrain.Height(nearPos.X, nearPos.Z) + 0.3f;
+                Check(nearPos.Y > Terrain.WaterY, "approach point not in water");
+                Player.DebugTeleport(nearPos, 0f, -0.2f);
+                UpdateEventBattles();
+                Check(_activeBattles.Contains(battle.Id) || battle.Resolved, "battle activates when player approaches");
+                Check(battleMates.Where(e => IsInstanceValid(e) && e.IsAlive).All(e => !e.Dormant), "battle participants awake");
+
+                float fightTime = 0f;
+                float t = 0f;
+                bool anyDamage = false;
+                while (t < 6f && !battle.Resolved)
+                {
+                    await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                    t += (float)GetPhysicsProcessDeltaTime();
+                    fightTime += (float)GetPhysicsProcessDeltaTime();
+                    if (IsDialogueOpen) CloseDialogue();
+                    UpdateEventBattles();
+                    foreach (Enemy e in battleMates)
+                    {
+                        if (IsInstanceValid(e) && e.IsAlive && e.Health < e.MaxHealth - 0.5) anyDamage = true;
+                    }
+                }
+                Check(anyDamage || battle.Resolved, "fighters deal damage to each other");
+                if (!battle.Resolved)
+                {
+                    // Уходим — битва засыпает, урон больше не идёт.
+                    Vector3 farPos = new Vector3(0f, Terrain.Height(0f, -60f) + 0.3f, -60f);
+                    Player.DebugTeleport(farPos, 0f, -0.2f);
+                    UpdateEventBattles();
+                    Check(!_activeBattles.Contains(battle.Id), "battle deactivates when player leaves");
+                    Check(battleMates.Where(e => IsInstanceValid(e) && e.IsAlive).All(e => e.Dormant), "battle participants dormant again");
+                    double hpBefore = battleMates.Where(e => IsInstanceValid(e) && e.IsAlive).Sum(e => e.Health);
+                    await WaitPhysicsSeconds(1.2f);
+                    double hpAfter = battleMates.Where(e => IsInstanceValid(e) && e.IsAlive).Sum(e => e.Health);
+                    Check(Math.Abs(hpAfter - hpBefore) < 0.01, "dormant battle freezes damage");
+                    // Возвращаемся — битва продолжается до развязки.
+                    Player.DebugTeleport(nearPos, 0f, -0.2f);
+                    UpdateEventBattles();
+                    t = 0f;
+                    while (t < 90f && !battle.Resolved)
+                    {
+                        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+                        t += (float)GetPhysicsProcessDeltaTime();
+                        fightTime += (float)GetPhysicsProcessDeltaTime();
+                        if (IsDialogueOpen) CloseDialogue();
+                        UpdateEventBattles();
+                        foreach (Enemy e in battleMates)
+                        {
+                            if (IsInstanceValid(e) && e.IsAlive && e.Health < e.MaxHealth - 0.5) anyDamage = true;
+                        }
+                    }
+                }
+                GD.Print($"[smoke] battle: {battle.TypeRu} ({Nemesis.EventPlaceName(battle)}) -> {battle.Outcome}; fight={fightTime:0.0}s game, player xp={Progress.Xp}, trophies={Nemesis.Trophies}");
+                Check(anyDamage, "fighters dealt damage to each other");
+                Check(battle.ResolvedDay == Nemesis.Day, "resolved by combat, not by expiry");
+                Check(battle.Outcome.Contains("побежда") || battle.Outcome.Contains("победил"), "battle outcome has winner: " + battle.Outcome);
+                if (battle.CampId.Length > 0) Check(Nemesis.HolderOf(battle.CampId) != null, "camp got holder after battle");
+                Check(!Enemies.Any(e => e != null && e.IsAlive && e.EventId == battle.Id), "battle flags cleaned up after resolution");
+            }
+            Engine.TimeScale = 1.0;
+            CloseDialogue();
             // Даём кадру завершить QueueFree и собираем мусор до выхода (на Linux важно для чистого teardown mono).
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             GC.Collect();
@@ -278,6 +371,16 @@ public partial class GameRoot : Node
         _nemesisSmokeOk = ok;
         _nemesisSmokeFail = fail;
         _nemesisSmokeDone = true;
+    }
+
+    private async System.Threading.Tasks.Task WaitPhysicsSeconds(float seconds)
+    {
+        float waited = 0f;
+        while (waited < seconds)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            waited += (float)GetPhysicsProcessDeltaTime();
+        }
     }
 
     public override void _Process(double delta)
@@ -405,6 +508,7 @@ public partial class GameRoot : Node
                 return;
             }
             TryTriggerCaptainDialogue();
+            UpdateEventBattles();
         }
         else if (IsTreeOpen)
         {
@@ -725,6 +829,7 @@ public partial class GameRoot : Node
         Enemies.Clear();
         _caveScene = null;
         _forestWorld = null;
+        _activeBattles.Clear();
         CloseDialogue();
     }
 
@@ -777,7 +882,6 @@ public partial class GameRoot : Node
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage("Лес людей. Изгоните их!", Palette.Hex("#ffd98a"), 3.0f);
-        Hud.PushMessage("У арки (F) можно вернуться в пещеру", Palette.Hex("#a7b0c2"), 3.0f);
         SaveProgress();
     }
 
@@ -818,12 +922,13 @@ public partial class GameRoot : Node
 
     // ===== Спавн капитанов Nemesis =====
 
-    private Enemy SpawnCaptainEnemy(CaptainState cap, string campId, Vector3 position, int captainSeed)
+    private Enemy SpawnCaptainEnemy(CaptainState cap, string campId, Vector3 position, int captainSeed, int faction = 0, int eventId = -1, bool dormant = false)
     {
         var enemy = new Enemy();
         enemy.SetupCaptain(this, cap, campId, position, captainSeed);
         WorldRoot.AddChild(enemy);
         Enemies.Add(enemy);
+        if (eventId >= 0) enemy.SetupBattle(eventId, faction, dormant);
         // Свита: 2–4 телохранителя из архетипа свиты.
         string retinueId = NemesisDefs.Captain(cap.Archetype).RetinueArchetypeId;
         int count = CaptainRules.RetinueCount(cap);
@@ -838,8 +943,20 @@ public partial class GameRoot : Node
             pos = SnapEnemyToGround(pos, position.Y > 1.3f || Mathf.Abs(position.Y - Terrain.Height(position.X, position.Z)) > 0.8f ? position.Y : float.NaN);
             var bodyguard = AddEnemy(campId, retinueId, pos);
             bodyguard.SetLeader(enemy);
+            if (eventId >= 0) bodyguard.SetupBattle(eventId, faction, dormant);
         }
         return enemy;
+    }
+
+    /// <summary>Привязать уже стоящего на карте капитана и его свиту к битве события (например, держателя лагеря при «Вызове держателю»).</summary>
+    private void AttachToBattle(Enemy captainEnemy, int eventId, int faction, bool dormant)
+    {
+        if (captainEnemy == null || !captainEnemy.IsAlive) return;
+        captainEnemy.SetupBattle(eventId, faction, dormant);
+        foreach (Enemy e in Enemies)
+        {
+            if (e != null && e.IsBodyguard && e.Leader == captainEnemy) e.SetupBattle(eventId, faction, dormant);
+        }
     }
 
     /// <summary>Ставит врага на поверхность: либо на заданную высоту (помост), либо на рельеф.</summary>
@@ -876,7 +993,8 @@ public partial class GameRoot : Node
             _deadSpawnKeys.Clear();
         }
         int seed = 5000 + Nemesis.Day * 37;
-        var spawnedCaptains = new HashSet<int>();
+        _activeBattles.Clear();
+        var spawned = new Dictionary<int, Enemy>();
 
         // 1. Держатели лагерей — на помостах своих крепостей.
         foreach (CampDef camp in ForestLayout.Camps)
@@ -884,14 +1002,15 @@ public partial class GameRoot : Node
             CaptainState holder = Nemesis.HolderOf(camp.Id);
             if (holder == null) continue;
             Vector3 pos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.6f, 2.68f, -4.1f));
-            SpawnCaptainEnemy(holder, camp.Id, pos, seed + holder.Id * 13);
-            spawnedCaptains.Add(holder.Id);
+            Enemy ce = SpawnCaptainEnemy(holder, camp.Id, pos, seed + holder.Id * 13);
+            spawned[holder.Id] = ce;
         }
 
         // 2. Активные события текущего дня.
         foreach (NemesisEventState ev in Nemesis.GetActiveEvents().OrderBy(e => e.Id).ToList())
         {
             bool atCamp = ev.CampId.Length > 0 && (ev.Type == NemesisEventType.ContestCamp || ev.Type == NemesisEventType.ChallengeHolder);
+            bool battle = Nemesis.IsBattleEvent(ev.Type) && ev.Participants.Count >= 2;
             Vector3 basePos;
             string campId = "";
             if (atCamp)
@@ -900,10 +1019,9 @@ public partial class GameRoot : Node
                 campId = camp.Id;
                 basePos = ForestLayout.CampLocalToWorld(camp, new Vector3(0f, 0.1f, 8.6f));
             }
-            else if (ev.PoiIndex >= 0 && ev.PoiIndex < Nemesis.Region.Pois.Length)
+            else if (Nemesis.TryEventPoint(ev, out float ex, out float ez))
             {
-                NemesisPoiDef poi = Nemesis.Region.Pois[ev.PoiIndex];
-                basePos = new Vector3(poi.X, Terrain.Height(poi.X, poi.Z) + 0.12f, poi.Z);
+                basePos = new Vector3(ex, Terrain.Height(ex, ez) + 0.12f, ez);
             }
             else
             {
@@ -912,8 +1030,15 @@ public partial class GameRoot : Node
             int slot = 0;
             foreach (int pid in ev.Participants)
             {
+                int faction = battle ? (slot == 0 ? 1 : 2) : 0;
                 if (!Nemesis.Captains.TryGetValue(pid, out CaptainState cap) || !cap.IsAlive) { slot++; continue; }
-                if (!spawnedCaptains.Add(pid)) { slot++; continue; }
+                if (spawned.TryGetValue(pid, out Enemy existing) && existing != null)
+                {
+                    // Уже на карте (держатель лагеря в «Вызове держателю»): его группа примыкает к битве события.
+                    if (battle) AttachToBattle(existing, ev.Id, faction, true);
+                    slot++;
+                    continue;
+                }
                 Vector3 pos = basePos;
                 if (ev.Participants.Count > 1)
                 {
@@ -922,9 +1047,108 @@ public partial class GameRoot : Node
                     pos += offset;
                     pos = SnapEnemyToGround(pos, basePos.Y > 1.3f ? basePos.Y : float.NaN);
                 }
-                SpawnCaptainEnemy(cap, campId, pos, seed + cap.Id * 17 + ev.Id);
+                Enemy ce = SpawnCaptainEnemy(cap, campId, pos, seed + cap.Id * 17 + ev.Id, faction, battle ? ev.Id : -1, battle);
+                spawned[pid] = ce;
                 slot++;
             }
+            if (battle)
+            {
+                // До подхода игрока участники просто стоят, развёрнутые друг к другу.
+                Vector3 c1 = Vector3.Zero, c2 = Vector3.Zero;
+                int n1 = 0, n2 = 0;
+                foreach (Enemy e in Enemies)
+                {
+                    if (e == null || !e.IsAlive || e.EventId != ev.Id) continue;
+                    if (e.Faction == 1) { c1 += e.GlobalPosition; n1++; }
+                    else if (e.Faction == 2) { c2 += e.GlobalPosition; n2++; }
+                }
+                if (n1 > 0 && n2 > 0)
+                {
+                    c1 /= n1;
+                    c2 /= n2;
+                    foreach (Enemy e in Enemies)
+                    {
+                        if (e == null || !e.IsAlive || e.EventId != ev.Id) continue;
+                        Vector3 look = e.Faction == 1 ? c2 : c1;
+                        Vector3 d = look - e.GlobalPosition;
+                        d.Y = 0;
+                        if (d.LengthSquared() > 0.01f) e.DebugPlace(e.GlobalPosition, Mathf.Atan2(-d.X, -d.Z));
+                    }
+                }
+            }
+        }
+    }
+
+    // ===== Активные битвы событий =====
+
+    public const float BattleActivateRadius = 27f;
+    public const float BattleDeactivateRadius = 45f;
+    private readonly HashSet<int> _activeBattles = new();
+
+    /// <summary>Активировать битву события: участники просыпаются и начинают драться между собой (вызывается при подходе игрока или уроне от игрока).</summary>
+    public void ActivateEventBattle(int eventId)
+    {
+        if (eventId < 0 || _activeBattles.Contains(eventId) || Nemesis == null) return;
+        NemesisEventState ev = Nemesis.GetEvent(eventId);
+        if (ev == null || ev.Resolved || ev.Participants.Count < 2 || !Nemesis.IsBattleEvent(ev.Type)) return;
+        bool any = false;
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || e.EventId != eventId) continue;
+            e.ActivateBattle(true);
+            any = true;
+        }
+        if (any)
+        {
+            _activeBattles.Add(eventId);
+            Hud.PushMessage($"Схватка: {ev.TypeRu}!", Palette.Hex("#ff9a5c"), 1.8f);
+        }
+    }
+
+    private void DeactivateEventBattle(int eventId)
+    {
+        if (!_activeBattles.Remove(eventId)) return;
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || e.EventId != eventId) continue;
+            e.ActivateBattle(false);
+        }
+    }
+
+    /// <summary>Событие разрешилось (кто-то выбыл): оставшиеся участники возвращаются к обычному поведению.</summary>
+    private void CleanupEventBattle(int eventId)
+    {
+        _activeBattles.Remove(eventId);
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || e.EventId != eventId) continue;
+            e.ClearBattleState();
+        }
+    }
+
+    /// <summary>Битвы событий активируются только при приближении игрока к месту события (экономия ресурсов) и засыпают, когда он уходит.</summary>
+    public void UpdateEventBattles()
+    {
+        if (Nemesis == null || Player == null) return;
+        Vector3 pp = Player.GlobalPosition;
+        foreach (NemesisEventState ev in Nemesis.GetActiveEvents().ToList())
+        {
+            if (!Nemesis.IsBattleEvent(ev.Type) || ev.Participants.Count < 2) continue;
+            if (!Nemesis.TryEventPoint(ev, out float ex, out float ez)) continue;
+            float d = new Vector2(pp.X - ex, pp.Z - ez).Length();
+            if (!_activeBattles.Contains(ev.Id))
+            {
+                if (d <= BattleActivateRadius) ActivateEventBattle(ev.Id);
+            }
+            else if (d > BattleDeactivateRadius)
+            {
+                DeactivateEventBattle(ev.Id);
+            }
+        }
+        foreach (int id in _activeBattles.ToList())
+        {
+            NemesisEventState ev = Nemesis.GetEvent(id);
+            if (ev == null || ev.Resolved) _activeBattles.Remove(id);
         }
     }
 
@@ -1038,28 +1262,38 @@ public partial class GameRoot : Node
     {
         CaptainState cap = enemy.Captain;
         if (cap == null) return;
+        bool byPlayer = enemy.KilledByPlayer;
+        int eventId = enemy.EventId;
         int xp = 120 + 60 * (Math.Clamp(cap.Rank, 1, 3) - 1);
         int trophiesBefore = Nemesis.Trophies;
-        var news = Nemesis.OnCaptainKilled(cap.Id, enemy.CaptainDeathCause, enemy.CaptainDeathAbility, enemy.TopDamageSources());
+        var news = Nemesis.OnCaptainKilled(cap.Id, enemy.CaptainDeathCause, enemy.CaptainDeathAbility, enemy.TopDamageSources(), byPlayer);
         int trophies = Nemesis.Trophies - trophiesBefore;
-        int levelsGained = Progress.AddXp(xp);
-        Tree.SetTotalPoints(Progress.TotalPoints);
-        if (Player != null) Player.OnEnemyKilledByPlayer();
-        Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта, трофеи +{trophies}.", Palette.Hex("#ffd98a"), 3.2f);
-        if (levelsGained > 0)
+        if (byPlayer)
         {
-            Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
-            if (Player != null) Player.AddFocus(10 * levelsGained);
+            int levelsGained = Progress.AddXp(xp);
+            Tree.SetTotalPoints(Progress.TotalPoints);
+            if (Player != null) Player.OnEnemyKilledByPlayer();
+            Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта, трофеи +{trophies}.", Palette.Hex("#ffd98a"), 3.2f);
+            if (levelsGained > 0)
+            {
+                Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
+                if (Player != null) Player.AddFocus(10 * levelsGained);
+            }
+            foreach (string line in NemesisDialogue.VictoryLines(cap))
+            {
+                Hud.PushMessage(line, Palette.Hex("#c8d2e0"), 3.4f);
+            }
         }
-        foreach (string line in NemesisDialogue.VictoryLines(cap))
+        else
         {
-            Hud.PushMessage(line, Palette.Hex("#c8d2e0"), 3.4f);
+            // Капитан пал в схватке с другим капитаном — тролль не получает трофеев и опыта.
+            Hud.PushMessage($"Капитан пал в схватке: {cap.Name} ({cap.ArchetypeNameRu}).", Palette.Hex("#ff9a5c"), 2.8f);
         }
-        if (news.Count > 1)
+        if (news.Count > 0)
         {
             Hud.PushMessage(news[^1], Palette.Hex("#a7b0c2"), 3.0f);
         }
-        // Сохраняем память о победе в архив журнала.
+        if (eventId >= 0) CleanupEventBattle(eventId);
         SaveProgress();
     }
 
@@ -1068,11 +1302,13 @@ public partial class GameRoot : Node
     {
         if (enemy == null || enemy.Captain == null) return;
         CaptainState cap = enemy.Captain;
+        int eventId = enemy.EventId;
         bool wasHolder = cap.Status == CaptainStatus.Holder;
         string oldCamp = cap.CampId;
         string lostCampName = wasHolder ? NemesisDefs.CampName(oldCamp) : "";
         var news = Nemesis.OnCaptainEscaped(cap.Id, enemy.TopDamageSources());
         // Не удаляем врага из Enemies синхронно: он уже QueueFree и не IsAlive; удаление сломало бы идущий перебор списка.
+        if (eventId >= 0) CleanupEventBattle(eventId);
         Hud.PushMessage($"Капитан сбежал и изменился: {cap.Name} ({cap.RankRu}).", Palette.Hex("#ff8a5c"), 3.0f);
         if (news.Count > 0) Hud.PushMessage(news[^1], Palette.Hex("#a7b0c2"), 3.0f);
         OpenPostEscapeScene(cap, lostCampName);

@@ -30,6 +30,20 @@ public partial class Enemy : CharacterBody3D
     public bool IsRetreating => _retreating;
     public bool IsBodyguard => _leader != null;
     public Enemy Leader => _leader;
+    /// <summary>Сторона в событийной битве (0 — обычный враг/гарнизон; 1 и 2 — враждующие группы события).</summary>
+    public int Faction { get; private set; }
+    /// <summary>Событие Nemesis, к которому привязан этот враг (-1 — нет).</summary>
+    public int EventId { get; private set; } = -1;
+    /// <summary>Спящий участник события: не тратит ресурсы на ИИ, пока игрок не подойдёт к месту события.</summary>
+    public bool Dormant { get; set; }
+    /// <summary>Участвует ли в активной битве события (дерётся с противоположной стороной, пока игрок не втянут).</summary>
+    public bool InEventBattle { get; private set; }
+    /// <summary>Последний смертельный удар нанёс игрок (для наград и памяти).</summary>
+    public bool KilledByPlayer { get; private set; }
+    private float _playerHostileTimer;
+    private float _foeScanTimer;
+    public bool IsHostileToPlayer => _playerHostileTimer > 0f;
+    public bool IsBattleActive => InEventBattle && Faction != 0;
     public string DisplayName => _captain != null ? _captain.Name : (string.IsNullOrEmpty(Def.ShortName) ? Def.Name : Def.ShortName);
     public double Stamina { get; private set; } = 100;
     public double MaxStamina => 100;
@@ -112,6 +126,68 @@ public partial class Enemy : CharacterBody3D
     }
 
     public void SetSpawnKey(int key) => SpawnKey = key;
+
+    /// <summary>Привязать врага к событийной битве: сторона, событие и (опционально) спящий режим до подхода игрока.</summary>
+    public void SetupBattle(int eventId, int faction, bool dormant)
+    {
+        EventId = eventId;
+        Faction = faction;
+        Dormant = dormant;
+        InEventBattle = true;
+        _foeTarget = null;
+        _playerHostileTimer = 0f;
+    }
+
+    public void SetEventId(int eventId)
+    {
+        EventId = eventId;
+    }
+
+    /// <summary>Проснуться/активироваться для битвы события (вызывается при приближении игрока или уроне от игрока).</summary>
+    public void ActivateBattle(bool active)
+    {
+        if (EventId < 0 && !InEventBattle) return;
+        Dormant = !active;
+        InEventBattle = active;
+        _foeTarget = null;
+        _foeScanTimer = 0f;
+        _state = EnemyState.Idle;
+        _blockTimer = 0f;
+        _windupTimer = 0f;
+        _recoverTimer = 0f;
+        _captainActionRu = "";
+        if (_captain == null) _aggro = false;
+    }
+
+    /// <summary>Завершить участие в битве события: враг возвращается к обычному поведению (или засыпает, если мёртв/выбыл).</summary>
+    public void ClearBattleState()
+    {
+        EventId = -1;
+        Faction = 0;
+        InEventBattle = false;
+        Dormant = false;
+        _foeTarget = null;
+        _foeScanTimer = 0f;
+        _playerHostileTimer = 0f;
+        _state = EnemyState.Idle;
+        _aggro = false;
+        if (_captain != null)
+        {
+            _captainActionRu = "";
+            _pendingTactic = 0;
+            _comboLeft = 0;
+        }
+    }
+
+    /// <summary>Игрок нанёс урон: враг просыпается, втягивается в битву события и на время становится враждебен игроку.</summary>
+    private void OnDamagedByPlayer()
+    {
+        _playerHostileTimer = 8f;
+        Dormant = false;
+        if (EventId >= 0 && _game != null) _game.ActivateEventBattle(EventId);
+        _aggro = true;
+        if (_state == EnemyState.Idle) _state = EnemyState.Chase;
+    }
 
     public override void _Ready()
     {
@@ -319,6 +395,7 @@ public partial class Enemy : CharacterBody3D
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
         if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen || _game.IsDialogueOpen) return;
+        if (Dormant) return;
 
         _attackCd = Mathf.Max(0f, _attackCd - dt);
         _netCd = Mathf.Max(0f, _netCd - dt);
@@ -326,6 +403,7 @@ public partial class Enemy : CharacterBody3D
         _slowTimer = Mathf.Max(0f, _slowTimer - dt);
         if (_hasteTimer > 0f) _hasteTimer = Mathf.Max(0f, _hasteTimer - dt);
         if (_damageBuffTimer > 0f) _damageBuffTimer = Mathf.Max(0f, _damageBuffTimer - dt);
+        if (_playerHostileTimer > 0f) _playerHostileTimer = Mathf.Max(0f, _playerHostileTimer - dt);
 
         if (_state == EnemyState.Dead)
         {
@@ -343,8 +421,10 @@ public partial class Enemy : CharacterBody3D
                     double burn = _burnDps * dt;
                     Health -= burn;
                     RecordCaptainDamage("burn", burn);
+                    OnDamagedByPlayer();
                     if (Health <= 0)
                     {
+                        KilledByPlayer = true;
                         CaptainOnLethal("burn", "burn");
                         return;
                     }
@@ -359,6 +439,7 @@ public partial class Enemy : CharacterBody3D
                 Health -= _burnDps * dt;
                 if (Health <= 0)
                 {
+                    KilledByPlayer = true;
                     Die();
                     return;
                 }
@@ -372,6 +453,18 @@ public partial class Enemy : CharacterBody3D
             TickCaptain(dt);
             UpdateVisual(dt);
             return;
+        }
+
+        // Рядовой участник событийной битвы: пока игрок не втянут, дерётся с противоположной стороной.
+        if (InEventBattle && Faction != 0 && _playerHostileTimer <= 0f)
+        {
+            Enemy foe = PickFoe(dt);
+            if (foe != null)
+            {
+                TickFoeBattle(foe, dt);
+                UpdateVisual(dt);
+                return;
+            }
         }
 
         PlayerController player = _game.Player;
@@ -710,8 +803,9 @@ public partial class Enemy : CharacterBody3D
     // ===== Получение урона =====
 
     /// <summary>Наносит урон этому врагу (обычному или капитану) с учётом защиты/адаптаций. Возвращает фактический урон.</summary>
-    private double ApplyIncomingDamage(double raw, bool magic, string source)
+    private double ApplyIncomingDamage(double raw, bool magic, string source, bool fromPlayer = true)
     {
+        if (fromPlayer) OnDamagedByPlayer();
         double final;
         if (_captain != null)
         {
@@ -745,16 +839,17 @@ public partial class Enemy : CharacterBody3D
         }
         if (Health <= 0)
         {
+            KilledByPlayer = fromPlayer;
             if (_captain != null) CaptainOnLethal(source, source);
             else Die();
         }
         return final;
     }
 
-    public MeleeResolution ReceiveMeleeAttack(AttackDirection dir, double rawDamage, double staggerMult, double guardBreakMult, string source = "melee")
+    public MeleeResolution ReceiveMeleeAttack(AttackDirection dir, double rawDamage, double staggerMult, double guardBreakMult, string source = "melee", bool fromPlayer = true)
     {
         if (_state == EnemyState.Dead) return new MeleeResolution { Outcome = MeleeOutcome.Hit, Damage = 0 };
-        _aggro = true;
+        if (fromPlayer) _aggro = true;
 
         var def = new DefenderState
         {
@@ -771,7 +866,7 @@ public partial class Enemy : CharacterBody3D
         {
             case MeleeOutcome.Hit:
             {
-                double applied = ApplyIncomingDamage(res.Damage, false, source);
+                double applied = ApplyIncomingDamage(res.Damage, false, source, fromPlayer);
                 res.Damage = applied;
                 if (_state == EnemyState.Dead || _retreating) break;
                 ApplyStaggerHit(res.DefenderStagger, source, staggerMult);
@@ -788,7 +883,7 @@ public partial class Enemy : CharacterBody3D
                 break;
             case MeleeOutcome.GuardBroken:
             {
-                double applied = ApplyIncomingDamage(res.Damage, false, source);
+                double applied = ApplyIncomingDamage(res.Damage, false, source, fromPlayer);
                 res.Damage = applied;
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 if (_state == EnemyState.Dead || _retreating) break;
@@ -814,6 +909,17 @@ public partial class Enemy : CharacterBody3D
     {
         ReceiveUnblockableDamage(amount, stagger, true, source);
     }
+
+    /// <summary>Попадание снаряда/магии другого врага в событийной битве (не от игрока).</summary>
+    public void ReceiveFoeProjectile(double raw, string kind)
+    {
+        if (_state == EnemyState.Dead || Dormant) return;
+        bool magic = kind != "arrow" && kind != "net";
+        ApplyIncomingDamage(raw, magic, string.IsNullOrEmpty(kind) ? "enemy_magic" : kind, false);
+    }
+
+    /// <summary>Попадание снаряда/руны игрока (учитывает адаптации, щит и будит участника события).</summary>
+    public void ReceivePlayerProjectileHit(double raw, bool magic, string source) => ApplyIncomingDamage(raw, magic, source, true);
 
     public void ApplyMark(float seconds)
     {

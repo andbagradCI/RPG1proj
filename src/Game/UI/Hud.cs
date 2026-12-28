@@ -117,7 +117,7 @@ public partial class Hud : Control
         foreach (NemesisEventState ev in known)
         {
             if (shown >= 3) break;
-            string where = ev.CampId.Length > 0 ? "«" + NemesisDefs.CampName(ev.CampId) + "»" : (ev.PoiIndex >= 0 ? "«" + world.Region.Pois[ev.PoiIndex].Name + "»" : "");
+            string where = ev.CampId.Length > 0 ? "«" + NemesisDefs.CampName(ev.CampId) + "»" : "«" + world.EventPlaceName(ev) + "»";
             string line = $"◆ {ev.TypeRu} {where} — {ev.DaysLeft(world.Day)} дн.";
             Text(font, new Vector2(x, ry), line, 11, Palette.Hex("#f0c070"));
             ry -= 16f;
@@ -658,10 +658,6 @@ public partial class Hud : Control
         DrawRect(new Rect2(x, y, w, h), new Color(0.035f, 0.045f, 0.062f, 0.94f));
         DrawRect(new Rect2(x, y, w, h), new Color(0.78f, 0.68f, 0.45f, 0.7f), false, 1.4f);
         DrawString(font, new Vector2(x + 32f, y + 28f), scene.Title, HorizontalAlignment.Left, -1, 17, Palette.Hex("#ffe6a8"));
-        if (scene.PausesGame)
-        {
-            DrawString(font, new Vector2(x + 32f, y + 28f), "разговор · время замерло", HorizontalAlignment.Right, textW, 10, Palette.Hex("#7f8a9f"));
-        }
         float ty = y + 50f;
         string prevSpeaker = "";
         foreach (DialogueLine line in scene.Lines)
@@ -704,10 +700,6 @@ public partial class Hud : Control
                 DrawRect(r, border, false, hover ? 2f : 1.2f);
                 DrawString(font, new Vector2(r.Position.X, r.Position.Y + 23f), $"[{o.Key}]  {o.Label}", HorizontalAlignment.Center, ow, 14, Palette.Hex("#f5edd8"));
             }
-        }
-        else
-        {
-            DrawString(font, new Vector2(x + 32f, y + h - 14f), "1 / Esc — продолжить", HorizontalAlignment.Right, textW, 10, Palette.Hex("#7f8a9f"));
         }
     }
 }

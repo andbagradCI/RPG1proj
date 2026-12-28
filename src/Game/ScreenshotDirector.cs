@@ -17,6 +17,7 @@ public partial class ScreenshotDirector : Node
     private GameRoot _game;
     private string _dir;
     private CampDef _camp;
+    private NemesisEventState _battle;
 
     public void Setup(GameRoot game)
     {
@@ -123,10 +124,15 @@ public partial class ScreenshotDirector : Node
     private void PrepareNemesisShowcase()
     {
         NemesisWorld world = _game.Nemesis;
-        // Прошло 4 дня: в ростере 14 капитанов (10 + 4 прибывших), есть события и новости.
-        for (int i = 0; i < 4; i++) world.AdvanceDay();
+        // Идём вперёд по дням, пока не появится активная битва события (распря/схватка за лагерь/вызов держателю).
+        for (int guard = 0; guard < 14 && !world.GetActiveEvents().Any(e => world.IsBattleEvent(e.Type) && e.Participants.Count >= 2); guard++)
+        {
+            world.AdvanceDay();
+        }
+        _battle = world.GetActiveEvents().FirstOrDefault(e => world.IsBattleEvent(e.Type) && e.Participants.Count >= 2);
+        if (_battle != null) _battle.Discovered = true;
         // Известный капитан в тени с историей поражения, шрамом и адаптациями.
-        CaptainState shadow = world.Captains.Values.FirstOrDefault(c => c.IsAlive && c.IsShadow);
+        CaptainState shadow = world.Captains.Values.FirstOrDefault(c => c.IsAlive && c.IsShadow && (_battle == null || !_battle.Participants.Contains(c.Id)));
         if (shadow != null)
         {
             shadow.Known = true;
@@ -351,6 +357,31 @@ public partial class ScreenshotDirector : Node
                 _game.Hud.ClearMessages();
             }
 
+            // 14. Активная битва события: две группы капитанов сошлись в бою на удалённом урочище/у лагеря.
+            if (_battle != null && _game.Nemesis.TryEventPoint(_battle, out float bx, out float bz))
+            {
+                Vector3 center = new Vector3(bx, 0f, bz);
+                Vector3 toward = new Vector3(-bx, 0f, -bz);
+                if (toward.LengthSquared() < 0.01f) toward = new Vector3(0, 0, -1);
+                Vector3 viewPos = center + toward.Normalized() * 7.6f;
+                viewPos.Y = Terrain.Height(viewPos.X, viewPos.Z) + 0.25f;
+                float faceYaw = Mathf.Atan2(-(center.X - viewPos.X), -(center.Z - viewPos.Z));
+                p.DebugTeleport(viewPos, faceYaw, -0.1f);
+                p.DebugRefill();
+                p.DebugSetLock(null);
+                p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                _game.ActivateEventBattle(_battle.Id);
+                _game.Hud.ClearMessages();
+                GameRoot.ScreenshotFreezeEnemies = false;
+                Engine.TimeScale = 0.5;
+                await Wait(2.7f);
+                if (_game.IsDialogueOpen) _game.CloseDialogue();
+                p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                await Shot("14_event_battle.png");
+                GameRoot.ScreenshotFreezeEnemies = true;
+                Engine.TimeScale = 0.4;
+            }
+
             // 09. Карта леса: метки капитанов и событий; наводим курсор на метку держателя, чтобы показать подсказку.
             await Frames(6);
             _game.OpenMap();
@@ -361,14 +392,16 @@ public partial class ScreenshotDirector : Node
             await Shot("09_map.png");
             _game.CloseMap();
 
-            // 13. Журнал капитанов в пещере.
+            // 13. Журнал капитанов в пещере: модели известных капитанов и тени неизвестных.
             await Frames(3);
-            _game.EnterCave("День 5. Тролль вернулся в логово.");
+            _game.EnterCave("Тролль вернулся в логово.");
             await Frames(4);
             _game.OpenJournal();
-            await Frames(4);
-            Input.WarpMouse(new Vector2(300f, 210f));
-            await Frames(4);
+            _game.JournalScreen.DebugShowAll(true);
+            _game.JournalScreen.DebugScrollRows(2);
+            await Wait(2.6f);
+            Input.WarpMouse(new Vector2(300f, 200f));
+            await Frames(6);
             await Shot("13_journal.png");
             _game.CloseJournal();
 

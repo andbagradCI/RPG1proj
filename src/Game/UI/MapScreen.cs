@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -154,6 +154,25 @@ public partial class MapScreen : Control
         DrawString(font, pos, text, align, width, size, color);
     }
 
+
+    private static Color EventColor(NemesisEventType type) => type switch
+    {
+        NemesisEventType.ContestCamp => Palette.Hex("#ff9a5c"),
+        NemesisEventType.ChallengeHolder => Palette.Hex("#ff6a5a"),
+        NemesisEventType.Ambush => Palette.Hex("#ff7a3d"),
+        NemesisEventType.Feud => Palette.Hex("#c98cff"),
+        NemesisEventType.Ritual => Palette.Hex("#b070ff"),
+        NemesisEventType.Recruit => Palette.Hex("#6fe3d0"),
+        _ => Palette.Hex("#9fd89a"),
+    };
+
+    private void DrawDiamond(Vector2 c, float r, Color fill, Color outline, float width)
+    {
+        Vector2[] pts = { c + new Vector2(0, -r), c + new Vector2(r, 0), c + new Vector2(0, r), c + new Vector2(-r, 0) };
+        DrawColoredPolygon(pts, fill);
+        DrawPolyline(new[] { pts[0], pts[1], pts[2], pts[3], pts[0] }, outline, width, true);
+    }
+
     public override void _Draw()
     {
         if (_game == null) return;
@@ -165,10 +184,9 @@ public partial class MapScreen : Control
         NemesisWorld world = _game.Nemesis;
         if (world != null)
         {
-            Label(font, new Vector2(MapX0 + 170f, 42), $"День {world.Day}  ·  Трофеи: {world.Trophies}  ·  наведите на метку капитана или события", 12, Palette.Hex("#a7b0c2"));
+            Label(font, new Vector2(MapX0 + 170f, 42), $"День {world.Day}  ·  Трофеи: {world.Trophies}", 12, Palette.Hex("#a7b0c2"));
         }
         Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "M / Esc — закрыть", 12, Palette.Hex("#8d97aa"));
-        Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "Логово — север · Река — юг", 12, Palette.Hex("#8d97aa"), HorizontalAlignment.Right, MapW);
 
         DrawRect(new Rect2(MapX0, MapY0, MapW, MapH), Palette.Hex("#0f1512"));
         Rect2 mapRect = new(MapX0, MapY0, MapW, MapH);
@@ -256,6 +274,9 @@ public partial class MapScreen : Control
         _eventMarkers.Clear();
         DrawNemesisMarkers(font);
 
+        // Панель активных событий справа от карты.
+        DrawEventsPanel(font, view, world);
+
         // Игрок.
         PlayerController player = _game.Player;
         if (player != null)
@@ -275,22 +296,21 @@ public partial class MapScreen : Control
         DrawMapTooltip(font, view);
     }
 
-    /// <summary>Метки капитанов (держатели лагерей) и известных активных событий Nemesis.</summary>
+    /// <summary>Метки держателей лагерей и известных активных событий Nemesis (с подписями, без наведения).</summary>
     private void DrawNemesisMarkers(Font font)
     {
         NemesisWorld world = _game.Nemesis;
         if (world == null) return;
 
-        // Держатели лагерей.
+        // Держатели лагерей: золотой ромб с засечками ранга.
         foreach (CampDef camp in ForestLayout.Camps)
         {
             CaptainState holder = world.HolderOf(camp.Id);
             if (holder == null) continue;
             Vector2 cp = ToMap(camp.X, camp.Z);
-            Vector2 mp = cp + new Vector2(6f, -17f);
+            Vector2 mp = cp + new Vector2(5f, -17f);
             Color col = Palette.Hex("#ffd98a");
-            DrawColoredPolygon(new[] { mp + new Vector2(0, -7), mp + new Vector2(7, 0), mp + new Vector2(0, 7), mp + new Vector2(-7, 0) }, col);
-            DrawPolyline(new[] { mp + new Vector2(0, -7), mp + new Vector2(7, 0), mp + new Vector2(0, 7), mp + new Vector2(-7, 0), mp + new Vector2(0, -7) }, Palette.Hex("#2a2010"), 1.4f, true);
+            DrawDiamond(mp, 7f, col, Palette.Hex("#2a2010"), 1.4f);
             for (int r = 0; r < holder.Rank; r++)
             {
                 DrawRect(new Rect2(mp.X - 5f + r * 5f, mp.Y + 9f, 4f, 3f), col);
@@ -298,40 +318,103 @@ public partial class MapScreen : Control
             _captainMarkers.Add((mp, holder));
         }
 
-        // Активные известные события.
+        // События: у лагеря — цветное кольцо и подпись под названием лагеря; в удалённом урочище — крупный маркер с подписью.
         foreach (NemesisEventState ev in world.GetKnownActiveEvents())
         {
-            Color col = ev.Type switch
-            {
-                NemesisEventType.ContestCamp => Palette.Hex("#ff9a5c"),
-                NemesisEventType.ChallengeHolder => Palette.Hex("#ff6a5a"),
-                NemesisEventType.Ambush => Palette.Hex("#ff7a3d"),
-                NemesisEventType.Feud => Palette.Hex("#c98cff"),
-                NemesisEventType.Ritual => Palette.Hex("#b070ff"),
-                NemesisEventType.Recruit => Palette.Hex("#6fe3d0"),
-                _ => Palette.Hex("#9fd89a"),
-            };
-            Vector2 mp;
-            string where;
-            if (ev.CampId.Length > 0 && ev.PoiIndex < 0)
+            if (!world.TryEventPoint(ev, out float ex, out float ez)) continue;
+            Color col = EventColor(ev.Type);
+            Vector2 mp = ToMap(ex, ez);
+            bool battle = world.IsBattleEvent(ev.Type);
+            if (ev.CampId.Length > 0)
             {
                 CampDef camp = ForestLayout.GetCamp(ev.CampId);
-                mp = ToMap(camp.X, camp.Z) + new Vector2(-18f, -16f);
-                where = camp.Name;
+                DrawArc(mp, 13.5f, 0f, Mathf.Tau, 30, col, 2.6f, true);
+                if (battle) DrawArc(mp, 17.5f, 0f, Mathf.Tau, 30, new Color(col.R, col.G, col.B, 0.55f), 2f, true);
+                string text = $"{ev.ShortRu} · {ev.DaysLeft(world.Day)} дн.";
+                bool labelLeft = camp.X > 15f;
+                if (labelLeft) Label(font, new Vector2(mp.X - 18f - 170f, mp.Y + 21f), text, 11, col.Lerp(Colors.White, 0.15f), HorizontalAlignment.Right, 170f);
+                else Label(font, new Vector2(mp.X + 20f, mp.Y + 21f), text, 11, col.Lerp(Colors.White, 0.15f));
+                _eventMarkers.Add((mp, ev));
             }
-            else if (ev.PoiIndex >= 0)
+            else
             {
-                NemesisPoiDef poi = world.Region.Pois[ev.PoiIndex];
-                mp = ToMap(poi.X, poi.Z);
-                where = poi.Name;
-                Label(font, mp + new Vector2(11f, 4f), poi.Name, 10, col.Lerp(Colors.White, 0.35f));
+                if (battle) DrawArc(mp, 13f, 0f, Mathf.Tau, 24, col, 2f, true);
+                DrawCircle(mp, 11f, new Color(col.R, col.G, col.B, 0.2f));
+                DrawDiamond(mp, 8f, col, Palette.Hex("#141018"), 1.6f);
+                string l1 = world.EventPlaceName(ev);
+                string l2 = $"{ev.ShortRu} · {ev.DaysLeft(world.Day)} дн.";
+                bool labelLeft = ex > 20f;
+                if (labelLeft)
+                {
+                    Label(font, new Vector2(mp.X - 14f - 120f, mp.Y - 2f), l1, 11, col.Lerp(Colors.White, 0.45f), HorizontalAlignment.Right, 120f);
+                    Label(font, new Vector2(mp.X - 14f - 120f, mp.Y + 11f), l2, 10, col.Lerp(Colors.White, 0.15f), HorizontalAlignment.Right, 120f);
+                }
+                else
+                {
+                    Label(font, new Vector2(mp.X + 14f, mp.Y - 2f), l1, 11, col.Lerp(Colors.White, 0.45f));
+                    Label(font, new Vector2(mp.X + 14f, mp.Y + 11f), l2, 10, col.Lerp(Colors.White, 0.15f));
+                }
+                _eventMarkers.Add((mp, ev));
             }
-            else continue;
-            // Ромбик события с обводкой.
-            DrawColoredPolygon(new[] { mp + new Vector2(0, -6), mp + new Vector2(6, 0), mp + new Vector2(0, 6), mp + new Vector2(-6, 0) }, col);
-            DrawPolyline(new[] { mp + new Vector2(0, -6), mp + new Vector2(6, 0), mp + new Vector2(0, 6), mp + new Vector2(-6, 0), mp + new Vector2(0, -6) }, Palette.Hex("#141018"), 1.5f, true);
-            _eventMarkers.Add((mp, ev));
         }
+    }
+
+    /// <summary>Постоянная панель «События в лесу» справа от карты: все известные активные события видны сразу.</summary>
+    private void DrawEventsPanel(Font font, Vector2 view, NemesisWorld world)
+    {
+        if (world == null) return;
+        float px = MapX0 + MapW + 22f;
+        float py = MapY0;
+        float pw = view.X - px - 22f;
+        if (pw < 170f) return;
+        var events = world.GetKnownActiveEvents()
+            .OrderBy(e => world.IsBattleEvent(e.Type) ? 0 : 1)
+            .ThenBy(e => e.DaysLeft(world.Day))
+            .ThenBy(e => e.Id)
+            .ToList();
+        DrawRect(new Rect2(px, py, pw, MapH), new Color(0.03f, 0.04f, 0.055f, 0.85f));
+        DrawRect(new Rect2(px, py, pw, MapH), new Color(0.35f, 0.4f, 0.5f, 0.35f), false, 1f);
+        Label(font, new Vector2(px + 14f, py + 24f), "СОБЫТИЯ В ЛЕСУ", 14, Palette.Hex("#e9dfc8"));
+        DrawLine(new Vector2(px + 14f, py + 32f), new Vector2(px + 140f, py + 32f), new Color(0.6f, 0.52f, 0.36f, 0.5f), 1.2f);
+        float y = py + 54f;
+        if (events.Count == 0)
+        {
+            Label(font, new Vector2(px + 14f, y), "В лесу тихо.", 12, Palette.Hex("#7f8a9f"));
+            return;
+        }
+        foreach (NemesisEventState ev in events)
+        {
+            if (y + 32f > py + MapH - 4f) break;
+            Color col = EventColor(ev.Type);
+            DrawDiamond(new Vector2(px + 20f, y - 4f), 5f, col, Palette.Hex("#141018"), 1.2f);
+            Label(font, new Vector2(px + 32f, y), ev.ShortRu, 13, col.Lerp(Colors.White, 0.2f));
+            string place = world.EventPlaceName(ev);
+            Label(font, new Vector2(px + 32f, y + 14f), Fit(font, place, pw - 42f, 11), 11, Palette.Hex("#c8d0dc"));
+            string tail = $"осталось {ev.DaysLeft(world.Day)} дн.";
+            if (ev.IsPublic && ev.Participants.Count > 1)
+            {
+                var names = new List<string>();
+                foreach (int pid in ev.Participants)
+                {
+                    if (world.Captains.TryGetValue(pid, out CaptainState p) && p.IsAlive) names.Add(p.FirstName);
+                }
+                if (names.Count > 0) tail += " · " + string.Join(" / ", names);
+            }
+            Label(font, new Vector2(px + 32f, y + 27f), Fit(font, tail, pw - 42f, 10), 10, Palette.Hex("#8d97aa"));
+            y += 46f;
+        }
+    }
+
+    private string Fit(Font font, string text, float width, int size)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        if (font.GetStringSize(text, HorizontalAlignment.Left, -1, size).X <= width) return text;
+        for (int len = text.Length - 1; len > 3; len--)
+        {
+            string cand = text[..len].TrimEnd() + "…";
+            if (font.GetStringSize(cand, HorizontalAlignment.Left, -1, size).X <= width) return cand;
+        }
+        return "…";
     }
 
     private void DrawMapTooltip(Font font, Vector2 view)
@@ -340,20 +423,30 @@ public partial class MapScreen : Control
         CaptainState cap = null;
         NemesisEventState evHit = null;
         Vector2 anchor = Vector2.Zero;
+        NemesisWorld world = _game.Nemesis;
         foreach (var (mpos, capState) in _captainMarkers)
         {
             if (mpos.DistanceTo(mouse) <= 12f) { cap = capState; anchor = mpos; break; }
+        }
+        if (cap == null && world != null)
+        {
+            foreach (CampDef camp in ForestLayout.Camps)
+            {
+                CaptainState holderAt = world.HolderOf(camp.Id);
+                if (holderAt == null) continue;
+                Vector2 cp = ToMap(camp.X, camp.Z);
+                if (cp.DistanceTo(mouse) <= 14f) { cap = holderAt; anchor = cp; break; }
+            }
         }
         if (cap == null)
         {
             foreach (var (mpos, ev) in _eventMarkers)
             {
-                if (mpos.DistanceTo(mouse) <= 11f) { evHit = ev; anchor = mpos; break; }
+                if (mpos.DistanceTo(mouse) <= 13f) { evHit = ev; anchor = mpos; break; }
             }
         }
         if (cap == null && evHit == null) return;
 
-        NemesisWorld world = _game.Nemesis;
         var lines = new List<(string text, Color col, int size)>();
         string title;
         Color accent = Palette.Hex("#ffd98a");
@@ -368,27 +461,27 @@ public partial class MapScreen : Control
             }
             NemesisEventState evNow = world?.GetActiveEventForCaptain(cap.Id);
             string goal = evNow != null
-                ? $"{evNow.TypeRu} — осталось {evNow.DaysLeft(world.Day)} дн. ({EventPlace(world, evNow)})"
+                ? $"{evNow.ShortRu} — {evNow.DaysLeft(world.Day)} дн. ({world.EventPlaceName(evNow)})"
                 : $"{NemesisDefs.Agenda(cap.Agenda).NameRu} — через {Mathf.Max(1, cap.AgendaDaysLeft)} дн.";
             lines.Add(("Затея: " + goal, Palette.Hex("#f0c070"), 11));
-            lines.Add(($"Свита: {CaptainRules.RetinueCount(cap)} · Защита: +{cap.BonusArmor * 8}%" + (cap.ScarLevel > 0 ? $" · Шрамы: {cap.ScarLevel}" : ""), Palette.Hex("#9aa6bb"), 10));
+            lines.Add(($"Свита {CaptainRules.RetinueCount(cap)} · защита +{cap.BonusArmor * 8}%" + (cap.ScarLevel > 0 ? $" · шрамы {cap.ScarLevel}" : ""), Palette.Hex("#9aa6bb"), 10));
         }
         else
         {
-            title = evHit.TypeRu;
-            accent = Palette.Hex("#ff9a5c");
-            lines.Add((EventPlace(world, evHit), Palette.Hex("#a7b0c2"), 11));
+            title = evHit.ShortRu;
+            accent = EventColor(evHit.Type);
+            lines.Add((world.EventPlaceName(evHit), Palette.Hex("#a7b0c2"), 11));
             lines.Add(($"Осталось дней: {evHit.DaysLeft(world.Day)}", Palette.Hex("#f0c070"), 11));
             var names = new List<string>();
             foreach (int pid in evHit.Participants)
             {
                 if (world != null && world.Captains.TryGetValue(pid, out CaptainState p) && p.IsAlive)
                 {
-                    names.Add($"{p.Name} ({p.ArchetypeNameRu}, {p.RankRu})" + (evHit.CampId.Length > 0 && pid == evHit.Participants[0] && evHit.Type == NemesisEventType.ChallengeHolder ? " — претендент" : ""));
+                    names.Add($"{p.Name} ({p.ArchetypeNameRu}, {p.RankRu})");
                 }
             }
             if (names.Count > 0) lines.Add((string.Join("\n", names), Palette.Hex("#dfe5ee"), 11));
-            lines.Add(("Придите на место события, чтобы вмешаться, или дождитесь отдыха — оно разрешится само.", Palette.Hex("#9aa6bb"), 10));
+            lines.Add((world.IsBattleEvent(evHit.Type) ? "Битва начнётся при вашем приближении." : "Вмешайтесь или ждите развязки.", Palette.Hex("#9aa6bb"), 10));
         }
 
         float w = 300f;
@@ -407,7 +500,9 @@ public partial class MapScreen : Control
         }
         h += 8f;
         Vector2 pos = anchor + new Vector2(18f, -h * 0.4f);
-        if (pos.X + w > view.X - 10f) pos.X = anchor.X - w - 18f;
+        if (pos.X + w > MapX0 + MapW - 4f && anchor.X > MapX0 + MapW * 0.6f) pos.X = anchor.X - w - 18f;
+        if (pos.X + w > MapX0 + MapW - 4f) pos.X = anchor.X - w - 18f;
+        if (pos.X < 8f) pos.X = 8f;
         if (pos.Y < 10f) pos.Y = 10f;
         if (pos.Y + h > view.Y - 10f) pos.Y = view.Y - h - 10f;
         DrawRect(new Rect2(pos.X, pos.Y, w, h), new Color(0.04f, 0.05f, 0.07f, 0.96f));
@@ -419,13 +514,6 @@ public partial class MapScreen : Control
             WrapText(font, text, pos.X + 12f, cy, innerW, size, col, size + 4f);
             cy += lh + 5f;
         }
-    }
-
-    private static string EventPlace(NemesisWorld world, NemesisEventState ev)
-    {
-        if (ev.CampId.Length > 0) return "Лагерь «" + NemesisDefs.CampName(ev.CampId) + "»";
-        if (world != null && ev.PoiIndex >= 0 && ev.PoiIndex < world.Region.Pois.Length) return "Урочище «" + world.Region.Pois[ev.PoiIndex].Name + "»";
-        return "Лес";
     }
 
     private static float EstimateWrappedHeight(Font font, string text, float width, int size, float lineH)

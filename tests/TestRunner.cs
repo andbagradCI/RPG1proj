@@ -115,6 +115,7 @@ public partial class TestRunner : Node
 
         // 10. Nemesis (M4)
         Run("Nemesis.RegionsAndDefs", Nemesis_RegionsAndDefs);
+        Run("Nemesis.RemoteSpawnsAndSingleEventPerPlace", Nemesis_RemoteSpawnsAndSingleEventPerPlace);
         Run("Nemesis.DetRandomDeterministic", Nemesis_DetRandomDeterministic);
         Run("Nemesis.InitialRoster", Nemesis_InitialRoster);
         Run("Nemesis.AdvanceDayRosterAndEvents", Nemesis_AdvanceDayRosterAndEvents);
@@ -2999,7 +3000,33 @@ public partial class TestRunner : Node
         {
             AssertEqual(r.Camps.Length, 5, $"{r.Id}: 5 лагерей");
             AssertTrue(r.Pois.Length >= 3, $"{r.Id}: есть точки интереса");
+            AssertTrue(r.RemoteSpawns.Length >= 3, $"{r.Id}: есть удалённые места для событий");
             AssertFalse(string.IsNullOrWhiteSpace(r.NameRu), $"{r.Id}: название");
+        }
+        // Удалённые места леса: далеко от лагерей, в игровой зоне, не в воде и не в реке, не дублируются.
+        NemesisRegionDef forestRegion = NemesisDefs.Region("forest");
+        AssertTrue(forestRegion.RemoteSpawns.Length >= 6, "В лесу ≥ 6 удалённых мест для событий вне лагерей");
+        AssertEqual(forestRegion.RemoteSpawns.Select(p => p.Index).Distinct().Count(), forestRegion.RemoteSpawns.Length, "Индексы удалённых мест уникальны");
+        for (int i = 0; i < forestRegion.RemoteSpawns.Length; i++)
+        {
+            NemesisPoiDef sp = forestRegion.RemoteSpawns[i];
+            AssertEqual(sp.Index, i, "Индекс удалённого места = позиции в массиве");
+            AssertFalse(string.IsNullOrWhiteSpace(sp.Name), "Название удалённого места");
+            AssertTrue(ForestLayout.IsInsidePlayable(sp.X, sp.Z, 3f), $"{sp.Name}: в игровой зоне");
+            float h = Terrain.Height(sp.X, sp.Z);
+            AssertTrue(h > Terrain.WaterY - 0.05f, $"{sp.Name}: не под водой ({h:0.00})");
+            AssertTrue(Math.Abs(sp.Z - ForestLayout.RiverCenterZ) > ForestLayout.RiverHalfWidth + 9f, $"{sp.Name}: не в речной долине");
+            foreach (CampDef camp in ForestLayout.Camps)
+            {
+                float d = MathF.Sqrt((sp.X - camp.X) * (sp.X - camp.X) + (sp.Z - camp.Z) * (sp.Z - camp.Z));
+                AssertTrue(d > Terrain.CampBlendRadius, $"{sp.Name}: удалено от лагеря {camp.Id} ({d:0.0} м)");
+            }
+            foreach (NemesisPoiDef other in forestRegion.RemoteSpawns)
+            {
+                if (other.Index == sp.Index) continue;
+                float d = MathF.Sqrt((sp.X - other.X) * (sp.X - other.X) + (sp.Z - other.Z) * (sp.Z - other.Z));
+                AssertTrue(d > 16f, $"{sp.Name}: не рядом с {other.Name} ({d:0.0} м)");
+            }
         }
         AssertFalse(NemesisDefs.Region("swamp").IsImplemented, "Болота — заготовка");
         AssertFalse(NemesisDefs.Region("highlands").IsImplemented, "Нагорья — заготовка");
@@ -3079,6 +3106,68 @@ public partial class TestRunner : Node
         r2.Shuffle(l2);
         AssertTrue(list.SequenceEqual(l2), "Shuffle детерминирован");
         AssertTrue(list.OrderBy(x => x).SequenceEqual(new[] { 1, 2, 3, 4, 5, 6, 7 }), "Shuffle — перестановка");
+    }
+
+    private static void Nemesis_RemoteSpawnsAndSingleEventPerPlace()
+    {
+        NemesisRegionDef forest = NemesisDefs.Region("forest");
+        foreach (int seed in new[] { 101, 202, 303, 404, 505, 606 })
+        {
+            NemesisWorld w = NemesisWorld.CreateNew(seed);
+            int nonCampEvents = 0;
+            int campEvents = 0;
+            for (int d = 0; d < 32; d++)
+            {
+                w.AdvanceDay();
+                List<NemesisEventState> pending = w.Events.Where(e => !e.Resolved).ToList();
+                foreach (IGrouping<string, NemesisEventState> g in pending.Where(e => e.CampId.Length > 0).GroupBy(e => e.CampId))
+                {
+                    AssertEqual(g.Count(), 1, $"seed {seed}, день {w.Day}: не более 1 события на лагерь {g.Key}");
+                }
+                foreach (IGrouping<int, NemesisEventState> g in pending.Where(e => e.RemoteIndex >= 0).GroupBy(e => e.RemoteIndex))
+                {
+                    AssertEqual(g.Count(), 1, $"seed {seed}, день {w.Day}: не более 1 события на удалённое место {g.Key}");
+                }
+                foreach (NemesisEventState ev in pending)
+                {
+                    if (ev.CampId.Length > 0)
+                    {
+                        campEvents++;
+                        AssertTrue(ForestLayout.Camps.Any(c => c.Id == ev.CampId), "Событие лагеря привязано к лагерю региона");
+                        AssertEqual(ev.RemoteIndex, -1, "Событие лагеря не имеет удалённого индекса");
+                        AssertEqual(ev.PoiIndex, -1, "События не используют старые ближние POI");
+                    }
+                    else
+                    {
+                        nonCampEvents++;
+                        AssertTrue(ev.RemoteIndex >= 0 && ev.RemoteIndex < forest.RemoteSpawns.Length, $"Событие вне лагеря — в удалённом месте ({ev.TypeRu}, remote={ev.RemoteIndex})");
+                        AssertEqual(ev.PoiIndex, -1, "События вне лагерей не привязаны к старым POI");
+                        AssertTrue(w.TryEventPoint(ev, out float ex, out float ez), "У удалённого события есть точка мира");
+                        NemesisPoiDef sp = forest.RemoteSpawns[ev.RemoteIndex];
+                        AssertNear(ex, sp.X, "X удалённого события", 1e-4);
+                        AssertNear(ez, sp.Z, "Z удалённого события", 1e-4);
+                        AssertEqual(w.EventPlaceName(ev), sp.Name, "Название места события");
+                        foreach (CampDef camp in ForestLayout.Camps)
+                        {
+                            float dist = MathF.Sqrt((sp.X - camp.X) * (sp.X - camp.X) + (sp.Z - camp.Z) * (sp.Z - camp.Z));
+                            AssertTrue(dist > Terrain.CampBlendRadius, $"{ev.TypeRu} в {sp.Name}: вне лагерей ({dist:0.0} м до {camp.Id})");
+                        }
+                    }
+                }
+            }
+            AssertTrue(nonCampEvents > 0, $"seed {seed}: за 32 дня были события вне лагерей");
+            AssertTrue(campEvents > 0, $"seed {seed}: за 32 дня были события в лагерях");
+        }
+        // Прямая проверка: HasEventAtCamp видит запланированное событие лагеря (и только его).
+        NemesisWorld w2 = NemesisWorld.CreateNew(4242);
+        AssertTrue(w2.Events.Count == 0, "На старте событий нет");
+        AssertFalse(w2.HasEventAtCamp("lumberjacks"), "На старте лагерь свободен от событий");
+        for (int d = 0; d < 6 && w2.Events.Count(e => !e.Resolved && e.CampId.Length > 0) == 0; d++) w2.AdvanceDay();
+        AssertTrue(w2.Events.Any(e => !e.Resolved && e.CampId.Length > 0), "За несколько дней возникло событие лагеря");
+        foreach (NemesisEventState ev in w2.Events.Where(e => !e.Resolved && e.CampId.Length > 0))
+        {
+            AssertTrue(w2.HasEventAtCamp(ev.CampId), "HasEventAtCamp видит событие");
+        }
     }
 
     private static void Nemesis_InitialRoster()
@@ -3413,7 +3502,7 @@ public partial class TestRunner : Node
                 AssertTrue(ev.Participants.Count >= 1 && ev.Participants.Count <= 2, "У события 1–2 участника");
                 AssertTrue(ev.ExpiresDay - ev.DayCreated == NemesisWorld.EventDurationDays - 1, "Длительность события 3 дня");
                 if (ev.CampId.Length > 0) AssertTrue(ForestLayout.Camps.Any(c => c.Id == ev.CampId), "Событие привязано к лагерю региона");
-                if (ev.PoiIndex >= 0) AssertTrue(ev.PoiIndex < w.Region.Pois.Length, "Событие привязано к точке интереса региона");
+                else AssertTrue(ev.RemoteIndex >= 0 && ev.RemoteIndex < w.Region.RemoteSpawns.Length && ev.PoiIndex < 0, "Событие вне лагеря — в удалённом урочище");
             }
             // Иногда игрок съедает держателя — лагерь не должен оставаться без хозяина навсегда.
             if (d % 9 == 4)

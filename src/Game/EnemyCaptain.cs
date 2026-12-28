@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -68,6 +68,8 @@ public partial class Enemy
     private float _shieldHp;
     private float _shieldTimer;
     private float _shieldMsgCd;
+    private Enemy _foeTarget;
+    private bool _foeRanged;
     private readonly List<DelayedAoe> _aoes = new();
 
     public void SetupCaptain(GameRoot game, CaptainState state, string campId, Vector3 home, int seed)
@@ -99,6 +101,12 @@ public partial class Enemy
     {
         if (_captain == null || _state == EnemyState.Dead || _captainFightOver) return;
         _aggro = true;
+        _playerHostileTimer = 8f;
+        if (Dormant)
+        {
+            Dormant = false;
+            if (EventId >= 0 && _game != null) _game.ActivateEventBattle(EventId);
+        }
         if (!_retreating) _state = EnemyState.Chase;
         AlertGroup();
     }
@@ -109,6 +117,12 @@ public partial class Enemy
         if (_state == EnemyState.Dead || _captain != null) return;
         if (_leader != null && !_leader.IsAlive) return;
         _aggro = true;
+        _playerHostileTimer = 8f;
+        if (Dormant)
+        {
+            Dormant = false;
+            if (EventId >= 0 && _game != null) _game.ActivateEventBattle(EventId);
+        }
         if (_state == EnemyState.Idle) _state = EnemyState.Chase;
     }
 
@@ -128,110 +142,9 @@ public partial class Enemy
 
     private void BuildCaptainModel()
     {
-        Color cloth = Palette.Hex(Def.ColorHex);
-        Color skin = Palette.Hex("#d6a982");
-        Color dark = Palette.Hex("#2e2e36");
-        Color steel = Palette.Hex("#c2cad4");
-        Color gold = Palette.Hex("#d9b655");
-        Node3D root = _model;
-        root.Scale = Vector3.One * 1.17f;
-
-        Palette.Capsule(0.18f, 0.9f, dark, new Vector3(-0.2f, 0.45f, 0), root);
-        Palette.Capsule(0.18f, 0.9f, dark, new Vector3(0.2f, 0.45f, 0), root);
-        Palette.Capsule(0.44f, 1.2f, cloth, new Vector3(0, 1.2f, 0), root);
-        Palette.Capsule(0.16f, 0.7f, cloth, new Vector3(-0.56f, 1.32f, -0.05f), root);
-        Palette.Sphere(0.27f, skin, new Vector3(0, 2.0f, 0), false, root);
-
-        _weaponPivot = new Node3D { Position = new Vector3(0.54f, 1.58f, -0.05f) };
-        root.AddChild(_weaponPivot);
-        Palette.Capsule(0.13f, 0.7f, cloth, new Vector3(0, -0.2f, 0), _weaponPivot);
-
-        // Плащ-накидка цвета архетипа.
-        Palette.Box(new Vector3(0.74f, 1.15f, 0.08f), cloth.Darkened(0.3f), new Vector3(0, 1.12f, 0.37f), false, root);
-
-        // Ранг: гребень на шлеме/голове (Старший) и золотая перекладина (Командор).
-        if (_captain.Rank >= 2)
-        {
-            Palette.Cylinder(0.09f, 0.14f, 0.24f, gold, new Vector3(0, 2.36f, 0.02f), 8, false, root);
-        }
-        if (_captain.Rank >= 3)
-        {
-            Palette.Box(new Vector3(0.56f, 0.08f, 0.07f), gold, new Vector3(0, 2.3f, 0.02f), false, root);
-        }
-        // Шрам через лицо.
-        if (_captain.ScarLevel > 0)
-        {
-            var scar = Palette.Box(new Vector3(0.36f, 0.055f, 0.06f), Palette.Hex("#7a2626"), new Vector3(0, 2.05f, -0.25f), false, root);
-            scar.Rotation = new Vector3(0, 0, 0.6f);
-        }
-
-        // Глаза: цвет зависит от ключевой адаптации.
-        Color eye = Palette.Hex("#ffcf4a");
-        if (_captain.HasAdaptation(AdaptationType.FireWard)) eye = Palette.Hex("#ff7a2f");
-        else if (_captain.HasAdaptation(AdaptationType.SpiritWard)) eye = Palette.Hex("#8fe0c8");
-        else if (_captain.HasAdaptation(AdaptationType.StoneThroat)) eye = Palette.Hex("#b8b8b0");
-        else if (_captain.HasAdaptation(AdaptationType.PhantomStep)) eye = Palette.Hex("#c9a6ff");
-        else if (_captain.HasAdaptation(AdaptationType.ConsecratedBlood)) eye = Palette.Hex("#fff2b0");
-        else if (_captain.HasAdaptation(AdaptationType.RuneDeaf)) eye = Palette.Hex("#9fa8b8");
-        Palette.Sphere(0.052f, eye, new Vector3(-0.11f, 2.045f, -0.245f), true, root);
-        Palette.Sphere(0.052f, eye, new Vector3(0.11f, 2.045f, -0.245f), true, root);
-
-        switch (_captain.Archetype)
-        {
-            case CaptainArchetype.Knight:
-                Palette.Cylinder(0.3f, 0.34f, 0.32f, steel, new Vector3(0, 2.16f, 0), 10, false, root);
-                Palette.Box(new Vector3(0.07f, 0.3f, 0.5f), Palette.Hex("#b04a3a"), new Vector3(0, 2.42f, 0.02f), false, root);
-                Palette.Box(new Vector3(0.1f, 0.1f, 1.35f), steel, new Vector3(0, -0.35f, -0.74f), false, _weaponPivot);
-                Palette.Box(new Vector3(0.42f, 0.12f, 0.1f), gold, new Vector3(0, -0.35f, -0.1f), false, _weaponPivot);
-                _shieldMesh = Palette.Box(new Vector3(0.14f, 1.3f, 0.95f), Palette.Hex("#3f5f8c"), new Vector3(-0.62f, 1.3f, -0.36f), false, root);
-                Palette.Box(new Vector3(0.16f, 0.36f, 0.36f), gold, new Vector3(-0.68f, 1.38f, -0.4f), false, root);
-                break;
-            case CaptainArchetype.Duelist:
-                Palette.Sphere(0.29f, Palette.Hex("#8f7a4a"), new Vector3(0, 2.14f, 0), false, root);
-                Palette.Box(new Vector3(0.1f, 0.08f, 0.55f), Palette.Hex("#e8e0c8"), new Vector3(0, 2.44f, 0.1f), false, root);
-                Palette.Cylinder(0.045f, 0.045f, 3.3f, steel, new Vector3(0, -0.2f, -1.45f), 6, false, _weaponPivot).Rotation = new Vector3(Mathf.Pi / 2f, 0, 0);
-                var tip = Palette.Cylinder(0f, 0.12f, 0.45f, gold, new Vector3(0, -0.2f, -3.2f), 6, false, _weaponPivot);
-                tip.Rotation = new Vector3(-Mathf.Pi / 2f, 0, 0);
-                Palette.Box(new Vector3(0.56f, 0.8f, 0.06f), Palette.Hex("#8a3b2e"), new Vector3(0, 1.4f, 0.4f), false, root);
-                break;
-            case CaptainArchetype.Ranger:
-                Palette.Cylinder(0.3f, 0.38f, 0.34f, Palette.Hex("#34512f"), new Vector3(0, 2.18f, 0.04f), 8, false, root);
-                var bow = new Node3D { Position = new Vector3(-0.56f, 1.48f, -0.22f) };
-                root.AddChild(bow);
-                Palette.Capsule(0.1f, 0.65f, cloth, new Vector3(0, -0.15f, 0), bow);
-                var b1 = Palette.Box(new Vector3(0.07f, 0.09f, 1.3f), Palette.Hex("#8a6a45"), new Vector3(0, 0, -0.5f), false, bow);
-                b1.Rotation = new Vector3(0.42f, 0, 0);
-                var b2 = Palette.Box(new Vector3(0.07f, 0.09f, 1.3f), Palette.Hex("#8a6a45"), new Vector3(0, 0, -0.5f), false, bow);
-                b2.Rotation = new Vector3(-0.42f, 0, 0);
-                Palette.Box(new Vector3(0.02f, 1.1f, 0.02f), Palette.Hex("#e8e2d0"), new Vector3(0, 0, -1.0f), false, bow);
-                Palette.Box(new Vector3(0.16f, 0.72f, 0.16f), Palette.Hex("#6d4e34"), new Vector3(-0.3f, 1.62f, 0.34f), false, root);
-                Palette.Box(new Vector3(0.05f, 0.22f, 0.05f), Palette.Hex("#d9d2c0"), new Vector3(-0.3f, 2.06f, 0.34f), false, root);
-                break;
-            case CaptainArchetype.Mage:
-                Palette.Cylinder(0.34f, 0.52f, 1.05f, Palette.Hex("#342c60"), new Vector3(0, 0.56f, 0), 8, false, root);
-                Palette.Cylinder(0.34f, 0.36f, 0.28f, Palette.Hex("#2f2a55"), new Vector3(0, 2.18f, 0.03f), 10, false, root);
-                Palette.Cylinder(0.05f, 0.32f, 0.62f, Palette.Hex("#3d3470"), new Vector3(0, 2.62f, 0.06f), 8, false, root);
-                Palette.Box(new Vector3(0.08f, 0.08f, 2.3f), Palette.Hex("#5a4630"), new Vector3(0, -0.25f, -1.0f), false, _weaponPivot);
-                Palette.Sphere(0.2f, Palette.Hex("#b070ff"), new Vector3(0, -0.25f, -2.2f), true, _weaponPivot);
-                Palette.Sphere(0.34f, cloth.Lightened(0.25f), new Vector3(-0.5f, 1.72f, -0.02f), false, root);
-                break;
-            case CaptainArchetype.Priest:
-                Palette.Cylinder(0.3f, 0.48f, 1.05f, Palette.Hex("#d8cfb4"), new Vector3(0, 0.56f, 0), 8, false, root);
-                Palette.Cylinder(0.3f, 0.34f, 0.34f, Palette.Hex("#e8dfc8"), new Vector3(0, 2.2f, 0.02f), 8, false, root);
-                Palette.Box(new Vector3(0.09f, 0.44f, 0.32f), gold, new Vector3(0, 2.42f, 0), false, root);
-                Palette.Box(new Vector3(0.32f, 0.09f, 0.34f), gold, new Vector3(0, 2.36f, 0), false, root);
-                Palette.Box(new Vector3(0.08f, 0.08f, 2.0f), Palette.Hex("#7c5a3c"), new Vector3(0, -0.25f, -0.9f), false, _weaponPivot);
-                var sun = Palette.Cylinder(0.2f, 0.2f, 0.06f, gold, new Vector3(0, -0.25f, -1.9f), 10, false, _weaponPivot);
-                sun.Rotation = new Vector3(Mathf.Pi / 2f, 0, 0);
-                Palette.Sphere(0.1f, Palette.Hex("#ffe08a"), new Vector3(0, -0.25f, -1.96f), true, _weaponPivot);
-                break;
-        }
-        // Кольцо у ног: есть адаптации (цвет — по ключевой).
-        if (_captain.Adaptations.Count > 0)
-        {
-            var ring = Palette.Cylinder(0.62f, 0.62f, 0.03f, eye, new Vector3(0, 0.03f, 0), 18, true, root);
-            ring.MaterialOverride = Palette.Unshaded(eye, 0.55f);
-        }
+        CaptainModels.Parts parts = CaptainModels.Build(_model, _captain);
+        _weaponPivot = parts.WeaponPivot;
+        _shieldMesh = parts.ShieldMesh;
     }
 
     // ===== Основной тик капитана =====
@@ -273,6 +186,9 @@ public partial class Enemy
             GravityAndSlide(Vector3.Zero, dt, true);
             return;
         }
+
+        // Активная битва события: пока игрок не втянут, капитан дерётся с противоположной стороной.
+        if (TryTickCaptainFoeBattle(player, dt)) return;
 
         Vector3 toPlayer = player.GlobalPosition - GlobalPosition;
         toPlayer.Y = 0;
@@ -981,7 +897,7 @@ public partial class Enemy
             StartRetreat();
             return;
         }
-        CaptainDie(source == "melee" ? "убит в бою" : "убит способностью", ability);
+        CaptainDie(KilledByPlayer ? (source == "melee" ? "убит в бою" : "убит способностью") : "пал в схватке", ability);
     }
 
     private void StartRetreat()
@@ -1002,7 +918,9 @@ public partial class Enemy
         }
         else
         {
-            Vector3 away = player != null ? GlobalPosition - player.GlobalPosition : Forward();
+            Vector3 away = _foeTarget != null && IsInstanceValid(_foeTarget) && _foeTarget.IsAlive
+                ? GlobalPosition - _foeTarget.GlobalPosition
+                : (player != null ? GlobalPosition - player.GlobalPosition : Forward());
             away.Y = 0;
             if (away.LengthSquared() < 0.01f) away = new Vector3(0f, 0f, 1f);
             away = away.Normalized();
@@ -1011,7 +929,7 @@ public partial class Enemy
             if (Terrain.Height(cx, cz) < Terrain.WaterY + 0.2f) { cx = GlobalPosition.X; cz = GlobalPosition.Z; }
             _retreatTarget = new Vector3(cx, 0f, cz);
         }
-        _game.Hud.PushMessage($"{_captain.Name} отступает! Догоните и добейте — или он вернётся сильнее.", Palette.Hex("#ff8a5c"), 2.6f);
+        _game.Hud.PushMessage($"{_captain.Name} отступает!", Palette.Hex("#ff8a5c"), 2.2f);
         Speak("retreat");
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.8f, Palette.Hex("#ff8a5c"), 0.35f);
     }
@@ -1072,4 +990,221 @@ public partial class Enemy
 
     /// <summary>Отладочная установка HP капитана (для тестов/скриншотов).</summary>
     public void DebugSetHealth(double hp) => Health = Math.Max(1, Math.Min(MaxHealth, hp));
+
+    // ===== Активные битвы между участниками событий (схватки за лагерь, распри, вызовы держателям) =====
+
+    /// <summary>Выбор противника из противоположной стороны события (капитаны — приоритетная цель).</summary>
+    private Enemy PickFoe(float dt)
+    {
+        if (_foeTarget != null)
+        {
+            if (!IsInstanceValid(_foeTarget) || !_foeTarget.IsAlive || _foeTarget.Dormant || !_foeTarget.InEventBattle || _foeTarget.Faction == 0 || _foeTarget.Faction == Faction)
+            {
+                _foeTarget = null;
+            }
+        }
+        if (_foeTarget != null && _foeTarget.GlobalPosition.DistanceTo(GlobalPosition) < 46f) return _foeTarget;
+        _foeScanTimer -= dt;
+        if (_foeTarget != null && _foeScanTimer > 0f) return _foeTarget;
+        _foeScanTimer = 0.35f;
+        Enemy best = null;
+        float bestD = float.MaxValue;
+        foreach (Enemy e in _game.Enemies)
+        {
+            if (e == null || ReferenceEquals(e, this) || !e.IsAlive || e.Dormant || !e.InEventBattle) continue;
+            if (e.Faction == 0 || e.Faction == Faction) continue;
+            float d = Mathf.Abs(e.GlobalPosition.X - GlobalPosition.X) + Mathf.Abs(e.GlobalPosition.Z - GlobalPosition.Z);
+            if (e.IsCaptain) d -= 3f;
+            if (d < bestD)
+            {
+                bestD = d;
+                best = e;
+            }
+        }
+        _foeTarget = best;
+        return _foeTarget;
+    }
+
+    // --- Рядовые телохранители ---
+
+    private void TickFoeBattle(Enemy foe, float dt)
+    {
+        Vector3 to = foe.GlobalPosition - GlobalPosition;
+        to.Y = 0;
+        float dist = to.Length();
+        Vector3 dir = dist > 0.001f ? to / dist : Vector3.Zero;
+        if (_state == EnemyState.Stagger)
+        {
+            _staggerTimer -= dt;
+            if (_staggerTimer <= 0f) _state = EnemyState.Chase;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
+        if (_state == EnemyState.Windup)
+        {
+            TickFoeWindup(foe, dir, dist, dt);
+            return;
+        }
+        if (_state == EnemyState.Recover)
+        {
+            FaceDirection(dir, dt, 6f);
+            _recoverTimer -= dt;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+            return;
+        }
+        FaceDirection(dir, dt, 7f);
+        if (_state != EnemyState.Chase) _state = EnemyState.Chase;
+        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
+        bool ranged = Def.IsRanged && !Def.ThrowsNet;
+        if (ranged)
+        {
+            Vector3 move;
+            if (dist < (float)Def.RetreatRange) move = -dir * speed;
+            else if (dist > (float)Def.PreferredMaxRange) move = dir * speed;
+            else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.4f;
+            GravityAndSlide(move, dt, true);
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange && dist >= 2.2f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 4.5f)
+            {
+                _attackCd = (float)Def.AttackCooldown;
+                StartWindup(AttackDirection.Thrust, (float)Def.Windup, true, false);
+            }
+        }
+        else
+        {
+            if (dist > (float)Def.AttackRange * 0.85f) GravityAndSlide(NavigateDirection(foe.GlobalPosition, dir) * speed, dt, true);
+            else GravityAndSlide(Vector3.Zero, dt, true);
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f + 0.35f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
+            {
+                _attackCd = (float)Def.AttackCooldown;
+                StartWindup(PickDirection(), (float)Def.Windup, false, false);
+            }
+        }
+    }
+
+    private void TickFoeWindup(Enemy foe, Vector3 dir, float dist, float dt)
+    {
+        _windupTimer += dt;
+        if (_windupTimer < _windup * 0.55f) FaceDirection(dir, dt, 4f);
+        GravityAndSlide(Vector3.Zero, dt, true);
+        if (_windupTimer < _windup) return;
+        if (foe != null && IsInstanceValid(foe) && foe.IsAlive && !foe.Dormant)
+        {
+            double dmgMult = _damageBuffTimer > 0f ? 1.2 : 1.0;
+            if (_windupIsRanged)
+            {
+                float flight = dist / 16f;
+                Vector3 origin = GlobalPosition + new Vector3(0, 1.4f, 0) + dir * 0.6f;
+                Vector3 tp = foe.GlobalPosition + foe.Velocity * flight * 0.75f + new Vector3(0, 1.1f, 0);
+                Vector3 d = (tp - origin).Normalized();
+                string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
+                var spec = ProjectileSpec.Enemy(kind, origin, d * 16f, Def.Damage * 1.15 * dmgMult, AttackDirection.Thrust, 0.55f);
+                spec.Faction = Faction;
+                _game.SpawnProjectile(spec);
+            }
+            else if (dist <= (float)Def.AttackRange + 1.1f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
+            {
+                foe.ReceiveMeleeAttack(_pendingDir, Def.Damage * 1.15 * dmgMult, 1.0, 1.0, "melee", false);
+            }
+        }
+        _recoverTimer = 0.3f;
+        _state = EnemyState.Recover;
+    }
+
+    // --- Капитаны ---
+
+    private bool TryTickCaptainFoeBattle(PlayerController player, float dt)
+    {
+        if (!InEventBattle || Faction == 0 || _playerHostileTimer > 0f) return false;
+        Enemy foe = PickFoe(dt);
+        if (foe == null) return false;
+        Vector3 to = foe.GlobalPosition - GlobalPosition;
+        to.Y = 0;
+        float dist = to.Length();
+        Vector3 dir = dist > 0.001f ? to / dist : Vector3.Zero;
+        _attackCd = Mathf.Max(0f, _attackCd - dt);
+        if (_state == EnemyState.Stagger)
+        {
+            _staggerTimer -= dt;
+            if (_staggerTimer <= 0f) _state = EnemyState.Chase;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return true;
+        }
+        if (_state == EnemyState.Windup)
+        {
+            _windupTimer += dt;
+            if (_windupTimer < _windup * 0.55f) FaceDirection(dir, dt, 4f);
+            GravityAndSlide(Vector3.Zero, dt, true);
+            if (_windupTimer >= _windup)
+            {
+                ExecuteFoeStrike(foe, dist);
+                _recoverTimer = 0.45f;
+                _state = EnemyState.Recover;
+                _captainActionRu = "";
+            }
+            return true;
+        }
+        if (_state == EnemyState.Recover)
+        {
+            FaceDirection(dir, dt, 4f);
+            _recoverTimer -= dt;
+            GravityAndSlide(Vector3.Zero, dt, true);
+            if (_recoverTimer <= 0f) _state = EnemyState.Chase;
+            return true;
+        }
+        FaceDirection(dir, dt, 7f);
+        _state = EnemyState.Chase;
+        float speed = (float)Def.MoveSpeed * (_slowTimer > 0f ? _slowMult : 1f) * (_hasteTimer > 0f ? 1.25f : 1f);
+        bool ranged = _captain.Archetype is CaptainArchetype.Ranger or CaptainArchetype.Mage or CaptainArchetype.Priest;
+        if (ranged)
+        {
+            _captainActionRu = "Бьёт чужака";
+            Vector3 move;
+            if (dist < 6f) move = -dir * speed;
+            else if (dist > 11f) move = dir * speed;
+            else move = new Vector3(-dir.Z, 0, dir.X) * _strafeDir * speed * 0.4f;
+            GravityAndSlide(move, dt, true);
+            if (_attackCd <= 0f && dist <= 14f && dist >= 2.5f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 4.5f)
+            {
+                _attackCd = (float)Def.AttackCooldown * 0.85f;
+                _foeRanged = true;
+                StartWindup(AttackDirection.Thrust, (float)Def.Windup, true, false);
+            }
+        }
+        else
+        {
+            _captainActionRu = "Атакует чужака";
+            if (dist > (float)Def.AttackRange * 0.85f) GravityAndSlide(NavigateDirection(foe.GlobalPosition, dir) * speed, dt, true);
+            else GravityAndSlide(Vector3.Zero, dt, true);
+            if (_attackCd <= 0f && dist <= (float)Def.AttackRange * 0.95f + 0.35f && Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) < 1.9f)
+            {
+                _attackCd = (float)Def.AttackCooldown * 0.9f;
+                _foeRanged = false;
+                StartWindup(PickDirection(), (float)Def.Windup, false, false);
+            }
+        }
+        return true;
+    }
+
+    private void ExecuteFoeStrike(Enemy foe, float dist)
+    {
+        if (foe == null || !foe.IsAlive) return;
+        if (_foeRanged)
+        {
+            float flight = dist / 15f;
+            Vector3 origin = GlobalPosition + new Vector3(0, 1.5f, 0) + Forward() * 0.6f;
+            Vector3 target = foe.GlobalPosition + foe.Velocity * flight * 0.75f + new Vector3(0, 1.1f, 0);
+            Vector3 d = (target - origin).Normalized();
+            string kind = string.IsNullOrEmpty(Def.ProjectileKind) ? "arrow" : Def.ProjectileKind;
+            var spec = ProjectileSpec.Enemy(kind, origin, d * 15f, CaptainDamage(1.1), AttackDirection.Thrust, 0.65f);
+            spec.Faction = Faction;
+            _game.SpawnProjectile(spec);
+        }
+        else
+        {
+            if (dist > (float)Def.AttackRange + 1.9f) return;
+            if (Mathf.Abs(foe.GlobalPosition.Y - GlobalPosition.Y) > 2.0f) return;
+            foe.ReceiveMeleeAttack(_pendingDir, CaptainDamage(1.25), 1.0, 1.0, "melee", false);
+        }
+    }
 }

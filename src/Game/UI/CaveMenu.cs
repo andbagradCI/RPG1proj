@@ -306,12 +306,7 @@ public partial class CaveMenu : Control
             Button(font, _newGameRect, "НОВАЯ ИГРА", Palette.Hex("#1b1f27"), Palette.Hex("#272d39"), Palette.Hex("#5f6a7c"), Palette.Hex("#aab3c2"), 13);
         }
 
-        // Подсказка ввода и заметка.
-        Txt(font, new Vector2(x, by + 166f), "Enter / F — в лес   ·   T — древо   ·   N — журнал   ·   R — отдых (новый день)", 11, Palette.Hex("#7f8a9f"));
-        if (_confirmNew)
-        {
-            Txt(font, new Vector2(x, by + 182f), "«Новая игра» сбросит уровень, древо и всех капитанов. Нажмите ещё раз для подтверждения.", 11, Palette.Hex("#e07a6a"));
-        }
+        // Заметка.
         if (!string.IsNullOrEmpty(Note))
         {
             Txt(font, new Vector2(x, size.Y - 22f), Note, 12, Palette.Hex("#c8b680"));

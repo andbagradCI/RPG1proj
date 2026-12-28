@@ -208,7 +208,10 @@ public sealed class NemesisRegionDef
     public string Description { get; init; }
     public bool IsImplemented { get; init; }
     public NemesisCampSlot[] Camps { get; init; }
+    /// <summary>Ближние точки интереса (для лагерей/будущих механик).</summary>
     public NemesisPoiDef[] Pois { get; init; }
+    /// <summary>Удалённые от лагерей места: там разыгрываются события, не привязанные к лагерям (засады, распри, обряды).</summary>
+    public NemesisPoiDef[] RemoteSpawns { get; init; } = Array.Empty<NemesisPoiDef>();
 }
 
 /// <summary>Все определения Nemesis: регионы, архетипы, черты, адаптации, агенды, имена.</summary>
@@ -226,6 +229,19 @@ public static class NemesisDefs
         new() { Index = 4, Name = "Южный холм", X = 2f, Z = 42f },
     };
 
+    /// <summary>Удалённые урочища леса (не ближе ~33 м к любому лагерю) — места событий вне лагерей.</summary>
+    public static readonly NemesisPoiDef[] ForestRemoteSpawns =
+    {
+        new() { Index = 0, Name = "Мшистый угол", X = -68f, Z = -62f },
+        new() { Index = 1, Name = "Воронье урочище", X = 68f, Z = -60f },
+        new() { Index = 2, Name = "Западный бурелом", X = -74f, Z = 2f },
+        new() { Index = 3, Name = "Гнилой лог", X = -76f, Z = 18f },
+        new() { Index = 4, Name = "Ивовый берег", X = -70f, Z = 62f },
+        new() { Index = 5, Name = "Камышовая отмель", X = 74f, Z = 62f },
+        new() { Index = 6, Name = "Речной обрыв", X = -6f, Z = 64f },
+        new() { Index = 7, Name = "Сосновый бор", X = 72f, Z = 12f },
+    };
+
     private static NemesisRegionDef[] BuildRegions()
     {
         var forest = new NemesisRegionDef
@@ -236,6 +252,7 @@ public static class NemesisDefs
             IsImplemented = true,
             Camps = ForestLayout.Camps.Select(c => new NemesisCampSlot { Id = c.Id, NameRu = c.Name, X = c.X, Z = c.Z }).ToArray(),
             Pois = ForestPois,
+            RemoteSpawns = ForestRemoteSpawns,
         };
         // Заготовки регионов для будущих пакетов: та же модель ростера (5 лагерей + тени) и точек интереса.
         var swamp = new NemesisRegionDef
@@ -258,6 +275,13 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 1, Name = "Кочки", X = 26f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Затонувший сруб", X = -30f, Z = -8f },
             },
+            RemoteSpawns = new[]
+            {
+                new NemesisPoiDef { Index = 0, Name = "Гиблая топь", X = -62f, Z = -52f },
+                new NemesisPoiDef { Index = 1, Name = "Кривая ива", X = 60f, Z = -50f },
+                new NemesisPoiDef { Index = 2, Name = "Затонувшая гать", X = -62f, Z = 54f },
+                new NemesisPoiDef { Index = 3, Name = "Тихий плёс", X = 62f, Z = 52f },
+            },
         };
         var highlands = new NemesisRegionDef
         {
@@ -279,6 +303,13 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 1, Name = "Каменная осыпь", X = 28f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Сухое русло", X = -30f, Z = -8f },
             },
+            RemoteSpawns = new[]
+            {
+                new NemesisPoiDef { Index = 0, Name = "Северный ветробой", X = -62f, Z = -52f },
+                new NemesisPoiDef { Index = 1, Name = "Козья тропа", X = 60f, Z = -50f },
+                new NemesisPoiDef { Index = 2, Name = "Каменный хаос", X = -62f, Z = 54f },
+                new NemesisPoiDef { Index = 3, Name = "Орлиное гнездо", X = 62f, Z = 52f },
+            },
         };
         var underground = new NemesisRegionDef
         {
@@ -299,6 +330,13 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 0, Name = "Обвал", X = -22f, Z = -50f },
                 new NemesisPoiDef { Index = 1, Name = "Подземное озеро", X = 28f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Забытый алтарь", X = -30f, Z = -8f },
+            },
+            RemoteSpawns = new[]
+            {
+                new NemesisPoiDef { Index = 0, Name = "Дальний штрек", X = -62f, Z = -52f },
+                new NemesisPoiDef { Index = 1, Name = "Затопленный ход", X = 60f, Z = -50f },
+                new NemesisPoiDef { Index = 2, Name = "Костяная галерея", X = -62f, Z = 54f },
+                new NemesisPoiDef { Index = 3, Name = "Бездонный колодец", X = 62f, Z = 52f },
             },
         };
         return new[] { forest, swamp, highlands, underground };
@@ -518,6 +556,8 @@ public sealed class NemesisEventState
     public int ExpiresDay { get; set; }
     public string CampId { get; set; } = "";
     public int PoiIndex { get; set; } = -1;
+    /// <summary>Индекс удалённого места события (для событий вне лагерей); -1 — не используется.</summary>
+    public int RemoteIndex { get; set; } = -1;
     public List<int> Participants { get; set; } = new();
     public bool IsPublic { get; set; }
     public bool Discovered { get; set; }
@@ -534,6 +574,19 @@ public sealed class NemesisEventState
         NemesisEventType.Ambush => "Засада на тролля",
         NemesisEventType.Feud => "Распря капитанов",
         NemesisEventType.WarPrep => "Военные приготовления",
+        NemesisEventType.Ritual => "Ритуал",
+        NemesisEventType.Recruit => "Рекрутинг",
+        _ => Type.ToString(),
+    };
+
+    /// <summary>Короткое название для карты/журнала/подсказок.</summary>
+    public string ShortRu => Type switch
+    {
+        NemesisEventType.ContestCamp => "Схватка за лагерь",
+        NemesisEventType.ChallengeHolder => "Вызов держателю",
+        NemesisEventType.Ambush => "Засада",
+        NemesisEventType.Feud => "Распря",
+        NemesisEventType.WarPrep => "Приготовления",
         NemesisEventType.Ritual => "Ритуал",
         NemesisEventType.Recruit => "Рекрутинг",
         _ => Type.ToString(),
@@ -774,6 +827,55 @@ public sealed class NemesisWorld
     }
 
     public NemesisEventState GetEvent(int id) => Events.FirstOrDefault(e => e.Id == id);
+
+    /// <summary>Есть ли незавершённое (включая запланированные) событие в этом лагере. Максимум 1 событие на лагерь.</summary>
+    public bool HasEventAtCamp(string campId) => !string.IsNullOrEmpty(campId) && Events.Any(e => !e.Resolved && e.CampId == campId);
+
+    /// <summary>Занято ли удалённое место события (максимум 1 событие на место).</summary>
+    public bool HasEventAtRemote(int remoteIndex) => remoteIndex >= 0 && Events.Any(e => !e.Resolved && e.RemoteIndex == remoteIndex);
+
+    public bool IsBattleEvent(NemesisEventType type) => type is NemesisEventType.ContestCamp or NemesisEventType.Feud or NemesisEventType.ChallengeHolder;
+
+    /// <summary>Точка мира, где происходит событие (лагерь или удалённое место).</summary>
+    public bool TryEventPoint(NemesisEventState ev, out float x, out float z)
+    {
+        x = 0f;
+        z = 0f;
+        if (ev == null) return false;
+        if (!string.IsNullOrEmpty(ev.CampId))
+        {
+            foreach (CampDef camp in ForestLayout.Camps)
+            {
+                if (camp.Id == ev.CampId) { x = camp.X; z = camp.Z; return true; }
+            }
+            return false;
+        }
+        if (ev.RemoteIndex >= 0 && ev.RemoteIndex < Region.RemoteSpawns.Length)
+        {
+            NemesisPoiDef p = Region.RemoteSpawns[ev.RemoteIndex];
+            x = p.X;
+            z = p.Z;
+            return true;
+        }
+        if (ev.PoiIndex >= 0 && ev.PoiIndex < Region.Pois.Length)
+        {
+            NemesisPoiDef p = Region.Pois[ev.PoiIndex];
+            x = p.X;
+            z = p.Z;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Короткое название места события (без кавычек).</summary>
+    public string EventPlaceName(NemesisEventState ev)
+    {
+        if (ev == null) return "";
+        if (!string.IsNullOrEmpty(ev.CampId)) return NemesisDefs.CampName(ev.CampId);
+        if (ev.RemoteIndex >= 0 && ev.RemoteIndex < Region.RemoteSpawns.Length) return Region.RemoteSpawns[ev.RemoteIndex].Name;
+        if (ev.PoiIndex >= 0 && ev.PoiIndex < Region.Pois.Length) return Region.Pois[ev.PoiIndex].Name;
+        return "Лес";
+    }
 
     public NemesisEventState GetActiveEventForCaptain(int captainId)
     {
@@ -1032,6 +1134,8 @@ public sealed class NemesisWorld
 
     private NemesisEventState TryScheduleContestEvent(string campId, int dayCreated, int durationDays, int preferCaptainId, List<string> news)
     {
+        // Максимум одно событие на лагерь (включая уже запланированные на будущие дни).
+        if (HasEventAtCamp(campId)) return null;
         var candidates = Captains.Values
             .Where(c => c.IsAlive && c.Status == CaptainStatus.InShadow && !HasAnyEvent(c.Id))
             .OrderBy(c => c.Id).ToList();
@@ -1052,6 +1156,7 @@ public sealed class NemesisWorld
             ExpiresDay = dayCreated + durationDays - 1,
             CampId = campId,
             PoiIndex = -1,
+            RemoteIndex = -1,
             Participants = new List<int> { a.Id, b.Id },
             IsPublic = true,
             Discovered = true,
@@ -1065,6 +1170,19 @@ public sealed class NemesisWorld
         return ev;
     }
 
+    /// <summary>Свободное удалённое место для события вне лагеря (не занятое другим активным событием); -1 — свободных нет.</summary>
+    private int PickFreeRemoteSpawn()
+    {
+        NemesisPoiDef[] spots = Region.RemoteSpawns;
+        if (spots == null || spots.Length == 0) return -1;
+        var free = new List<int>();
+        for (int i = 0; i < spots.Length; i++)
+        {
+            if (!HasEventAtRemote(i)) free.Add(i);
+        }
+        return free.Count == 0 ? -1 : Rng.Pick(free);
+    }
+
     private bool TryStartAgendaEvent(CaptainState c, List<string> news)
     {
         if (HasAnyEvent(c.Id)) return false;
@@ -1072,6 +1190,8 @@ public sealed class NemesisWorld
 
         if (c.Status == CaptainStatus.Holder)
         {
+            // Максимум 1 событие на лагерь.
+            if (HasEventAtCamp(c.CampId)) return false;
             AgendaType agenda = c.Agenda;
             if (agenda != AgendaType.WarPrep && agenda != AgendaType.Ritual && agenda != AgendaType.Recruit) agenda = AgendaType.WarPrep;
             NemesisEventType type = agenda switch
@@ -1086,6 +1206,7 @@ public sealed class NemesisWorld
                 DayCreated = Day,
                 ExpiresDay = Day + EventDurationDays - 1,
                 CampId = c.CampId,
+                RemoteIndex = -1,
                 Participants = new List<int> { c.Id },
                 IsPublic = true,
                 Discovered = true,
@@ -1095,29 +1216,32 @@ public sealed class NemesisWorld
             return true;
         }
 
+        // События вне лагерей разыгрываются только в удалённых урочищах (по одному событию на место).
         switch (c.Agenda)
         {
             case AgendaType.AmbushTroll:
             {
-                NemesisPoiDef poi = Rng.Pick(Region.Pois);
+                int remote = PickFreeRemoteSpawn();
+                if (remote < 0) return false;
+                string place = Region.RemoteSpawns[remote].Name;
                 AddEvent(new NemesisEventState
                 {
                     Type = NemesisEventType.Ambush, DayCreated = Day, ExpiresDay = Day + EventDurationDays - 1,
-                    CampId = "", PoiIndex = poi.Index, Participants = new List<int> { c.Id }, IsPublic = false, Discovered = false,
+                    CampId = "", RemoteIndex = remote, Participants = new List<int> { c.Id }, IsPublic = false, Discovered = false,
                 });
-                news?.Add($"Слухи: у «{poi.Name}» видели вооружённых людей.");
+                news?.Add($"Слухи: в урочище «{place}» видели вооружённых людей.");
                 return true;
             }
             case AgendaType.ChallengeHolder:
             {
-                var holders = Captains.Values.Where(h => h.IsAlive && h.Status == CaptainStatus.Holder && !HasAnyEvent(h.Id)).ToList();
+                var holders = Captains.Values.Where(h => h.IsAlive && h.Status == CaptainStatus.Holder && !HasAnyEvent(h.Id) && !HasEventAtCamp(h.CampId)).ToList();
                 if (holders.Count == 0) return false;
                 CaptainState holder = holders.OrderBy(h => c.Relations.TryGetValue(h.Id, out RelationEntry r) ? r.Score : 0).First();
                 if (holders.Count > 1 && Rng.Chance(0.3)) holder = Rng.Pick(holders);
                 AddEvent(new NemesisEventState
                 {
                     Type = NemesisEventType.ChallengeHolder, DayCreated = Day, ExpiresDay = Day + EventDurationDays - 1,
-                    CampId = holder.CampId, PoiIndex = -1, Participants = new List<int> { c.Id, holder.Id }, IsPublic = true, Discovered = true,
+                    CampId = holder.CampId, RemoteIndex = -1, Participants = new List<int> { c.Id, holder.Id }, IsPublic = true, Discovered = true,
                 });
                 c.Known = true;
                 holder.Known = true;
@@ -1128,29 +1252,33 @@ public sealed class NemesisWorld
             {
                 var others = Captains.Values.Where(o => o.IsAlive && o.Id != c.Id && o.Status == CaptainStatus.InShadow && !HasAnyEvent(o.Id)).ToList();
                 if (others.Count == 0) return false;
+                int remote = PickFreeRemoteSpawn();
+                if (remote < 0) return false;
+                string place = Region.RemoteSpawns[remote].Name;
                 CaptainState other = others.OrderBy(o => c.Relations.TryGetValue(o.Id, out RelationEntry r) ? r.Score : 0).First();
-                NemesisPoiDef poi = Rng.Pick(Region.Pois);
                 AddEvent(new NemesisEventState
                 {
                     Type = NemesisEventType.Feud, DayCreated = Day, ExpiresDay = Day + EventDurationDays - 1,
-                    CampId = "", PoiIndex = poi.Index, Participants = new List<int> { c.Id, other.Id }, IsPublic = false, Discovered = false,
+                    CampId = "", RemoteIndex = remote, Participants = new List<int> { c.Id, other.Id }, IsPublic = false, Discovered = false,
                 });
-                news?.Add($"Слухи: у «{poi.Name}» сходятся в схватке двое неизвестных.");
+                news?.Add($"Слухи: в урочище «{place}» сходятся в схватке двое неизвестных.");
                 return true;
             }
             case AgendaType.Ritual:
             case AgendaType.Recruit:
             {
-                NemesisPoiDef poi = Rng.Pick(Region.Pois);
+                int remote = PickFreeRemoteSpawn();
+                if (remote < 0) return false;
+                string place = Region.RemoteSpawns[remote].Name;
                 NemesisEventType type = c.Agenda == AgendaType.Ritual ? NemesisEventType.Ritual : NemesisEventType.Recruit;
                 AddEvent(new NemesisEventState
                 {
                     Type = type, DayCreated = Day, ExpiresDay = Day + EventDurationDays - 1,
-                    CampId = "", PoiIndex = poi.Index, Participants = new List<int> { c.Id }, IsPublic = false, Discovered = false,
+                    CampId = "", RemoteIndex = remote, Participants = new List<int> { c.Id }, IsPublic = false, Discovered = false,
                 });
                 news?.Add(c.Agenda == AgendaType.Ritual
-                    ? $"Слухи: у «{poi.Name}» кто-то проводит обряд."
-                    : $"Слухи: у «{poi.Name}» вербуют людей в отряд.");
+                    ? $"Слухи: в урочище «{place}» кто-то проводит обряд."
+                    : $"Слухи: в урочище «{place}» вербуют людей в отряд.");
                 return true;
             }
         }
@@ -1333,7 +1461,7 @@ public sealed class NemesisWorld
     }
 
     /// <summary>Капитан убит игроком. Возвращает список новостей.</summary>
-    public List<string> OnCaptainKilled(int captainId, string cause, string killingAbility, List<string> topSources)
+    public List<string> OnCaptainKilled(int captainId, string cause, string killingAbility, List<string> topSources, bool awardTrophies = true)
     {
         var news = new List<string>();
         if (!Captains.TryGetValue(captainId, out CaptainState c) || !c.IsAlive) return news;
@@ -1343,16 +1471,23 @@ public sealed class NemesisWorld
 
         c.Status = CaptainStatus.Dead;
         c.DeathDay = Day;
-        c.DeathCause = string.IsNullOrEmpty(cause) ? "убит троллем" : cause;
+        c.DeathCause = string.IsNullOrEmpty(cause) ? "убит" : cause;
         c.KilledByAbility = killingAbility ?? "";
         c.CampId = "";
         c.EventId = -1;
         c.Known = true;
         if (c.AgendaDaysLeft > 0) c.AgendaDaysLeft = 0;
 
-        int trophies = CaptainRules.TrophiesForKill(c);
-        Trophies += trophies;
-        news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) погиб. Трофеи: +{trophies}.");
+        if (awardTrophies)
+        {
+            int trophies = CaptainRules.TrophiesForKill(c);
+            Trophies += trophies;
+            news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) погиб. Трофеи: +{trophies}.");
+        }
+        else
+        {
+            news.Add($"{oldName} ({c.ArchetypeNameRu}, {c.RankRu}) пал в схватке.");
+        }
 
         // Память соперников.
         foreach (CaptainState other in Captains.Values.Where(o => o.IsAlive && o.Relations.TryGetValue(captainId, out RelationEntry r) && r.Kind == RelationKind.Rival))
@@ -1592,7 +1727,7 @@ public sealed class NemesisWorld
     {
         return new NemesisEventState
         {
-            Id = e.Id, Type = e.Type, DayCreated = e.DayCreated, ExpiresDay = e.ExpiresDay, CampId = e.CampId, PoiIndex = e.PoiIndex,
+            Id = e.Id, Type = e.Type, DayCreated = e.DayCreated, ExpiresDay = e.ExpiresDay, CampId = e.CampId, PoiIndex = e.PoiIndex, RemoteIndex = e.RemoteIndex,
             Participants = new List<int>(e.Participants), IsPublic = e.IsPublic, Discovered = e.Discovered,
             Resolved = e.Resolved, ResolvedDay = e.ResolvedDay, Outcome = e.Outcome,
         };

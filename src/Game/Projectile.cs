@@ -25,6 +25,8 @@ public sealed class ProjectileSpec
     public float ExplosionRadius = 4.5f;
     public float Radius = 0.55f;
     public float Lifetime = 4f;
+    /// <summary>Сторона-владелец снаряда в событийной битве (0 — обычный враг/игрок; 1/2 — враждующие группы события).</summary>
+    public int Faction = 0;
     /// <summary>Урон горения в секунду для огненной руны (5 обычная / 10 «Пекло»).</summary>
     public double BurnDps = 5.0;
 
@@ -151,6 +153,24 @@ public partial class Projectile : Node3D
                 if (flat.Length() <= _spec.Radius + 0.55f && Mathf.Abs(d.Y) <= 1.3f)
                 {
                     OnHitEnemy(e);
+                    return;
+                }
+            }
+        }
+        else if (_spec.Faction != 0)
+        {
+            // Снаряд враждующей группы события: попадает только в живых врагов противоположной стороны.
+            foreach (Enemy e in _game.Enemies)
+            {
+                if (e == null || !e.IsAlive || e.Dormant || e.Faction == 0 || e.Faction == _spec.Faction) continue;
+                Vector3 center = e.GlobalPosition + new Vector3(0, 1.0f, 0);
+                Vector3 d = center - p2;
+                Vector2 flat = new(d.X, d.Z);
+                if (flat.Length() <= _spec.Radius + 0.85f && Mathf.Abs(d.Y) <= 1.6f)
+                {
+                    e.ReceiveFoeProjectile(_spec.Damage, _spec.Kind);
+                    FxRing.Spawn(_game.WorldRoot, e.GlobalPosition, 0.8f, _spec.Kind == "arrow" ? Palette.Hex("#ffd98a") : Palette.Hex("#b070ff"), 0.2f);
+                    QueueFree();
                     return;
                 }
             }
