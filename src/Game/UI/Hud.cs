@@ -111,7 +111,6 @@ public partial class Hud : Control
         float y = size.Y - 22f;
         Text(font, new Vector2(x, y), $"День {world.Day}", 11, new Color(0.82f, 0.85f, 0.9f, 0.75f));
         var known = world.GetKnownActiveEvents().ToList();
-        if (known.Count == 0) return;
         float ry = y - 18f;
         int shown = 0;
         foreach (NemesisEventState ev in known)
@@ -122,6 +121,12 @@ public partial class Hud : Control
             Text(font, new Vector2(x, ry), line, 11, Palette.Hex("#f0c070"));
             ry -= 16f;
             shown++;
+        }
+        // Одна короткая строка текущей цели летописи (не перегружает HUD).
+        string objective = StoryDefs.CurrentShortObjective(_game.Story);
+        if (!string.IsNullOrEmpty(objective))
+        {
+            Text(font, new Vector2(x, ry), FitText(font, "Цель: " + objective, 420f, 11), 11, Palette.Hex("#e6d6a8"));
         }
     }
 
@@ -693,9 +698,17 @@ public partial class Hud : Control
                 DialogueOption o = scene.Options[i];
                 Rect2 r = new(x + 32f + i * (ow + gap), oy, ow, 36f);
                 bool hover = r.HasPoint(GetViewport().GetMousePosition());
-                Color fill = o.Action == DialogueAction.Devour ? Palette.Hex("#3a1f1c") : o.Action == DialogueAction.Leave ? Palette.Hex("#1c222c") : Palette.Hex("#33281a");
-                Color hoverFill = o.Action == DialogueAction.Devour ? Palette.Hex("#5a2a24") : o.Action == DialogueAction.Leave ? Palette.Hex("#2a3340") : Palette.Hex("#4d3a22");
-                Color border = o.Action == DialogueAction.Devour ? Palette.Hex("#e07a6a") : Palette.Hex("#c8b680");
+                Color fill = o.Action == DialogueAction.Devour ? Palette.Hex("#3a1f1c")
+                    : o.Action == DialogueAction.Leave ? Palette.Hex("#1c222c")
+                    : o.Action == DialogueAction.StoryChoice ? Palette.Hex("#20303a")
+                    : Palette.Hex("#33281a");
+                Color hoverFill = o.Action == DialogueAction.Devour ? Palette.Hex("#5a2a24")
+                    : o.Action == DialogueAction.Leave ? Palette.Hex("#2a3340")
+                    : o.Action == DialogueAction.StoryChoice ? Palette.Hex("#2d4654")
+                    : Palette.Hex("#4d3a22");
+                Color border = o.Action == DialogueAction.Devour ? Palette.Hex("#e07a6a")
+                    : o.Action == DialogueAction.StoryChoice ? Palette.Hex("#8fc8d8")
+                    : Palette.Hex("#c8b680");
                 DrawRect(r, hover ? hoverFill : fill);
                 DrawRect(r, border, false, hover ? 2f : 1.2f);
                 DrawString(font, new Vector2(r.Position.X, r.Position.Y + 23f), $"[{o.Key}]  {o.Label}", HorizontalAlignment.Center, ow, 14, Palette.Hex("#f5edd8"));

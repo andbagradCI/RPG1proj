@@ -444,6 +444,8 @@ public partial class ScreenshotDirector : Node
             GameRoot.ScreenshotFreezePlayer = true;
             GameRoot.ScreenshotFreezeEnemies = true;
             Engine.TimeScale = 0.4;
+            // Для обзорных кадров M6/M7 снимаем сюжетные печати регионов (уровень 40 уже достаточен).
+            _game.DebugUnlockAllRegions();
 
             // 16. Цитадель лесного воеводы и сам полководец.
             _game.EnterCave("Тролль вернулся в логово.");
@@ -539,6 +541,69 @@ public partial class ScreenshotDirector : Node
                 await Frames(2);
             }
 
+            // ===== M7: сюжет — сцена выбора, летопись похода и маркер цели на карте =====
+            GameRoot.ScreenshotInvulnerable = true;
+            GameRoot.ScreenshotFreezePlayer = true;
+            GameRoot.ScreenshotFreezeEnemies = true;
+            Engine.TimeScale = 0.4;
+
+            // 25. Летопись похода в пещере: глава, хроника, линии регионов и выборы (после лесной главы, в начале болотной).
+            _game.EnterCave("Тролль вернулся в логово.");
+            await Frames(4);
+            _game.Progress.Restore(24, Progression.TotalXpForLevel(24));
+            _game.RecomputeBuild();
+            _game.DebugSetStory(BuildStoryShowcase());
+            _game.DebugUnlockAllRegions();
+            _game.OpenStory();
+            await Frames(6);
+            Input.WarpMouse(new Vector2(1230f, 700f));
+            await Frames(3);
+            await Shot("25_story_journal.png");
+            _game.CloseStory();
+            await Frames(3);
+
+            // 24. Сюжетная сцена у родового камня в лесу: две реплики-выбора (клык или корни).
+            _game.EnterCave("Тролль вернулся в логово.");
+            await Frames(3);
+            _game.Progress.Restore(18, Progression.TotalXpForLevel(18));
+            _game.RecomputeBuild();
+            _game.DebugSetStory(new StoryState());
+            _game.EnterRegion("forest");
+            await Frames(10);
+            {
+                RegionLayoutBase layout = RegionLayouts.Get("forest");
+                PlayerController p2 = _game.Player;
+                StoryPointDef waystone = StoryDefs.Point("forest_waystone");
+                Vector3 look = new(waystone.X, layout.Height(waystone.X, waystone.Z) + 1.8f, waystone.Z);
+                Vector3 pos = new(waystone.X, layout.Height(waystone.X, waystone.Z + 6.6f) + 0.15f, waystone.Z + 6.6f);
+                p2.DebugTeleport(pos, FaceYaw(pos, look), -0.12f);
+                p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                _game.Hud.ClearMessages();
+                await Frames(7);
+                _game.DebugInteractStoryPoint("forest_waystone");
+                await Frames(5);
+                await Shot("24_story_scene.png");
+                if (_game.IsDialogueOpen) _game.CloseDialogue();
+                await Frames(3);
+            }
+
+            // 26. Карта леса: маркер текущей цели летописи (родовой камень) и подсказка.
+            {
+                var mapStory = new StoryState();
+                StoryRules.ApplyEvent(mapStory, StoryRules.RegionFlag("forest"));
+                _game.DebugSetStory(mapStory);
+                _game.Hud.ClearMessages();
+                await Frames(4);
+                _game.OpenMap();
+                await Frames(6);
+                // Мир (-11,-45) → карта (604.8, 192.0).
+                Input.WarpMouse(new Vector2(604.8f, 192f));
+                await Frames(4);
+                await Shot("26_story_map.png");
+                _game.CloseMap();
+                await Frames(2);
+            }
+
             await Frames(3);
             GD.Print("ScreenshotDirector: done");
         }
@@ -547,5 +612,22 @@ public partial class ScreenshotDirector : Node
             GD.PrintErr("ScreenshotDirector failed: " + ex);
         }
         GetTree().Quit(0);
+    }
+
+    /// <summary>Демонстрационное состояние летописи для скриншота: лесная глава пройдена, начало болотной.</summary>
+    private static StoryState BuildStoryShowcase()
+    {
+        var st = new StoryState();
+        StoryRules.ApplyEvent(st, StoryRules.RegionFlag("forest"));
+        StoryRules.ApplyEvent(st, StoryRules.PointFlag("forest_waystone"));
+        StoryRules.Choose(st, "forest_waystone", "take");
+        StoryRules.Choose(st, "forest_offering", "mend");
+        StoryRules.ApplyEvent(st, StoryRules.SecondaryFlag("forest", SecondaryKind.Trial));
+        StoryRules.ApplyEvent(st, StoryRules.WarlordFlag("forest"));
+        StoryRules.ApplyEvent(st, StoryRules.PointFlag("forest_charter"));
+        StoryRules.ApplyEvent(st, StoryRules.RegionFlag("swamp"));
+        StoryRules.Choose(st, "swamp_charter", "sink");
+        StoryRules.Normalize(st);
+        return st;
     }
 }

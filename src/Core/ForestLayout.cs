@@ -174,6 +174,14 @@ public static class ForestLayout
         new() { Id = "forest_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник скитальца", DescriptionRu = "Заброшенный схрон у южной тропы.", X = 52f, Z = 66f },
     };
 
+    /// <summary>Сюжетные точки леса: родовой камень, старый идол и грамота у цитадели.</summary>
+    public static readonly StoryPointDef[] StoryPoints =
+    {
+        new() { Id = "forest_waystone", Kind = StoryPointKind.Waystone, NameRu = "Родовой камень", DescriptionRu = "Старый камень у развилки: на нём ещё видны следы когтей.", ChoiceId = "forest_waystone", X = -11f, Z = -45f },
+        new() { Id = "forest_offering", Kind = StoryPointKind.Offering, NameRu = "Старый идол", DescriptionRu = "Изрубленный идол лесного духа с надписью «учтено».", ChoiceId = "forest_offering", X = 18f, Z = -36f },
+        new() { Id = "forest_charter", Kind = StoryPointKind.Charter, NameRu = "Грамота лесного воеводы", DescriptionRu = "Прибитая к столбу грамота с печатью: лес пожалован в вечное владение.", ChoiceId = "", X = 42f, Z = 13f },
+    };
+
     /// <summary>Топология троп леса: развилка у логова, кольцо лагерей, цитадель на востоке и три тропы к точкам.</summary>
     public static readonly TrailLinkDef[] TrailLinks =
     {

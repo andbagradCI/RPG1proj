@@ -12,6 +12,7 @@ public partial class CaveMenu : Control
     private readonly Rect2[] _landRects = new Rect2[CraftingDefs.RegionCount];
     private Rect2 _treeRect;
     private Rect2 _journalRect;
+    private Rect2 _storyRect;
     private Rect2 _craftRect;
     private Rect2 _restRect;
     private Rect2 _newGameRect;
@@ -37,7 +38,7 @@ public partial class CaveMenu : Control
 
     public override void _Input(InputEvent @event)
     {
-        if (!Visible || _game == null || _game.IsTreeOpen || _game.IsJournalOpen || _game.IsCraftOpen || !_game.IsCave) return;
+        if (!Visible || _game == null || _game.IsTreeOpen || _game.IsJournalOpen || _game.IsStoryOpen || _game.IsCraftOpen || !_game.IsCave) return;
         if (@event is InputEventMouseMotion mm)
         {
             _mouse = mm.Position;
@@ -59,6 +60,11 @@ public partial class CaveMenu : Control
             {
                 _confirmNew = false;
                 _game.OpenJournal();
+            }
+            else if (_storyRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.OpenStory();
             }
             else if (_craftRect.HasPoint(mb.Position))
             {
@@ -115,6 +121,11 @@ public partial class CaveMenu : Control
                 _confirmNew = false;
                 _game.OpenJournal();
             }
+            else if (key.Keycode == Key.L)
+            {
+                _confirmNew = false;
+                _game.OpenStory();
+            }
             else if (key.Keycode == Key.K)
             {
                 _confirmNew = false;
@@ -154,15 +165,23 @@ public partial class CaveMenu : Control
         float lineY = py + 30f;
         var lines = new System.Collections.Generic.List<(string text, Color col)>();
         string[] news = world.LastNews != null && world.LastNews.Count > 0 ? world.LastNews.ToArray() : new[] { $"В краю «{_game.CurrentRegion.NameRu}» затишье. Люди не высовываются из лагерей." };
+        string summaryLine = $"{world.AliveCount} капитанов в краю · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно";
+        // Оставляем место под карточку летописи внизу слева.
+        float maxH = size.Y - 162f - py;
         int start = System.Math.Max(0, news.Length - 9);
-        for (int i = start; i < news.Length; i++) lines.Add((news[i], Palette.Hex("#dfe5ee")));
-        lines.Add(($"{world.AliveCount} капитанов в краю · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно", Palette.Hex("#c8b680")));
-
-        // Оценка высоты.
         float h = 44f;
-        foreach (var (text, _) in lines)
+        while (true)
         {
-            h += WrapHeight(font, text, pw - 32f, 12, 16f) + 6f;
+            lines.Clear();
+            for (int i = start; i < news.Length; i++) lines.Add((news[i], Palette.Hex("#dfe5ee")));
+            lines.Add((summaryLine, Palette.Hex("#c8b680")));
+            h = 44f;
+            foreach (var (text, _) in lines)
+            {
+                h += WrapHeight(font, text, pw - 32f, 12, 16f) + 6f;
+            }
+            if (h <= maxH || start >= news.Length - 1) break;
+            start++;
         }
         DrawRect(new Rect2(px, py, pw, h), new Color(0.03f, 0.04f, 0.06f, 0.62f));
         DrawRect(new Rect2(px, py, pw, h), new Color(0.45f, 0.5f, 0.6f, 0.28f), false, 1f);
@@ -226,8 +245,9 @@ public partial class CaveMenu : Control
         Font font = ThemeDB.FallbackFont;
         Vector2 size = GetViewportRect().Size;
 
-        // Левая панель: новости дня и сводка Nemesis.
+        // Левая панель: новости дня и сводка Nemesis; внизу — карточка текущей главы летописи.
         DrawNews(font, size);
+        DrawStoryCard(font, size);
 
         // Правая панель: логово, прогресс, кнопки.
         const float panelW = 470f;
@@ -323,7 +343,11 @@ public partial class CaveMenu : Control
             _landRects[i] = r;
             bool hov = r.HasPoint(_mouse);
             string label = CraftingDefs.RegionNamesRu[i].ToUpperInvariant();
-            if (!unlocked) label += $" · {RegionUnlock.RequiredLevel(rid)}";
+            if (!unlocked)
+            {
+                int need = RegionUnlock.RequiredLevel(rid);
+                label += _game.Progress.Level < need ? $" · ур.{need}" : " · печать";
+            }
             Color fill = active ? Palette.Hex("#3a2f1c") : (unlocked ? (hov ? Palette.Hex("#222b38") : Palette.Hex("#161c26")) : Palette.Hex("#12151b"));
             Color border = active ? Palette.Hex("#e2be7a") : (unlocked ? Palette.Hex("#5b6b82") : Palette.Hex("#2c313b"));
             Color textCol = active ? Palette.Hex("#fff3d6") : (unlocked ? Palette.Hex("#cfd6e2") : Palette.Hex("#566070"));
@@ -338,13 +362,15 @@ public partial class CaveMenu : Control
         Button(font, _forestRect, FitText(font, enterLabel, panelW - 24f, 19), Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 19);
 
         float halfW = (panelW - 10f) * 0.5f;
-        float thirdW = (panelW - 20f) / 3f;
-        _treeRect = new Rect2(x, by + 50f, thirdW, 38f);
-        Button(font, _treeRect, "ДРЕВО · T", Palette.Hex("#18222e"), Palette.Hex("#26374a"), Palette.Hex("#7fa6c9"), Palette.Hex("#dcecff"), 13);
-        _journalRect = new Rect2(x + thirdW + 10f, by + 50f, thirdW, 38f);
-        Button(font, _journalRect, "ЖУРНАЛ · N", Palette.Hex("#221c30"), Palette.Hex("#33294a"), Palette.Hex("#a98fd6"), Palette.Hex("#e6d9ff"), 13);
-        _craftRect = new Rect2(x + 2f * (thirdW + 10f), by + 50f, thirdW, 38f);
-        Button(font, _craftRect, "КУЗНЯ · K", Palette.Hex("#2e2318"), Palette.Hex("#42301c"), Palette.Hex("#d9a441"), Palette.Hex("#ffe9c4"), 13);
+        float fourthW = (panelW - 3f * 8f) / 4f;
+        _treeRect = new Rect2(x, by + 50f, fourthW, 38f);
+        Button(font, _treeRect, "ДРЕВО · T", Palette.Hex("#18222e"), Palette.Hex("#26374a"), Palette.Hex("#7fa6c9"), Palette.Hex("#dcecff"), 11);
+        _journalRect = new Rect2(x + fourthW + 8f, by + 50f, fourthW, 38f);
+        Button(font, _journalRect, "ЖУРНАЛ · N", Palette.Hex("#221c30"), Palette.Hex("#33294a"), Palette.Hex("#a98fd6"), Palette.Hex("#e6d9ff"), 11);
+        _storyRect = new Rect2(x + 2f * (fourthW + 8f), by + 50f, fourthW, 38f);
+        Button(font, _storyRect, "ЛЕТОПИСЬ · L", Palette.Hex("#2c2418"), Palette.Hex("#40341f"), Palette.Hex("#e2be7a"), Palette.Hex("#fff0cf"), 11);
+        _craftRect = new Rect2(x + 3f * (fourthW + 8f), by + 50f, fourthW, 38f);
+        Button(font, _craftRect, "КУЗНЯ · K", Palette.Hex("#2e2318"), Palette.Hex("#42301c"), Palette.Hex("#d9a441"), Palette.Hex("#ffe9c4"), 11);
 
         _restRect = new Rect2(x, by + 94f, halfW, 38f);
         Button(font, _restRect, "ОТДОХНУТЬ · R", Palette.Hex("#2a2a1d"), Palette.Hex("#3d3b24"), Palette.Hex("#c8b680"), Palette.Hex("#f5e9c8"), 13);
@@ -363,6 +389,38 @@ public partial class CaveMenu : Control
         {
             Txt(font, new Vector2(x, size.Y - 22f), Note, 12, Palette.Hex("#c8b680"));
         }
+    }
+
+    /// <summary>Карточка летописи внизу слева: текущая глава и цель (или строка эпилога после финала).</summary>
+    private void DrawStoryCard(Font font, Vector2 size)
+    {
+        StoryState st = _game.Story;
+        if (st == null) return;
+        const float cx = 36f, w = 408f, h = 104f;
+        float cy = size.Y - 150f;
+        DrawRect(new Rect2(cx, cy, w, h), new Color(0.03f, 0.04f, 0.06f, 0.68f));
+        DrawRect(new Rect2(cx, cy, w, h), new Color(0.8f, 0.66f, 0.4f, 0.42f), false, 1f);
+        StoryStageDef stage = StoryDefs.CurrentStage(st);
+        string head = st.FinaleSeen
+            ? StoryDefs.EpilogueTitle(st)
+            : (stage != null ? $"ЛЕТОПИСЬ · {stage.Chapter.ToUpperInvariant()}" : "ЛЕТОПИСЬ");
+        Txt(font, new Vector2(cx + 14f, cy + 20f), head, 11, Palette.Hex("#ffd98a"));
+        string body;
+        if (st.FinaleSeen)
+        {
+            string variant = st.EpilogueVariant.Length > 0 ? st.EpilogueVariant : StoryRules.EpilogueVariant(st);
+            string[] epi = StoryTexts.EpilogueLines(variant);
+            body = epi.Length > 0 ? epi[0] : "Поход окончен.";
+        }
+        else
+        {
+            body = StoryDefs.CurrentObjective(st);
+        }
+        Wrap(font, body, cx + 14f, cy + 42f, w - 28f, 12, Palette.Hex("#e6e1d4"), 15f);
+        string footer = st.FinaleSeen
+            ? "L — открыть летопись"
+            : $"L — открыть летопись · шаг {System.Math.Min(st.Stage + 1, StoryDefs.StageCount)}/{StoryDefs.StageCount}";
+        Txt(font, new Vector2(cx + 14f, cy + h - 10f), footer, 10, Palette.Hex("#8d97aa"));
     }
 
     private void DrawResources(Font font, float x, float panelW, float y)

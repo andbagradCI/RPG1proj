@@ -46,6 +46,7 @@ public partial class RegionWorld : Node3D
         BuildExitArch();
         BuildCamps();
         SecondaryPointBuilder.BuildAll(this, _layout, _styleKind);
+        StoryPointBuilder.BuildAll(this, _layout, _styleKind);
         BuildHazards();
         BuildBackdrop();
         BuildDecor();
@@ -896,6 +897,10 @@ public partial class RegionWorld : Node3D
         foreach (SecondaryPointDef sp in _layout.SecondaryPoints)
         {
             if (new Vector2(x - sp.X, z - sp.Z).Length() < 7f) return false;
+        }
+        foreach (StoryPointDef sp in _layout.StoryPoints)
+        {
+            if (new Vector2(x - sp.X, z - sp.Z).Length() < 7.5f) return false;
         }
         return true;
     }

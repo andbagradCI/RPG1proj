@@ -18,6 +18,7 @@ public partial class MapScreen : Control
     private readonly List<(Vector2 pos, CaptainState cap)> _captainMarkers = new();
     private readonly List<(Vector2 pos, NemesisEventState ev)> _eventMarkers = new();
     private readonly List<(Vector2 pos, SecondaryPointDef pt)> _pointMarkers = new();
+    private readonly List<(Vector2 pos, StoryPointDef pt)> _storyMarkers = new();
     private readonly List<(Vector2 pos, float r, RegionHazardDef def)> _hazardMarkers = new();
     private readonly Dictionary<string, ImageTexture> _reliefCache = new();
     private GameRoot _game;
@@ -506,6 +507,7 @@ public partial class MapScreen : Control
 
         DrawCitadelMarkers(font);
         DrawSecondaryMarkers(font);
+        DrawStoryMarkers(font);
 
         // Логово / выход из региона в северной стене.
         Color lairCol = LairColor();
@@ -742,6 +744,66 @@ public partial class MapScreen : Control
         }
     }
 
+    /// <summary>Метки сюжетных точек региона: родовой камень, грамоты/печати, подношения; текущая цель подсвечена.</summary>
+    private void DrawStoryMarkers(Font font)
+    {
+        _storyMarkers.Clear();
+        if (_layout.StoryPoints == null || _layout.StoryPoints.Length == 0) return;
+        StoryState st = _game.Story;
+        StoryStageDef cur = StoryDefs.CurrentStage(st);
+        foreach (StoryPointDef sp in _layout.StoryPoints)
+        {
+            Vector2 p = ToMap(sp.X, sp.Z);
+            bool read = st != null && st.HasFlag(StoryRules.PointFlag(sp.Id));
+            bool hasChoice = StoryDefs.Choice(sp.ChoiceId) != null;
+            bool chosen = hasChoice && st != null && st.HasChoice(sp.ChoiceId);
+            bool done = read && (!hasChoice || chosen);
+            bool active = cur != null && cur.Trigger == StoryTriggerKind.PointRead && cur.Target == sp.Id;
+            Color baseCol = sp.Kind switch
+            {
+                StoryPointKind.Waystone => Palette.Hex("#8fe0c8"),
+                StoryPointKind.Offering => Palette.Hex("#e6b86a"),
+                _ => Palette.Hex("#e2c98a"),
+            };
+            Color col = active ? Palette.Hex("#ffd98a") : done ? Palette.Hex("#77839a") : baseCol;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(_game.PlayTime * 3.2f);
+            if (active)
+            {
+                DrawCircle(p, 15f, new Color(1f, 0.85f, 0.55f, 0.10f + 0.08f * pulse));
+                DrawArc(p, 15f + pulse * 2f, 0f, Mathf.Tau, 26, new Color(1f, 0.85f, 0.55f, 0.75f), 1.8f, true);
+            }
+            DrawCircle(p, 9.5f, new Color(0.04f, 0.05f, 0.06f, 0.92f));
+            DrawArc(p, 9.5f, 0f, Mathf.Tau, 22, col, done && !active ? 1.2f : 1.8f, true);
+            switch (sp.Kind)
+            {
+                case StoryPointKind.Waystone:
+                    DrawColoredPolygon(new[] { p + new Vector2(-3.6f, 5.2f), p + new Vector2(-2.6f, -5.6f), p + new Vector2(2.6f, -5.6f), p + new Vector2(3.6f, 5.2f) }, col);
+                    DrawLine(p + new Vector2(0f, -3.2f), p + new Vector2(0f, 2.6f), Palette.Hex("#1a2224"), 1.3f, true);
+                    break;
+                case StoryPointKind.Offering:
+                    DrawArc(p + new Vector2(0f, 0.6f), 5.2f, 0.15f, Mathf.Pi - 0.15f, 12, col, 2f, true);
+                    DrawCircle(p + new Vector2(0f, -2.4f), 1.9f, col);
+                    break;
+                default:
+                    DrawRect(new Rect2(p.X - 5.2f, p.Y - 6.2f, 10.4f, 12.4f), col);
+                    DrawRect(new Rect2(p.X - 5.2f, p.Y - 6.2f, 10.4f, 12.4f), Palette.Hex("#1a1810"), false, 1.1f);
+                    DrawLine(p + new Vector2(-3.2f, -2.4f), p + new Vector2(3.2f, -2.4f), Palette.Hex("#1a1810"), 1.1f);
+                    DrawLine(p + new Vector2(-3.2f, -0.2f), p + new Vector2(1.6f, -0.2f), Palette.Hex("#1a1810"), 1.1f);
+                    DrawCircle(p + new Vector2(1.6f, 3.4f), 1.7f, Palette.Hex("#a83232"));
+                    break;
+            }
+            string lab = active ? $"{sp.NameRu} · цель" : sp.NameRu;
+            Color lc = col.Lerp(Colors.White, active ? 0.3f : 0.2f);
+            lc = new Color(lc.R, lc.G, lc.B, done && !active ? 0.7f : 0.95f);
+            const float lw = 150f;
+            if (sp.X > 15f)
+                Label(font, new Vector2(p.X - 13f - lw, p.Y + 4f), Fit(font, lab, lw, 10), 10, lc, HorizontalAlignment.Right, lw);
+            else
+                Label(font, new Vector2(p.X + 13f, p.Y + 4f), Fit(font, lab, lw, 10), 10, lc);
+            _storyMarkers.Add((p, sp));
+        }
+    }
+
     /// <summary>Метки держателей лагерей и известных активных событий Nemesis (с подписями, без наведения).</summary>
     private void DrawNemesisMarkers(Font font)
     {
@@ -894,6 +956,7 @@ public partial class MapScreen : Control
         CaptainState cap = null;
         NemesisEventState evHit = null;
         SecondaryPointDef ptHit = null;
+        StoryPointDef storyHit = null;
         RegionHazardDef hazHit = null;
         bool citadelHit = false;
         Vector2 anchor = Vector2.Zero;
@@ -919,26 +982,33 @@ public partial class MapScreen : Control
                 if (mpos.DistanceTo(mouse) <= 12f) { ptHit = pt; anchor = mpos; break; }
             }
         }
-        if (cap == null && ptHit == null && _layout.Citadel != null && _citadelMarker.X > -9000f && _citadelMarker.DistanceTo(mouse) <= 14f)
+        if (cap == null && ptHit == null)
+        {
+            foreach (var (mpos, st) in _storyMarkers)
+            {
+                if (mpos.DistanceTo(mouse) <= 13f) { storyHit = st; anchor = mpos; break; }
+            }
+        }
+        if (cap == null && ptHit == null && storyHit == null && _layout.Citadel != null && _citadelMarker.X > -9000f && _citadelMarker.DistanceTo(mouse) <= 14f)
         {
             citadelHit = true;
             anchor = _citadelMarker;
         }
-        if (cap == null && ptHit == null && !citadelHit)
+        if (cap == null && ptHit == null && storyHit == null && !citadelHit)
         {
             foreach (var (mpos, ev) in _eventMarkers)
             {
                 if (mpos.DistanceTo(mouse) <= 13f) { evHit = ev; anchor = mpos; break; }
             }
         }
-        if (cap == null && ptHit == null && !citadelHit && evHit == null)
+        if (cap == null && ptHit == null && storyHit == null && !citadelHit && evHit == null)
         {
             foreach (var (hpos, hr, hdef) in _hazardMarkers)
             {
                 if (hpos.DistanceTo(mouse) <= Mathf.Max(hr, 9f)) { hazHit = hdef; anchor = hpos; break; }
             }
         }
-        if (cap == null && evHit == null && ptHit == null && !citadelHit && hazHit == null) return;
+        if (cap == null && evHit == null && ptHit == null && storyHit == null && !citadelHit && hazHit == null) return;
 
         var lines = new List<(string text, Color col, int size)>();
         string title;
@@ -977,6 +1047,37 @@ public partial class MapScreen : Control
                 SecondaryKind.Altar => $"Постоянный дар: +1 {StatInfo.RuName(_layout.AltarStat)}.",
                 _ => "Схрон с припасами края.",
             }, Palette.Hex("#9aa6bb"), 10));
+        }
+        else if (storyHit != null)
+        {
+            StoryState st = _game.Story;
+            StoryStageDef cur = StoryDefs.CurrentStage(st);
+            bool read = st != null && st.HasFlag(StoryRules.PointFlag(storyHit.Id));
+            StoryChoiceDef choice = StoryDefs.Choice(storyHit.ChoiceId);
+            bool chosen = choice != null && st != null && st.HasChoice(choice.Id);
+            bool done = read && (choice == null || chosen);
+            bool active = cur != null && cur.Trigger == StoryTriggerKind.PointRead && cur.Target == storyHit.Id;
+            title = storyHit.NameRu;
+            accent = active ? Palette.Hex("#ffd98a") : done ? Palette.Hex("#8d97aa") : storyHit.Kind switch
+            {
+                StoryPointKind.Waystone => Palette.Hex("#8fe0c8"),
+                StoryPointKind.Offering => Palette.Hex("#e6b86a"),
+                _ => Palette.Hex("#e2c98a"),
+            };
+            string kindRu = storyHit.Kind switch
+            {
+                StoryPointKind.Waystone => "Древний камень",
+                StoryPointKind.Offering => "Подношение",
+                _ => "Грамота и печать",
+            };
+            lines.Add(($"{kindRu} · {_layout.NameRu}", Palette.Hex("#a7b0c2"), 11));
+            lines.Add((storyHit.DescriptionRu, Palette.Hex("#dfe5ee"), 11));
+            string status;
+            if (active) status = "Текущая цель летописи: осмотреть (F).";
+            else if (read && choice != null && !chosen) status = "Решение ещё не принято (F).";
+            else if (done) status = "Уже осмотрено.";
+            else status = "Сюжетная точка края: можно осмотреть по пути (F).";
+            lines.Add((status, active ? Palette.Hex("#f0c070") : Palette.Hex("#9aa6bb"), 10));
         }
         else if (citadelHit)
         {

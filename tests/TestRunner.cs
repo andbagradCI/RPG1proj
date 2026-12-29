@@ -143,6 +143,12 @@ public partial class TestRunner : Node
         Run("Crafting.SetBonuses", Crafting_SetBonuses);
         Run("Crafting.RegionTiers", Crafting_RegionTiers);
 
+        // 12. Сюжет «Право клыка» (M7)
+        Run("Story.MainChainAndUnlocks", Story_MainChainAndUnlocks);
+        Run("Story.ChoicesQuestsAndEpilogue", Story_ChoicesQuestsAndEpilogue);
+        Run("Story.SnapshotMigrationAndNormalize", Story_SnapshotMigrationAndNormalize);
+        Run("Story.LayoutsAndScenes", Story_LayoutsAndScenes);
+
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
     }
@@ -506,10 +512,13 @@ public partial class TestRunner : Node
     private static void Progression_RegionUnlocks()
     {
         AssertEqual(RegionUnlock.RequiredLevel("forest"), 1, "Лес открыт с 1 уровня");
-        AssertEqual(RegionUnlock.RequiredLevel("swamp"), 20, "Болото открыто с 20 уровня");
-        AssertEqual(RegionUnlock.RequiredLevel("highlands"), 30, "Нагорье открыто с 30 уровня");
-        AssertEqual(RegionUnlock.RequiredLevel("underground"), 40, "Подземелья открыты с 40 уровня");
+        AssertEqual(RegionUnlock.RequiredLevel("swamp"), 16, "Болото открыто с 16 уровня (сюжет + уровень)");
+        AssertEqual(RegionUnlock.RequiredLevel("highlands"), 26, "Нагорье открыто с 26 уровня (сюжет + уровень)");
+        AssertEqual(RegionUnlock.RequiredLevel("underground"), 36, "Подземелья открыты с 36 уровня (сюжет + уровень)");
         AssertEqual(RegionUnlock.RequiredLevel("unknown"), 1, "Неизвестный регион — уровень леса");
+        AssertEqual(RegionUnlock.LegacyLevel("swamp"), 20, "Старый порог болота — 20 (миграция)");
+        AssertEqual(RegionUnlock.LegacyLevel("highlands"), 30, "Старый порог нагорий — 30 (миграция)");
+        AssertEqual(RegionUnlock.LegacyLevel("underground"), 40, "Старый порог тоннелей — 40 (миграция)");
     }
 
     private static void PlayerProgress_AddXpLevelUps()
@@ -3538,9 +3547,9 @@ public partial class TestRunner : Node
         AssertTrue(NemesisDefs.Region("swamp").IsImplemented, "Болота реализованы");
         AssertTrue(NemesisDefs.Region("highlands").IsImplemented, "Нагорья реализованы");
         AssertTrue(NemesisDefs.Region("underground").IsImplemented, "Подземелья реализованы");
-        AssertEqual(NemesisDefs.Region("swamp").UnlockLevel, 20, "Болота открываются на 20 уровне");
-        AssertEqual(NemesisDefs.Region("highlands").UnlockLevel, 30, "Нагорья открываются на 30 уровне");
-        AssertEqual(NemesisDefs.Region("underground").UnlockLevel, 40, "Подземелья открываются на 40 уровне");
+        AssertEqual(NemesisDefs.Region("swamp").UnlockLevel, 16, "Болота открываются на 16 уровне (с печатью леса)");
+        AssertEqual(NemesisDefs.Region("highlands").UnlockLevel, 26, "Нагорья открываются на 26 уровне (с печатью топей)");
+        AssertEqual(NemesisDefs.Region("underground").UnlockLevel, 36, "Подземелья открываются на 36 уровне (с горной печатью)");
         AssertEqual(NemesisDefs.Region("unknown").Id, "forest", "Неизвестный регион → лес");
 
         foreach (NemesisPoiDef poi in NemesisDefs.ForestPois)
@@ -5310,5 +5319,480 @@ public partial class TestRunner : Node
         var eq = EquipmentState.Empty();
         eq.AddToWardrobe(tier, slot, arch);
         return CraftingRules.ComputeBonuses(eq, NemesisDefs.Region("forest"));
+    }
+
+    // ---------- 12. Сюжет «Право клыка» (M7) ----------
+
+    private static void Story_MainChainAndUnlocks()
+    {
+        var stages = StoryDefs.MainStages;
+        AssertEqual(stages.Count, 14, "14 шагов основной цепи");
+        AssertEqual(stages.Select(s => s.Id).Distinct().Count(), 14, "id шагов уникальны");
+        AssertEqual(stages[0].Id, "forest_leave", "первый шаг — выход из логова");
+        AssertEqual(stages[^1].Id, "under_throne", "последний шаг — последняя печать");
+        AssertEqual(stages.Count(s => s.UnlockRegion.Length > 0), 3, "три шага открывают регионы");
+        AssertEqual(string.Join(",", stages.Where(s => s.UnlockRegion.Length > 0).Select(s => s.UnlockRegion)), "swamp,highlands,underground",
+            "печати открывают swamp → highlands → underground");
+        var regionIds = new HashSet<string> { "forest", "swamp", "highlands", "underground" };
+        foreach (StoryStageDef stage in stages)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Id), "stage.Id");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Chapter), $"{stage.Id}: Chapter");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Title), $"{stage.Id}: Title");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Objective), $"{stage.Id}: Objective");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.ShortObjective), $"{stage.Id}: ShortObjective");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Chronicle), $"{stage.Id}: Chronicle");
+            AssertFalse(string.IsNullOrWhiteSpace(stage.Target), $"{stage.Id}: Target");
+            AssertTrue(regionIds.Contains(stage.RegionId), $"{stage.Id}: RegionId допустим");
+            AssertTrue(stage.UnlockRegion.Length == 0 || regionIds.Contains(stage.UnlockRegion), $"{stage.Id}: UnlockRegion допустим");
+            AssertTrue(Enum.IsDefined(typeof(StoryTriggerKind), stage.Trigger), $"{stage.Id}: Trigger");
+            if (stage.Trigger == StoryTriggerKind.RegionEntered) AssertTrue(regionIds.Contains(stage.Target), $"{stage.Id}: цель региона");
+            if (stage.Trigger == StoryTriggerKind.WarlordDefeated) AssertTrue(regionIds.Contains(stage.Target), $"{stage.Id}: цель полководца");
+            if (stage.Trigger == StoryTriggerKind.PointRead) AssertNotNull(StoryDefs.Point(stage.Target), $"{stage.Id}: сюжетная точка {stage.Target} существует");
+        }
+
+        // Гейт «сюжет + уровень».
+        var story = new StoryState();
+        AssertEqual(story.Stage, 0, "старт с шага 0");
+        AssertTrue(RegionUnlock.IsUnlocked("forest", 1, story), "лес открыт всегда");
+        AssertFalse(RegionUnlock.IsUnlocked("swamp", 16, story), "болото закрыто без печати леса");
+        AssertFalse(RegionUnlock.IsUnlocked("swamp", 99, story), "болото закрыто без печати даже на 99 уровне");
+        AssertFalse(RegionUnlock.IsUnlocked("highlands", 99, story), "нагорье закрыто без печати");
+        AssertFalse(RegionUnlock.IsUnlocked("underground", 99, story), "тоннели закрыты без печати");
+        AssertFalse(RegionUnlock.IsUnlocked("unknown", 50, story), "неизвестный регион закрыт");
+
+        // События вне порядка сохраняются в флагах и срабатывают, когда цепь до них доходит.
+        StoryUpdate update = StoryRules.ApplyEvent(story, StoryRules.RegionFlag("forest"));
+        AssertEqual(update.CompletedStages.Count, 1, "регион леса завершает шаг 1");
+        AssertEqual(update.CompletedStages[0].Id, "forest_leave", "шаг 1 — forest_leave");
+        AssertEqual(story.Stage, 1, "шаг 1 после входа в лес");
+        AssertFalse(update.FinaleNow, "финал ещё не достигнут");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.WarlordFlag("forest"));
+        AssertEqual(story.Stage, 1, "победа над Гареном до камня не двигает цепь");
+        AssertEqual(update.CompletedStages.Count, 0, "нет завершённых шагов");
+        AssertTrue(story.HasFlag("warlord:forest"), "флаг победы сохранён");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("forest_waystone"));
+        AssertEqual(story.Stage, 3, "камень + сохранённая победа продвигают к грамоте");
+        AssertEqual(update.CompletedStages.Count, 2, "завершены камень и воевода");
+        AssertEqual(story.Chronicle.Count, 3, "хроника из 3 записей");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("forest_waystone"));
+        AssertEqual(update.CompletedStages.Count, 0, "повторный флаг ничего не завершает");
+        AssertEqual(story.Chronicle.Count, 3, "хроника не дублируется");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("forest_charter"));
+        AssertEqual(story.Stage, 4, "грамота завершает лесную главу");
+        AssertTrue(story.HasFlag("unlock:swamp"), "флаг открытия болота");
+        AssertEqual(update.UnlockedRegions.Count, 1, "одно открытие региона");
+        AssertEqual(update.UnlockedRegions[0], "swamp", "открыто болото");
+        AssertTrue(RegionUnlock.IsUnlocked("swamp", 16, story), "болото: 16 уровень + печать");
+        AssertFalse(RegionUnlock.IsUnlocked("swamp", 15, story), "болото: уровня 15 недостаточно");
+        AssertFalse(RegionUnlock.IsUnlocked("highlands", 26, story), "нагорье ещё закрыто");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.RegionFlag("swamp"));
+        AssertEqual(story.Stage, 5, "вход в болото");
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("swamp_charter"));
+        AssertEqual(story.Stage, 6, "канцелярия болота");
+        update = StoryRules.ApplyEvent(story, StoryRules.WarlordFlag("swamp"));
+        AssertEqual(story.Stage, 7, "победа над Корвином");
+        AssertTrue(story.HasFlag("unlock:highlands"), "флаг открытия нагорий");
+        AssertTrue(update.UnlockedRegions.Contains("highlands"), "открыты нагорья");
+        AssertTrue(RegionUnlock.IsUnlocked("highlands", 26, story), "нагорье: 26 уровень + печать");
+        AssertFalse(RegionUnlock.IsUnlocked("highlands", 25, story), "нагорье: уровня 25 недостаточно");
+
+        StoryRules.ApplyEvent(story, StoryRules.RegionFlag("highlands"));
+        AssertEqual(story.Stage, 8, "вход в нагорье");
+        StoryRules.ApplyEvent(story, StoryRules.PointFlag("high_charter"));
+        AssertEqual(story.Stage, 9, "приказ на перевале");
+        update = StoryRules.ApplyEvent(story, StoryRules.WarlordFlag("highlands"));
+        AssertEqual(story.Stage, 10, "победа над Асгером");
+        AssertTrue(story.HasFlag("unlock:underground"), "флаг открытия тоннелей");
+        AssertTrue(update.UnlockedRegions.Contains("underground"), "открыты тоннели");
+        AssertTrue(RegionUnlock.IsUnlocked("underground", 36, story), "тоннели: 36 уровень + печать");
+        AssertFalse(RegionUnlock.IsUnlocked("underground", 35, story), "тоннели: уровня 35 недостаточно");
+
+        StoryRules.ApplyEvent(story, StoryRules.RegionFlag("underground"));
+        AssertEqual(story.Stage, 11, "вход в тоннели");
+        StoryRules.ApplyEvent(story, StoryRules.PointFlag("under_charter"));
+        AssertEqual(story.Stage, 12, "реестр Верховного");
+        StoryRules.ApplyEvent(story, StoryRules.WarlordFlag("underground"));
+        AssertEqual(story.Stage, 13, "победа над Морвеном");
+        AssertFalse(story.FinaleSeen, "финал ещё не наступил");
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("under_throne"));
+        AssertEqual(story.Stage, 14, "последняя печать завершает цепь");
+        AssertTrue(update.FinaleNow, "финал наступил");
+        AssertTrue(story.FinaleSeen, "FinaleSeen выставлен");
+        AssertFalse(string.IsNullOrEmpty(story.EpilogueVariant), "вариант эпилога зафиксирован");
+        AssertEqual(story.Chronicle.Count, 14, "14 записей хроники");
+        AssertEqual(StoryDefs.DefeatedSeals(story), 4, "4 снятые печати");
+        AssertNull(StoryDefs.CurrentStage(story), "после финала текущего шага нет");
+        AssertFalse(string.IsNullOrEmpty(StoryDefs.CurrentObjective(story)), "цель после финала не пуста");
+
+        update = StoryRules.ApplyEvent(story, StoryRules.PointFlag("under_throne"));
+        AssertFalse(update.FinaleNow, "повторное событие не запускает финал заново");
+        AssertFalse(update.Changed, "после финала изменений нет");
+
+        // Подсказки закрытых регионов.
+        AssertTrue(RegionUnlock.GateHint("swamp", 1, new StoryState()).Contains("16"), "подсказка болота содержит уровень 16");
+        AssertTrue(RegionUnlock.GateHint("swamp", 16, new StoryState()).Contains("Гарена"), "подсказка болота называет воеводу");
+        AssertTrue(RegionUnlock.GateHint("highlands", 30, new StoryState()).Contains("Корвина"), "подсказка нагорий называет Корвина");
+        AssertTrue(RegionUnlock.GateHint("underground", 40, new StoryState()).Contains("Асгера"), "подсказка тоннелей называет Асгера");
+        AssertEqual(RegionUnlock.GateHint("forest", 1, new StoryState()), "", "лес не имеет подсказки-блокировки");
+    }
+
+    private static void Story_ChoicesQuestsAndEpilogue()
+    {
+        var choices = StoryDefs.Choices;
+        AssertEqual(choices.Count, 8, "8 флейвор-выборов");
+        AssertEqual(choices.Select(c => c.Id).Distinct().Count(), 8, "id выборов уникальны");
+        foreach (string regionId in new[] { "forest", "swamp", "highlands", "underground" })
+        {
+            AssertEqual(choices.Count(c => c.RegionId == regionId), 2, $"{regionId}: два выбора");
+        }
+        foreach (StoryChoiceDef choice in choices)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(choice.Title), $"{choice.Id}: Title");
+            AssertFalse(string.IsNullOrWhiteSpace(choice.Prompt), $"{choice.Id}: Prompt");
+            AssertEqual(choice.Options.Length, 2, $"{choice.Id}: два варианта");
+            AssertEqual(choice.Options.Select(o => o.Id).Distinct().Count(), 2, $"{choice.Id}: id вариантов уникальны");
+            AssertTrue(choice.Options.Any(o => o.Tone == StoryTone.Fang) && choice.Options.Any(o => o.Tone == StoryTone.Root),
+                $"{choice.Id}: есть и клык, и корни");
+            foreach (StoryChoiceOptionDef opt in choice.Options)
+            {
+                AssertFalse(string.IsNullOrWhiteSpace(opt.Label), $"{choice.Id}/{opt.Id}: Label");
+                AssertFalse(string.IsNullOrWhiteSpace(opt.ResultToast), $"{choice.Id}/{opt.Id}: ResultToast");
+                AssertFalse(string.IsNullOrWhiteSpace(opt.Chronicle), $"{choice.Id}/{opt.Id}: Chronicle");
+            }
+            StoryPointDef point = StoryDefs.Point(choice.Id);
+            AssertNotNull(point, $"{choice.Id}: выбор привязан к точке с тем же id");
+            AssertEqual(point.ChoiceId, choice.Id, $"{choice.Id}: точка ссылается на выбор");
+        }
+
+        var quests = StoryDefs.Quests;
+        AssertEqual(quests.Count, 4, "4 региональные линии");
+        AssertEqual(quests.Select(q => q.RegionId).Distinct().Count(), 4, "по одной линии на регион");
+        foreach (StoryQuestDef quest in quests)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(quest.Id), "quest.Id");
+            AssertFalse(string.IsNullOrWhiteSpace(quest.Title), $"{quest.Id}: Title");
+            AssertFalse(string.IsNullOrWhiteSpace(quest.Summary), $"{quest.Id}: Summary");
+            AssertFalse(string.IsNullOrWhiteSpace(quest.CompleteNote), $"{quest.Id}: CompleteNote");
+            AssertEqual(quest.Objectives.Length, 4, $"{quest.Id}: 4 цели");
+            AssertEqual(quest.Objectives.Select(o => o.Flag).Distinct().Count(), 4, $"{quest.Id}: флаги целей уникальны");
+            foreach (StoryObjectiveDef obj in quest.Objectives)
+            {
+                AssertFalse(string.IsNullOrWhiteSpace(obj.Flag), $"{quest.Id}: флаг цели");
+                AssertFalse(string.IsNullOrWhiteSpace(obj.Text), $"{quest.Id}: текст цели");
+            }
+        }
+
+        // Региональная линия завершается ровно на последней цели и не дублируется.
+        StoryQuestDef forestQuest = StoryDefs.Quest("forest_line");
+        var s = new StoryState();
+        StoryUpdate update = StoryRules.ApplyEvent(s, "point:forest_waystone");
+        AssertEqual(StoryRules.QuestProgress(s, forestQuest), 1, "лесная линия 1/4");
+        AssertEqual(update.CompletedQuests.Count, 0, "линия ещё не завершена");
+        StoryRules.ApplyEvent(s, "secondary:forest:trial");
+        StoryRules.ApplyEvent(s, "warlord:forest");
+        AssertEqual(StoryRules.QuestProgress(s, forestQuest), 3, "лесная линия 3/4");
+        AssertFalse(s.CompletedQuests.Contains("forest_line"), "без выбора у идола линия не закрыта");
+        StoryChoiceResult chosen = StoryRules.Choose(s, "forest_offering", "mend");
+        AssertTrue(chosen.Ok, "выбор у идола принят");
+        AssertEqual(StoryRules.QuestProgress(s, forestQuest), 4, "лесная линия 4/4");
+        AssertTrue(s.CompletedQuests.Contains("forest_line"), "лесная линия завершена");
+        AssertTrue(chosen.Update.CompletedQuests.Any(q => q.Id == "forest_line"), "событие сообщает о завершении линии");
+        StoryUpdate again = StoryRules.ApplyEvent(s, "secondary:forest:trial");
+        AssertEqual(again.CompletedQuests.Count, 0, "завершённая линия не повторяется");
+        AssertTrue(again.FinaleNow == false, "линия не запускает финал");
+
+        // Выборы: одноразовость, валидация, тон и эпилог.
+        StoryChoiceResult firstChoice = StoryRules.Choose(s, "swamp_charter", "take");
+        AssertTrue(firstChoice.Ok, "первый выбор принят");
+        AssertEqual(firstChoice.Choice.Id, "swamp_charter", "результат содержит выбор");
+        AssertEqual(firstChoice.Option.Id, "take", "результат содержит вариант");
+        AssertTrue(s.HasFlag("choice:swamp_charter"), "флаг выбора выставлен");
+        AssertEqual(s.ChoiceNotes.Count, 2, "две записи выборов");
+        AssertFalse(StoryRules.Choose(s, "swamp_charter", "sink").Ok, "повторный выбор отклонён");
+        AssertEqual(s.ChoiceOf("swamp_charter"), "take", "первый выбор не перезаписан");
+        AssertFalse(StoryRules.Choose(s, "high_charter", "no_such_option").Ok, "неверный вариант отклонён");
+        AssertFalse(StoryRules.Choose(s, "no_such_choice", "x").Ok, "неизвестный выбор отклонён");
+        AssertFalse(StoryRules.Choose(null, "swamp_charter", "take").Ok, "null-состояние отклонено");
+
+        StoryRules.ToneCounts(s, out int fang0, out int root0);
+        AssertEqual(fang0, 1, "тон: 1 клык");
+        AssertEqual(root0, 1, "тон: 1 корни");
+        AssertEqual(StoryRules.EpilogueVariant(s), "balance", "эпилог balance при равенстве");
+        StoryChoiceResult rootChoice = StoryRules.Choose(s, "high_charter", "read");
+        AssertTrue(rootChoice.Ok, "второй выбор принят");
+        StoryRules.ToneCounts(s, out fang0, out root0);
+        AssertEqual(fang0, 1, "тон: по-прежнему 1 клык");
+        AssertEqual(root0, 2, "тон: 2 корня");
+        AssertEqual(StoryRules.EpilogueVariant(s), "root", "эпилог root при перевесе корней");
+
+        // Все варианты «клыка» дают эпилог fang, все «корни» — root, поровну — balance.
+        var allFang = new StoryState();
+        var allRoot = new StoryState();
+        var tie = new StoryState();
+        foreach (StoryChoiceDef choice in choices)
+        {
+            StoryChoiceOptionDef fangOpt = choice.Options.First(o => o.Tone == StoryTone.Fang);
+            StoryChoiceOptionDef rootOpt = choice.Options.First(o => o.Tone == StoryTone.Root);
+            AssertTrue(StoryRules.Choose(allFang, choice.Id, fangOpt.Id).Ok, $"{choice.Id}: клык принят");
+            AssertTrue(StoryRules.Choose(allRoot, choice.Id, rootOpt.Id).Ok, $"{choice.Id}: корни приняты");
+        }
+        // В ничью: первые 4 — клык, последние 4 — корни.
+        for (int i = 0; i < choices.Count; i++)
+        {
+            StoryChoiceDef choice = choices[i];
+            StoryChoiceOptionDef opt = i < 4 ? choice.Options.First(o => o.Tone == StoryTone.Fang) : choice.Options.First(o => o.Tone == StoryTone.Root);
+            AssertTrue(StoryRules.Choose(tie, choice.Id, opt.Id).Ok, $"{choice.Id}: ничья принята");
+        }
+        StoryRules.ToneCounts(allFang, out int fangAll, out int rootAll);
+        AssertEqual(fangAll, 8, "все клыки: 8");
+        AssertEqual(rootAll, 0, "все клыки: 0 корней");
+        AssertEqual(StoryRules.EpilogueVariant(allFang), "fang", "эпилог fang");
+        StoryRules.ToneCounts(allRoot, out int fangRoot, out int rootRoot);
+        AssertEqual(fangRoot, 0, "все корни: 0 клыков");
+        AssertEqual(rootRoot, 8, "все корни: 8");
+        AssertEqual(StoryRules.EpilogueVariant(allRoot), "root", "эпилог root");
+        StoryRules.ToneCounts(tie, out int fangTie, out int rootTie);
+        AssertEqual(fangTie, 4, "ничья: 4 клыка");
+        AssertEqual(rootTie, 4, "ничья: 4 корня");
+        AssertEqual(StoryRules.EpilogueVariant(tie), "balance", "эпилог balance при равенстве");
+        AssertEqual(StoryRules.EpilogueVariant(new StoryState()), "balance", "без выборов — balance");
+
+        MarkFinaleAndFreezeChoices(allFang, choices);
+    }
+
+    private static void MarkFinaleAndFreezeChoices(StoryState allFang, IReadOnlyList<StoryChoiceDef> choices)
+    {
+        // Вариант фиксируется в момент финала и не меняется, если позже сделать оставшиеся выборы.
+        var s = new StoryState();
+        StoryChoiceDef c0 = choices[0];
+        StoryRules.Choose(s, c0.Id, c0.Options.First(o => o.Tone == StoryTone.Fang).Id);
+        StoryChoiceDef c1 = choices[1];
+        StoryRules.Choose(s, c1.Id, c1.Options.First(o => o.Tone == StoryTone.Fang).Id);
+        AssertEqual(StoryRules.EpilogueVariant(s), "fang", "до финала перевес клыка");
+        StoryRules.MarkFinale(s);
+        AssertTrue(s.FinaleSeen, "финал отмечен");
+        AssertEqual(s.EpilogueVariant, "fang", "вариант зафиксирован как fang");
+        for (int i = 2; i < choices.Count; i++)
+        {
+            StoryChoiceDef c = choices[i];
+            StoryRules.Choose(s, c.Id, c.Options.First(o => o.Tone == StoryTone.Root).Id);
+        }
+        AssertEqual(StoryRules.EpilogueVariant(s), "root", "после финала подсчёт изменился");
+        AssertEqual(s.EpilogueVariant, "fang", "зафиксированный эпилог не изменился");
+        StoryRules.MarkFinale(s);
+        AssertEqual(s.EpilogueVariant, "fang", "повторный MarkFinale не меняет вариант");
+        AssertEqual(allFang.EpilogueVariant, "", "до финала вариант не выставлен");
+    }
+
+    private static void Story_SnapshotMigrationAndNormalize()
+    {
+        // Снапшот: состояние сериализуется и продолжает цепь так же.
+        var s = new StoryState();
+        StoryRules.ApplyEvent(s, StoryRules.RegionFlag("forest"));
+        StoryRules.ApplyEvent(s, StoryRules.PointFlag("forest_waystone"));
+        StoryRules.Choose(s, "forest_waystone", "take");
+        StoryRules.Choose(s, "forest_offering", "mend");
+        StoryRules.ApplyEvent(s, StoryRules.WarlordFlag("forest"));
+        string json = System.Text.Json.JsonSerializer.Serialize(s);
+        StoryState back = System.Text.Json.JsonSerializer.Deserialize<StoryState>(json);
+        StoryRules.Normalize(back);
+        AssertEqual(back.Stage, s.Stage, "снапшот: Stage");
+        AssertEqual(back.Flags.Count, s.Flags.Count, "снапшот: Flags");
+        AssertEqual(back.Choices.Count, 2, "снапшот: Choices");
+        AssertEqual(back.ChoiceNotes.Count, 2, "снапшот: ChoiceNotes");
+        AssertEqual(back.Chronicle.Count, s.Chronicle.Count, "снапшот: Chronicle");
+        AssertEqual(back.ChoiceOf("forest_offering"), "mend", "снапшот: выбор идола");
+        StoryRules.ApplyEvent(s, StoryRules.PointFlag("forest_charter"));
+        StoryRules.ApplyEvent(back, StoryRules.PointFlag("forest_charter"));
+        AssertEqual(back.Stage, s.Stage, "после загрузки цепь идёт так же");
+        AssertTrue(back.HasFlag("unlock:swamp"), "после загрузки печать леса открывает болото");
+
+        // Нормализация повреждённого состояния.
+        var broken = new StoryState
+        {
+            Stage = 4,
+            Flags = new List<string> { "region:forest", "point:forest_waystone", "warlord:forest", "point:forest_charter", "choice:unknown", "unknown-flag" },
+            Choices = new Dictionary<string, string> { ["forest_waystone"] = "take", ["no_such_choice"] = "x", ["forest_offering"] = "no_such_option" },
+            Chronicle = new List<string>(),
+            CompletedQuests = new List<string> { "no_such_quest" },
+            ChoiceNotes = new List<string> { "заметка" },
+        };
+        StoryRules.Normalize(broken);
+        AssertEqual(broken.Stage, 4, "нормализация: шаг сохранён");
+        AssertEqual(broken.Chronicle.Count, 4, "нормализация: хроника восстановлена по шагу");
+        AssertTrue(broken.HasFlag("unlock:swamp"), "нормализация: флаг печати восстановлен");
+        AssertTrue(broken.HasChoice("forest_waystone"), "нормализация: валидный выбор сохранён");
+        AssertFalse(broken.Choices.ContainsKey("no_such_choice"), "нормализация: неизвестный выбор удалён");
+        AssertFalse(broken.Choices.ContainsKey("forest_offering"), "нормализация: неверный вариант удалён");
+        AssertFalse(broken.Flags.Contains("choice:unknown"), "нормализация: чужой флаг выбора удалён");
+        AssertFalse(broken.CompletedQuests.Contains("no_such_quest"), "нормализация: неизвестная линия удалена");
+        AssertTrue(broken.Flags.Contains("region:forest"), "нормализация: валидные флаги сохранены");
+
+        // Переполненный Stage подрезается и трактуется как финал.
+        var overflow = new StoryState { Stage = 999 };
+        StoryRules.Normalize(overflow);
+        AssertEqual(overflow.Stage, 14, "нормализация: Stage ограничен 14");
+        AssertTrue(overflow.FinaleSeen, "нормализация: переполненный Stage получает финал");
+
+        // Миграция старых сейвов: старые уровни открывают регионы без новых печатей.
+        var legacy = new StoryState();
+        StoryRules.ApplyLegacyUnlocks(legacy, 19);
+        AssertFalse(RegionUnlock.IsUnlocked("swamp", 19, legacy), "легаси 19: болото закрыто");
+        StoryRules.ApplyLegacyUnlocks(legacy, 20);
+        AssertTrue(RegionUnlock.IsUnlocked("swamp", 20, legacy), "легаси 20: болото открыто");
+        AssertFalse(RegionUnlock.IsUnlocked("highlands", 29, legacy), "легаси 20: нагорье закрыто");
+        StoryRules.ApplyLegacyUnlocks(legacy, 30);
+        AssertTrue(RegionUnlock.IsUnlocked("swamp", 16, legacy) && RegionUnlock.IsUnlocked("highlands", 30, legacy), "легаси 30: болото и нагорье");
+        AssertFalse(RegionUnlock.IsUnlocked("underground", 39, legacy), "легаси 30: тоннели закрыты");
+        StoryRules.ApplyLegacyUnlocks(legacy, 40);
+        AssertTrue(RegionUnlock.IsUnlocked("underground", 40, legacy), "легаси 40: тоннели открыты");
+        StoryRules.Normalize(legacy);
+        AssertTrue(legacy.Stage >= 0, "легаси-состояние нормализуется");
+
+        // Новый сейв без печати не открывает регион даже на 50 уровне.
+        var fresh = new StoryState();
+        AssertFalse(RegionUnlock.IsUnlocked("swamp", 50, fresh), "новый сейв: без печати болото закрыто");
+        AssertFalse(fresh.HasFlag("unlock:swamp"), "новый сейв: флага печати нет");
+    }
+
+    private static void Story_LayoutsAndScenes()
+    {
+        var allPointIds = new HashSet<string>();
+        int totalPoints = 0;
+        foreach (RegionLayoutBase layout in RegionLayouts.All)
+        {
+            StoryPointDef[] points = layout.StoryPoints;
+            AssertNotNull(points, $"{layout.RegionId}: StoryPoints не null");
+            AssertTrue(points.Length >= 2 && points.Length <= 3, $"{layout.RegionId}: 2–3 сюжетные точки ({points.Length})");
+            totalPoints += points.Length;
+            foreach (StoryPointDef point in points)
+            {
+                AssertFalse(string.IsNullOrWhiteSpace(point.Id), $"{layout.RegionId}: id точки");
+                AssertTrue(allPointIds.Add(point.Id), $"id точки {point.Id} уникален между регионами");
+                AssertFalse(string.IsNullOrWhiteSpace(point.NameRu), $"{point.Id}: NameRu");
+                AssertFalse(string.IsNullOrWhiteSpace(point.DescriptionRu), $"{point.Id}: DescriptionRu");
+                AssertTrue(layout.IsInsidePlayable(point.X, point.Z), $"{point.Id}: в игровой зоне");
+                AssertTrue(point.Radius >= 2.5f && point.Radius <= 5f, $"{point.Id}: радиус взаимодействия разумный");
+                AssertTrue(StoryDefs.Point(point.Id) != null, $"{point.Id}: находится через StoryDefs.Point");
+                // Не в крепостях и не на вторичных точках.
+                foreach (CampDef camp in layout.Forts)
+                {
+                    float d = Dist2D(point.X, point.Z, camp.X, camp.Z);
+                    AssertTrue(d >= RegionLayoutBase.PalisadeRadius + 3f, $"{point.Id}: не в крепости {camp.Id} ({d:0.0} м)");
+                }
+                foreach (SecondaryPointDef sp in layout.SecondaryPoints)
+                {
+                    float d = Dist2D(point.X, point.Z, sp.X, sp.Z);
+                    AssertTrue(d >= 6f, $"{point.Id}: не на вторичной точке {sp.Id} ({d:0.0} м)");
+                }
+                foreach (RegionHazardDef hz in layout.Hazards)
+                {
+                    float d = Dist2D(point.X, point.Z, hz.X, hz.Z);
+                    AssertTrue(d >= hz.Radius + 2f, $"{point.Id}: вне опасности {hz.Id} ({d:0.0} м)");
+                }
+                if (layout is UndergroundRegionLayout ug)
+                {
+                    AssertTrue(ug.TryGetTunnelFloor(point.X, point.Z, out float fy), $"{point.Id}: на полу тоннеля");
+                    AssertNear(layout.Height(point.X, point.Z), fy, $"{point.Id}: Height = пол тоннеля", 1e-3);
+                }
+                else if (layout.UsesWater)
+                {
+                    AssertTrue(layout.Height(point.X, point.Z) > layout.WaterY + 0.05f, $"{point.Id}: выше воды");
+                }
+                if (!string.IsNullOrEmpty(point.ChoiceId))
+                {
+                    StoryChoiceDef choice = StoryDefs.Choice(point.ChoiceId);
+                    AssertNotNull(choice, $"{point.Id}: выбор {point.ChoiceId} существует");
+                    AssertEqual(choice.RegionId, layout.RegionId, $"{point.Id}: выбор принадлежит региону точки");
+                }
+            }
+        }
+        AssertEqual(totalPoints, 10, "всего 10 сюжетных точек (3+2+2+3)");
+        AssertEqual(RegionLayouts.Get("forest").StoryPoints.Length, 3, "лес: 3 сюжетные точки");
+        AssertEqual(RegionLayouts.Get("swamp").StoryPoints.Length, 2, "болото: 2 сюжетные точки");
+        AssertEqual(RegionLayouts.Get("highlands").StoryPoints.Length, 2, "нагорье: 2 сюжетные точки");
+        AssertEqual(RegionLayouts.Get("underground").StoryPoints.Length, 3, "тоннели: 3 сюжетные точки");
+
+        // Каждая главная точка (PointRead) существует, и сцены собираются для всех точек и выборов.
+        foreach (StoryStageDef stage in StoryDefs.MainStages.Where(s => s.Trigger == StoryTriggerKind.PointRead))
+        {
+            AssertNotNull(StoryDefs.Point(stage.Target), $"шаг {stage.Id}: цель {stage.Target} — сюжетная точка");
+        }
+        int choicePoints = 0;
+        foreach (RegionLayoutBase layout in RegionLayouts.All)
+        {
+            foreach (StoryPointDef point in layout.StoryPoints)
+            {
+                DialogueScene scene = StoryTexts.PointScene(point, new StoryState());
+                AssertNotNull(scene, $"{point.Id}: сцена");
+                AssertFalse(string.IsNullOrWhiteSpace(scene.Title), $"{point.Id}: заголовок сцены");
+                AssertTrue(scene.Lines.Count >= 2, $"{point.Id}: минимум 2 строки сцены");
+                foreach (DialogueLine line in scene.Lines)
+                {
+                    AssertFalse(string.IsNullOrWhiteSpace(line.Speaker), $"{point.Id}: спикер строки");
+                    AssertFalse(string.IsNullOrWhiteSpace(line.Text), $"{point.Id}: текст строки");
+                }
+                if (!string.IsNullOrEmpty(point.ChoiceId))
+                {
+                    choicePoints++;
+                    StoryChoiceDef choice = StoryDefs.Choice(point.ChoiceId);
+                    AssertEqual(scene.Options.Count, 2, $"{point.Id}: два варианта выбора");
+                    AssertTrue(scene.HasStoryChoice, $"{point.Id}: сцена помечена как сюжетный выбор");
+                    foreach (DialogueOption opt in scene.Options)
+                    {
+                        AssertEqual(opt.Action, DialogueAction.StoryChoice, $"{point.Id}: действие StoryChoice");
+                        AssertEqual(opt.StoryChoiceId, choice.Id, $"{point.Id}: id выбора в опции");
+                        AssertTrue(choice.Options.Any(o => o.Id == opt.StoryOptionId), $"{point.Id}: вариант {opt.StoryOptionId} существует");
+                        AssertFalse(string.IsNullOrWhiteSpace(opt.Label), $"{point.Id}: подпись варианта");
+                    }
+                    // После сделанного выбора сцена предлагает только «Дальше».
+                    var chosenState = new StoryState { Choices = new Dictionary<string, string> { [choice.Id] = choice.Options[0].Id } };
+                    DialogueScene after = StoryTexts.PointScene(point, chosenState);
+                    AssertEqual(after.Options.Count, 1, $"{point.Id}: после выбора одна опция");
+                    AssertEqual(after.Options[0].Action, DialogueAction.Continue, $"{point.Id}: после выбора — Continue");
+                }
+                else
+                {
+                    AssertEqual(scene.Options.Count, 1, $"{point.Id}: без выбора одна опция");
+                    AssertEqual(scene.Options[0].Action, DialogueAction.Continue, $"{point.Id}: Continue");
+                    AssertFalse(scene.HasStoryChoice, $"{point.Id}: нет сюжетного выбора");
+                }
+                AssertFalse(string.IsNullOrWhiteSpace(StoryTexts.PointAlreadySeen(point)), $"{point.Id}: реплика повторного осмотра");
+            }
+        }
+        AssertEqual(choicePoints, 8, "8 точек с выборами (по 2 на регион)");
+
+        // Эпилоги: 3 варианта текста и 4 региональные строки.
+        foreach (string variant in new[] { "fang", "root", "balance" })
+        {
+            string[] lines = StoryTexts.EpilogueLines(variant);
+            AssertTrue(lines.Length >= 3, $"эпилог {variant}: не менее 3 строк");
+            AssertTrue(lines.All(l => !string.IsNullOrWhiteSpace(l)), $"эпилог {variant}: строки не пусты");
+            AssertFalse(string.IsNullOrWhiteSpace(StoryTexts.EpilogueChronicle(variant)), $"эпилог {variant}: сводка");
+            AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.EpilogueWord(variant)), $"эпилог {variant}: слово");
+        }
+        AssertTrue(StoryTexts.EpilogueLines("fang").SequenceEqual(StoryContent.EpilogueFang), "эпилог fang");
+        AssertTrue(StoryTexts.EpilogueLines("root").SequenceEqual(StoryContent.EpilogueRoot), "эпилог root");
+        AssertTrue(StoryTexts.EpilogueLines("balance").SequenceEqual(StoryContent.EpilogueBalance), "эпилог balance");
+        AssertEqual(StoryTexts.RegionEpilogueLines(new StoryState()).Length, 4, "4 региональные строки эпилога");
+        string forestMend = StoryTexts.RegionEpilogueLines(new StoryState { Choices = new Dictionary<string, string> { ["forest_offering"] = "mend" } })[0];
+        string forestMark = StoryTexts.RegionEpilogueLines(new StoryState { Choices = new Dictionary<string, string> { ["forest_offering"] = "mark" } })[0];
+        AssertFalse(forestMend == forestMark, "эпилог леса зависит от выбора у идола");
+        var finalState = new StoryState { Stage = 14, FinaleSeen = true, EpilogueVariant = "fang" };
+        DialogueScene finalScene = StoryTexts.PointScene(StoryDefs.Point("under_throne"), finalState);
+        AssertFalse(finalScene.HasStoryChoice, "финальная сцена без выбора");
+        AssertTrue(finalScene.Lines.Any(l => l.Text == StoryContent.EpilogueFang[0]), "финальная сцена содержит строку эпилога");
+        AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.StageToast(StoryDefs.MainStages[0])), "StageToast");
+        AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.QuestToast(StoryDefs.Quests[0])), "QuestToast");
+        AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.UnlockToast("swamp", 1)), "UnlockToast без уровня");
+        AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.UnlockToast("swamp", 20)), "UnlockToast с уровнем");
+        AssertEqual(StoryDefs.ToneName(StoryTone.Fang), "Клык", "ToneName Fang");
+        AssertEqual(StoryDefs.ToneName(StoryTone.Root), "Корни", "ToneName Root");
     }
 }

@@ -24,13 +24,20 @@ public sealed class RegionWorldsSnapshot
     public List<RegionSaveEntry> Regions { get; set; } = new();
 }
 
-/// <summary>Уровни открытия регионов (пока что по уровню; позже — сюжетные квесты/полководцы).</summary>
+/// <summary>
+/// Условия открытия регионов: сюжетная печать предыдущего региона + уровень.
+/// Старые уровни M6 (20/30/40) сохранены только для миграции старых сохранений.
+/// </summary>
 public static class RegionUnlock
 {
     public const int Forest = 1;
-    public const int Swamp = 20;
-    public const int Highlands = 30;
-    public const int Underground = 40;
+    public const int Swamp = 16;
+    public const int Highlands = 26;
+    public const int Underground = 36;
+
+    public const int LegacySwamp = 20;
+    public const int LegacyHighlands = 30;
+    public const int LegacyUnderground = 40;
 
     public static int RequiredLevel(string regionId) => regionId switch
     {
@@ -39,4 +46,50 @@ public static class RegionUnlock
         "underground" => Underground,
         _ => Forest,
     };
+
+    /// <summary>Старый порог открытия по уровню (для миграции сейвов M6).</summary>
+    public static int LegacyLevel(string regionId) => regionId switch
+    {
+        "swamp" => LegacySwamp,
+        "highlands" => LegacyHighlands,
+        "underground" => LegacyUnderground,
+        _ => Forest,
+    };
+
+    /// <summary>Открыт ли регион: лес всегда, остальные — уровень + снятая сюжетная печать.</summary>
+    public static bool IsUnlocked(string regionId, int level, StoryState story)
+    {
+        if (regionId == "forest") return true;
+        if (regionId != "swamp" && regionId != "highlands" && regionId != "underground") return false;
+        if (level < RequiredLevel(regionId)) return false;
+        return story != null && story.HasFlag(StoryRules.UnlockFlag(regionId));
+    }
+
+    /// <summary>Короткая причина, почему регион ещё закрыт (для меню пещеры).</summary>
+    public static string GateHint(string regionId, int level, StoryState story)
+    {
+        if (regionId == "forest" || IsUnlocked(regionId, level, story)) return "";
+        string name = RegionName(regionId);
+        int need = RequiredLevel(regionId);
+        if (level < need)
+        {
+            return $"«{name}» откроется на {need} уровне (сейчас {level}).";
+        }
+        return regionId switch
+        {
+            "swamp" => $"«{name}» за лесной печатью: победите воеводу Гарена и прочтите его грамоту у цитадели.",
+            "highlands" => $"«{name}» за топяной печатью: победите полководца Корвина в затонувшей цитадели.",
+            "underground" => $"«{name}» за горной печатью: победите воеводу Асгера в горной цитадели.",
+            _ => $"«{name}» ещё закрыт.",
+        };
+    }
+
+    private static string RegionName(string regionId)
+    {
+        foreach (NemesisRegionDef def in NemesisDefs.Regions)
+        {
+            if (def.Id == regionId) return def.NameRu;
+        }
+        return regionId;
+    }
 }

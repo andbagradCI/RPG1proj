@@ -25,6 +25,28 @@ public sealed class SecondaryPointDef
     public float Radius { get; init; } = 3.6f;
 }
 
+/// <summary>Вид сюжетной точки региона: древний камень, грамота/печать или подношение.</summary>
+public enum StoryPointKind
+{
+    Waystone,
+    Charter,
+    Offering,
+}
+
+/// <summary>Сюжетная точка на карте региона: обелиск, грамота или подношение с выбором.</summary>
+public sealed class StoryPointDef
+{
+    public string Id { get; init; }
+    public StoryPointKind Kind { get; init; }
+    public string NameRu { get; init; }
+    public string DescriptionRu { get; init; }
+    /// <summary>Идентификатор сюжетного выбора для этой точки (пусто — только осмотр).</summary>
+    public string ChoiceId { get; init; } = "";
+    public float X { get; init; }
+    public float Z { get; init; }
+    public float Radius { get; init; } = 3.2f;
+}
+
 /// <summary>Вид природной/подземной опасности региона.</summary>
 public enum RegionHazardKind
 {
@@ -136,6 +158,8 @@ public abstract class RegionLayoutBase
     public abstract CampDef[] Camps { get; }
     public abstract CampDef Citadel { get; }
     public abstract SecondaryPointDef[] SecondaryPoints { get; }
+    /// <summary>Сюжетные точки региона (1–3 на регион).</summary>
+    public virtual StoryPointDef[] StoryPoints => Array.Empty<StoryPointDef>();
     public abstract float Height(float x, float z);
     /// <summary>Постоянный бонус алтаря региона (+1 к стату).</summary>
     public abstract StatType AltarStat { get; }
@@ -176,6 +200,10 @@ public abstract class RegionLayoutBase
         CampDef camp = GetCamp(key);
         if (camp != null) return new Vector3(camp.X, 0f, camp.Z);
         foreach (SecondaryPointDef sp in SecondaryPoints)
+        {
+            if (sp.Id == key) return new Vector3(sp.X, 0f, sp.Z);
+        }
+        foreach (StoryPointDef sp in StoryPoints)
         {
             if (sp.Id == key) return new Vector3(sp.X, 0f, sp.Z);
         }
@@ -323,6 +351,7 @@ public sealed class ForestRegionLayout : RegionLayoutBase
     public override CampDef[] Camps => ForestLayout.Camps;
     public override CampDef Citadel => ForestLayout.Citadel;
     public override SecondaryPointDef[] SecondaryPoints => ForestLayout.SecondaryPoints;
+    public override StoryPointDef[] StoryPoints => ForestLayout.StoryPoints;
     public override float Height(float x, float z) => Terrain.Height(x, z);
     public override StatType AltarStat => StatType.Endurance;
     public override TrailLinkDef[] TrailLinks => ForestLayout.TrailLinks;
@@ -375,6 +404,12 @@ public sealed class SwampRegionLayout : RegionLayoutBase
         new() { Id = "swamp_trial", Kind = SecondaryKind.Trial, NameRu = "Капище испытаний", DescriptionRu = "Древнее капище на кочке: пробуждение стражей трясины.", X = -72f, Z = -8f },
         new() { Id = "swamp_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь трясины", DescriptionRu = "Каменный алтарь, дарующий постоянную стойкость духа (+1 Мудрость).", X = 72f, Z = 52f },
         new() { Id = "swamp_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник контрабандистов", DescriptionRu = "Заброшенный схрон на краю топи.", X = 34f, Z = 48f },
+    };
+
+    public override StoryPointDef[] StoryPoints { get; } =
+    {
+        new() { Id = "swamp_charter", Kind = StoryPointKind.Charter, NameRu = "Затопленная канцелярия", DescriptionRu = "Стол с бумагами, который топь так и не смогла утопить до конца.", ChoiceId = "swamp_charter", X = -61f, Z = -55f },
+        new() { Id = "swamp_offering", Kind = StoryPointKind.Offering, NameRu = "Кочка с подношением", DescriptionRu = "Связка сушёной рыбы и глиняная чашка на кочке.", ChoiceId = "swamp_offering", X = 38f, Z = -4f },
     };
 
     public override TrailLinkDef[] TrailLinks { get; } =
@@ -462,6 +497,12 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
         new() { Id = "high_trial", Kind = SecondaryKind.Trial, NameRu = "Орлиный круг", DescriptionRu = "Каменный круг на утёсе: испытание горных стражей.", X = -72f, Z = -12f },
         new() { Id = "high_altar", Kind = SecondaryKind.Altar, NameRu = "Горный алтарь", DescriptionRu = "Алтарь на ветру, дарующий постоянную мощь (+1 Сила).", X = 24f, Z = 64f },
         new() { Id = "high_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник рудокопа", DescriptionRu = "Схрон старателей у старой выработки.", X = -24f, Z = -20f },
+    };
+
+    public override StoryPointDef[] StoryPoints { get; } =
+    {
+        new() { Id = "high_charter", Kind = StoryPointKind.Charter, NameRu = "Приказ на перевале", DescriptionRu = "Приказ, прибитый к камню у перевала; печать цела даже под дождём.", ChoiceId = "high_charter", X = 28f, Z = -50f },
+        new() { Id = "high_offering", Kind = StoryPointKind.Offering, NameRu = "Шест с колокольчиком", DescriptionRu = "Обереги и бронзовый колокольчик, который звенит даже в затишье.", ChoiceId = "high_offering", X = -12f, Z = -26f },
     };
 
     public override TrailLinkDef[] TrailLinks { get; } =
@@ -567,6 +608,13 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
         new() { Id = "under_trial", Kind = SecondaryKind.Trial, NameRu = "Яма глубин", DescriptionRu = "Обвал-арена в дальней выработке: испытание глубинных стражей.", X = -64f, Z = -2f },
         new() { Id = "under_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь бездны", DescriptionRu = "Тёмный алтарь, дарующий постоянное знание (+1 Интеллект).", X = 68f, Z = 64f },
         new() { Id = "under_cache", Kind = SecondaryKind.Cache, NameRu = "Забытый склад", DescriptionRu = "Захламлённый рудничный склад у старого штрека.", X = 12f, Z = -56f },
+    };
+
+    public override StoryPointDef[] StoryPoints { get; } =
+    {
+        new() { Id = "under_charter", Kind = StoryPointKind.Charter, NameRu = "Реестр Верховного", DescriptionRu = "Реестр земель на столе в среднем ярусе: ровные строки, аккуратные поля.", ChoiceId = "under_charter", X = -14f, Z = -4f },
+        new() { Id = "under_offering", Kind = StoryPointKind.Offering, NameRu = "Ниша духов забоя", DescriptionRu = "Руда, черепки и глиняная свистулька в нише у старого узла.", ChoiceId = "under_offering", X = -24f, Z = -40f },
+        new() { Id = "under_throne", Kind = StoryPointKind.Charter, NameRu = "Последняя печать", DescriptionRu = "Последняя печать канцелярии на пути к Древнему залу.", ChoiceId = "", X = 20f, Z = -4.2f },
     };
 
     private static readonly List<TunnelRoomDef> _rooms = new();

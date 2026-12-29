@@ -10,6 +10,7 @@ public enum DialogueAction
     Devour,
     Leave,
     Continue,
+    StoryChoice,
 }
 
 public sealed class DialogueLine
@@ -24,6 +25,9 @@ public sealed class DialogueOption
     public string Key { get; init; } = "1";
     public string Label { get; init; } = "";
     public DialogueAction Action { get; init; }
+    /// <summary>Для Action=StoryChoice: id флейвор-выбора и выбранного варианта.</summary>
+    public string StoryChoiceId { get; init; } = "";
+    public string StoryOptionId { get; init; } = "";
 }
 
 public sealed class DialogueScene
@@ -34,6 +38,18 @@ public sealed class DialogueScene
     public List<DialogueOption> Options { get; init; } = new();
     public bool PausesGame { get; init; } = true;
     public float AutoCloseSeconds { get; init; }
+    public bool HasStoryChoice
+    {
+        get
+        {
+            if (Options == null) return false;
+            foreach (DialogueOption option in Options)
+            {
+                if (option.Action == DialogueAction.StoryChoice) return true;
+            }
+            return false;
+        }
+    }
 
     public DialogueScene WithTitle(string title) => new()
     {

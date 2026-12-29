@@ -27,6 +27,8 @@ public partial class GameRoot : Node
     public static bool ScreenshotInvulnerable;
 
     public PlayerProgress Progress { get; private set; } = new();
+    /// <summary>Сюжетное состояние похода: шаг основной цепи, флаги, выборы, летопись.</summary>
+    public StoryState Story { get; private set; } = new();
     public PassiveTreeState Tree { get; private set; } = new();
     public TreeBuild Build { get; private set; }
     public List<Enemy> Enemies { get; private set; } = new();
@@ -41,6 +43,7 @@ public partial class GameRoot : Node
     public Hud Hud { get; private set; }
     public TreeScreen TreeScreen { get; private set; }
     public JournalScreen JournalScreen { get; private set; }
+    public StoryScreen StoryScreen { get; private set; }
     public CraftScreen CraftScreen { get; private set; }
     public CaveMenu CaveMenu { get; private set; }
     public MapScreen MapScreen { get; private set; }
@@ -51,6 +54,7 @@ public partial class GameRoot : Node
     public bool IsForestPlaying => Screen == GameScreen.Forest && Player != null;
     public bool IsTreeOpen => TreeScreen != null && TreeScreen.Visible;
     public bool IsJournalOpen => JournalScreen != null && JournalScreen.Visible;
+    public bool IsStoryOpen => StoryScreen != null && StoryScreen.Visible;
     public bool IsCraftOpen => CraftScreen != null && CraftScreen.Visible;
     public bool IsMapOpen => MapScreen != null && MapScreen.Visible;
     /// <summary>Активный регион (выбирается в пещере; у каждого региона свой замороженный Nemesis-мир).</summary>
@@ -98,6 +102,10 @@ public partial class GameRoot : Node
     private bool _regionsSmokeDone;
     private bool _regionsSmokeOk = true;
     private string _regionsSmokeFail = "";
+    private bool _smokeStory;
+    private bool _storySmokeDone;
+    private bool _storySmokeOk = true;
+    private string _storySmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -129,8 +137,9 @@ public partial class GameRoot : Node
             if (a == "--smoke-nemesis") _smokeNemesis = true;
             if (a == "--smoke-craft") _smokeCraft = true;
             if (a == "--smoke-regions") _smokeRegions = true;
+            if (a == "--smoke-story") _smokeStory = true;
         }
-        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -155,13 +164,17 @@ public partial class GameRoot : Node
         JournalScreen.Setup(this);
         _uiLayer.AddChild(JournalScreen);
 
+        StoryScreen = new StoryScreen();
+        StoryScreen.Setup(this);
+        _uiLayer.AddChild(StoryScreen);
+
         CraftScreen = new CraftScreen();
         CraftScreen.Setup(this);
         _uiLayer.AddChild(CraftScreen);
 
         InitializeRegions(FixedSeed);
         RecomputeBuild();
-        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions;
+        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory;
         if (!ScreenshotMode && !isSmoke) LoadProgress();
         RecomputeBuild();
         EnterCave("", true);
@@ -196,6 +209,10 @@ public partial class GameRoot : Node
         if (_smokeRegions)
         {
             CallDeferred(nameof(RunRegionsSmoke));
+        }
+        if (_smokeStory)
+        {
+            CallDeferred(nameof(RunStorySmoke));
         }
     }
 
@@ -259,7 +276,7 @@ public partial class GameRoot : Node
             Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
             Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented && NemesisDefs.Region("highlands").IsImplemented
                 && NemesisDefs.Region("underground").IsImplemented, "region framework");
-            Check(RegionUnlock.RequiredLevel("swamp") == 20 && RegionUnlock.RequiredLevel("highlands") == 30 && RegionUnlock.RequiredLevel("underground") == 40, "region unlock levels");
+            Check(RegionUnlock.RequiredLevel("swamp") == 16 && RegionUnlock.RequiredLevel("highlands") == 26 && RegionUnlock.RequiredLevel("underground") == 36, "region unlock levels (story + level)");
 
             // 3. Живой прогон в одном лесу: мир доводится до дня с активной битвой события (распря/схватка/вызов),
             //    затем один EnterForest: спящие участники, убийство Пожиранием, побег, активная битва по приближении.
@@ -603,12 +620,20 @@ public partial class GameRoot : Node
             Check(!TravelFromCave("swamp"), "cannot travel to locked swamp");
             Check(CurrentRegionId == "forest", "stays in forest when locked");
 
-            Progress.Restore(20, Progression.TotalXpForLevel(20));
-            Check(IsRegionUnlocked("swamp") && !IsRegionUnlocked("highlands"), "swamp unlocked at 20, highlands locked");
-            Progress.Restore(30, Progression.TotalXpForLevel(30));
-            Check(IsRegionUnlocked("highlands") && !IsRegionUnlocked("underground"), "highlands unlocked at 30");
+            Progress.Restore(16, Progression.TotalXpForLevel(16));
+            Check(!IsRegionUnlocked("swamp"), "swamp at 16 still needs forest seal");
+            Story.AddFlag(StoryRules.UnlockFlag("swamp"));
+            Check(IsRegionUnlocked("swamp") && !IsRegionUnlocked("highlands"), "swamp unlocked at 16 + seal, highlands locked");
+            Progress.Restore(26, Progression.TotalXpForLevel(26));
+            Check(!IsRegionUnlocked("highlands"), "highlands at 26 still needs swamp seal");
+            Story.AddFlag(StoryRules.UnlockFlag("highlands"));
+            Check(IsRegionUnlocked("highlands") && !IsRegionUnlocked("underground"), "highlands unlocked at 26 + seal");
+            Progress.Restore(36, Progression.TotalXpForLevel(36));
+            Check(!IsRegionUnlocked("underground"), "underground at 36 still needs highlands seal");
+            Story.AddFlag(StoryRules.UnlockFlag("underground"));
+            Check(IsRegionUnlocked("underground"), "underground unlocked at 36 + seal");
             Progress.Restore(50, Progression.TotalXpForLevel(50));
-            Check(IsRegionUnlocked("underground"), "underground unlocked at 50");
+            Check(IsRegionUnlocked("underground"), "underground stays unlocked at 50");
             Check(Progress.Level == 50 && Progress.TotalPoints == 49, "level 50 gives 49 points");
 
             // Время: у каждого региона свой день; переход = отдых в целевом регионе; старый регион заморожен.
@@ -711,6 +736,223 @@ public partial class GameRoot : Node
         _regionsSmokeDone = true;
     }
 
+    // ===== Smoke-прогон сюжета «Право клыка» (headless, без сохранения) =====
+
+    private void RunStorySmoke()
+    {
+        bool ok = true;
+        string fail = "";
+        void Check(bool cond, string what)
+        {
+            if (!cond) { ok = false; fail += what + "; "; }
+        }
+        void TeleportNear(float x, float z)
+        {
+            if (Player == null) return;
+            RegionLayoutBase layout = RegionLayouts.Current;
+            float pz = z + 1.2f;
+            Player.DebugTeleport(new Vector3(x, layout.Height(x, pz) + 0.3f, pz), Mathf.Pi, 0f);
+        }
+        bool PlayPoint(string pointId, string optionId)
+        {
+            StoryPointDef point = null;
+            foreach (StoryPointDef sp in RegionLayouts.Current.StoryPoints)
+            {
+                if (sp.Id == pointId) { point = sp; break; }
+            }
+            Check(point != null, "point exists " + pointId);
+            if (point == null) return false;
+            TeleportNear(point.X, point.Z);
+            string hint = CurrentInteractHint();
+            Check(hint.StartsWith("F —"), "story hint " + pointId + " (" + hint + ")");
+            Check(DebugInteractStoryPoint(pointId), "interact " + pointId);
+            Check(IsDialogueOpen, "scene opened " + pointId);
+            if (!IsDialogueOpen) return false;
+            DialogueScene scene = ActiveDialogue;
+            if (!string.IsNullOrEmpty(optionId))
+            {
+                Check(scene.HasStoryChoice && scene.Options.Count == 2, "choice scene " + pointId);
+                DialogueOption opt = scene.Options.FirstOrDefault(o => o.StoryOptionId == optionId);
+                Check(opt != null, "choice option " + pointId + "/" + optionId);
+                if (opt == null) { CloseDialogue(); return false; }
+                ChooseDialogueOption(opt);
+                Check(!IsDialogueOpen && Story.HasChoice(pointId), "choice recorded " + pointId);
+            }
+            else
+            {
+                Check(scene.Options.Count >= 1, "continue option " + pointId);
+                if (scene.Options.Count > 0) ChooseDialogueOption(scene.Options[0]);
+                Check(!IsDialogueOpen, "scene closed " + pointId);
+            }
+            return true;
+        }
+        void KillWarlord()
+        {
+            Enemy w = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsWarlord);
+            Check(w != null, "warlord present in " + _regionId);
+            if (w != null) w.ReceiveUnblockableDamage(999999, 0f, false, "melee");
+        }
+        void DoTrial()
+        {
+            SecondaryPointDef trial = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == SecondaryKind.Trial);
+            TeleportNear(trial.X, trial.Z);
+            InteractSecondaryPoint(trial);
+            Check(_trialEnemies.Count == 3, "trial guards " + _regionId);
+            foreach (Enemy te in _trialEnemies.ToList()) te.ReceiveUnblockableDamage(999999, 0f, false, "melee");
+            Check(CurrentRuntime.TrialDone, "trial done " + _regionId);
+        }
+        void DoSecondary(SecondaryKind kind)
+        {
+            SecondaryPointDef pt = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == kind);
+            TeleportNear(pt.X, pt.Z);
+            InteractSecondaryPoint(pt);
+        }
+        try
+        {
+            Progress.Restore(1, 0);
+            InitializeRegions(FixedSeed);
+            Wallet.Clear();
+            Equipment.Clear();
+            Check(Story.Stage == 0, "story starts at 0");
+            Check(StoryDefs.StageCount == 14 && StoryDefs.Quests.Count == 4 && StoryDefs.Choices.Count == 8, "story content counts");
+            Check(!IsRegionUnlocked("swamp"), "swamp locked at level 1");
+
+            // ===== Лес =====
+            EnterRegion("forest");
+            Check(Screen == GameScreen.Forest, "entered forest");
+            Check(Story.Stage == 1, "forest entered advances stage: " + Story.Stage);
+            PlayPoint("forest_waystone", "take");
+            Check(Story.Stage == 2, "waystone advances to warlord stage: " + Story.Stage);
+            PlayPoint("forest_offering", "mend");
+            Check(Story.HasChoice("forest_offering"), "offering choice recorded");
+            DoTrial();
+            Check(Story.HasFlag(StoryRules.SecondaryFlag("forest", SecondaryKind.Trial)), "forest trial flag");
+            KillWarlord();
+            Check(CurrentRuntime.CommanderDefeated, "forest warlord defeated");
+            Check(Story.Stage == 3, "forest warlord advances stage: " + Story.Stage);
+            Check(Story.CompletedQuests.Contains("forest_line"), "forest regional line completed");
+            PlayPoint("forest_charter", "");
+            Check(Story.Stage == 4, "forest charter advances stage: " + Story.Stage);
+            Check(Story.HasFlag(StoryRules.UnlockFlag("swamp")), "swamp seal opened");
+            Progress.Restore(15, Progression.TotalXpForLevel(15));
+            RecomputeBuild();
+            Check(!IsRegionUnlocked("swamp"), "swamp still needs level 16");
+            Check(!TravelFromCave("swamp"), "cannot travel to swamp at level 15");
+            Progress.Restore(16, Progression.TotalXpForLevel(16));
+            RecomputeBuild();
+            Check(IsRegionUnlocked("swamp"), "swamp unlocked at 16 with story seal");
+
+            // ===== Болото =====
+            EnterCave("smoke");
+            Check(TravelFromCave("swamp"), "travel to swamp");
+            EnterRegion("swamp");
+            Check(Story.Stage == 5, "swamp entered advances stage: " + Story.Stage);
+            PlayPoint("swamp_charter", "take");
+            Check(Story.Stage == 6, "swamp charter advances stage: " + Story.Stage);
+            PlayPoint("swamp_offering", "leave");
+            DoTrial();
+            DoSecondary(SecondaryKind.Altar);
+            Check(CurrentRuntime.AltarDone && Story.HasFlag(StoryRules.SecondaryFlag("swamp", SecondaryKind.Altar)), "swamp altar flag");
+            KillWarlord();
+            Check(Story.Stage == 7, "swamp warlord advances stage: " + Story.Stage);
+            Check(Story.HasFlag(StoryRules.UnlockFlag("highlands")), "highlands seal opened");
+            Check(Story.CompletedQuests.Contains("swamp_line"), "swamp regional line completed");
+            Progress.Restore(25, Progression.TotalXpForLevel(25));
+            RecomputeBuild();
+            Check(!IsRegionUnlocked("highlands"), "highlands still needs level 26");
+            Progress.Restore(26, Progression.TotalXpForLevel(26));
+            RecomputeBuild();
+            Check(IsRegionUnlocked("highlands"), "highlands unlocked at 26 with story seal");
+
+            // ===== Нагорье =====
+            EnterCave("smoke");
+            Check(TravelFromCave("highlands"), "travel to highlands");
+            EnterRegion("highlands");
+            Check(Story.Stage == 8, "highlands entered advances stage: " + Story.Stage);
+            PlayPoint("high_charter", "tear");
+            Check(Story.Stage == 9, "highlands charter advances stage: " + Story.Stage);
+            PlayPoint("high_offering", "take");
+            DoTrial();
+            DoSecondary(SecondaryKind.Cache);
+            Check(CurrentRuntime.CacheDone && Story.HasFlag(StoryRules.SecondaryFlag("highlands", SecondaryKind.Cache)), "highlands cache flag");
+            KillWarlord();
+            Check(Story.Stage == 10, "highlands warlord advances stage: " + Story.Stage);
+            Check(Story.HasFlag(StoryRules.UnlockFlag("underground")), "underground seal opened");
+            Check(Story.CompletedQuests.Contains("high_line"), "highlands regional line completed");
+            Progress.Restore(35, Progression.TotalXpForLevel(35));
+            RecomputeBuild();
+            Check(!IsRegionUnlocked("underground"), "underground still needs level 36");
+            Progress.Restore(36, Progression.TotalXpForLevel(36));
+            RecomputeBuild();
+            Check(IsRegionUnlocked("underground"), "underground unlocked at 36 with story seal");
+
+            // ===== Тоннели =====
+            EnterCave("smoke");
+            Check(TravelFromCave("underground"), "travel to underground");
+            EnterRegion("underground");
+            Check(Story.Stage == 11, "underground entered advances stage: " + Story.Stage);
+            PlayPoint("under_charter", "tear");
+            Check(Story.Stage == 12, "underground charter advances stage: " + Story.Stage);
+            PlayPoint("under_offering", "leave");
+            DoTrial();
+            DoSecondary(SecondaryKind.Altar);
+            Check(CurrentRuntime.AltarDone && Story.HasFlag(StoryRules.SecondaryFlag("underground", SecondaryKind.Altar)), "underground altar flag");
+            KillWarlord();
+            Check(Story.Stage == 13, "final warlord advances stage: " + Story.Stage);
+            Check(Story.CompletedQuests.Contains("under_line"), "underground regional line completed");
+            Check(!Story.FinaleSeen, "finale not seen before last seal");
+            PlayPoint("under_throne", "");
+            Check(Story.Stage == 14, "last seal completes main chain: " + Story.Stage);
+            Check(Story.FinaleSeen, "finale marked");
+            Check(Story.EpilogueVariant == "fang", "epilogue variant fang: " + Story.EpilogueVariant);
+            StoryRules.ToneCounts(Story, out int fang, out int root);
+            Check(fang == 5 && root == 3, $"tone counts 5/3 ({fang}/{root})");
+            Check(Story.Chronicle.Count == 14, "chronicle has 14 entries: " + Story.Chronicle.Count);
+            Check(Story.ChoiceNotes.Count == 8, "choice notes 8: " + Story.ChoiceNotes.Count);
+            Check(StoryTexts.RegionEpilogueLines(Story).Length == 4, "region epilogues 4");
+            Check(StoryRules.QuestProgress(Story, StoryDefs.Quests[0]) == 4, "forest quest 4/4");
+
+            // Летопись в пещере.
+            EnterCave("smoke");
+            OpenStory();
+            Check(IsStoryOpen && !CaveMenu.Visible, "story screen opens in cave");
+            CloseStory();
+            Check(!IsStoryOpen && CaveMenu.Visible, "story screen closes back to cave menu");
+
+            // Снапшот и миграция по старым уровням.
+            string json = JsonSerializer.Serialize(Story);
+            StoryState back = JsonSerializer.Deserialize<StoryState>(json);
+            StoryRules.Normalize(back);
+            Check(back != null && back.Stage == 14 && back.Choices.Count == 8 && back.FinaleSeen && back.EpilogueVariant == "fang", "story snapshot roundtrip");
+            StoryState legacy = new StoryState();
+            StoryRules.ApplyLegacyUnlocks(legacy, 20);
+            StoryRules.Normalize(legacy);
+            Check(IsLegacyUnlocked(legacy, "swamp", 20) && !IsLegacyUnlocked(legacy, "highlands", 20), "legacy level 20 unlocks swamp only");
+            StoryRules.ApplyLegacyUnlocks(legacy, 30);
+            StoryRules.Normalize(legacy);
+            Check(IsLegacyUnlocked(legacy, "highlands", 30), "legacy level 30 unlocks highlands");
+            StoryRules.ApplyLegacyUnlocks(legacy, 40);
+            StoryRules.Normalize(legacy);
+            Check(IsLegacyUnlocked(legacy, "underground", 40), "legacy level 40 unlocks underground");
+            GD.Print($"[smoke] story: stages={Story.Stage}/{StoryDefs.StageCount}, choices={Story.Choices.Count}, variant={Story.EpilogueVariant}, quests={Story.CompletedQuests.Count}/4");
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        catch (Exception ex)
+        {
+            ok = false;
+            fail += "exception: " + ex.Message + " @ " + (ex.StackTrace != null ? ex.StackTrace.Split('\n').FirstOrDefault() : "");
+        }
+        _storySmokeOk = ok;
+        _storySmokeFail = fail;
+        _storySmokeDone = true;
+    }
+
+    private static bool IsLegacyUnlocked(StoryState state, string regionId, int level)
+    {
+        return RegionUnlock.IsUnlocked(regionId, level, state);
+    }
+
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
@@ -742,6 +984,16 @@ public partial class GameRoot : Node
                 _regionsSmokeDone = false;
                 GD.Print($"[smoke] regions ok={_regionsSmokeOk}{(_regionsSmokeOk ? "" : " fail=" + _regionsSmokeFail)}");
                 GetTree().Quit(_regionsSmokeOk ? 0 : 1);
+            }
+            return;
+        }
+        if (_smokeStory)
+        {
+            if (_storySmokeDone)
+            {
+                _storySmokeDone = false;
+                GD.Print($"[smoke] story ok={_storySmokeOk}{(_storySmokeOk ? "" : " fail=" + _storySmokeFail)}");
+                GetTree().Quit(_storySmokeOk ? 0 : 1);
             }
             return;
         }
@@ -797,17 +1049,20 @@ public partial class GameRoot : Node
         bool m = Input.IsKeyPressed(Key.M);
         bool n = Input.IsKeyPressed(Key.N);
         bool k = Input.IsKeyPressed(Key.K);
+        bool l = Input.IsKeyPressed(Key.L);
         bool escPressed = esc && !_prevEsc;
         bool fPressed = f && !_prevF;
         bool mPressed = m && !_prevM;
         bool nPressed = n && !_prevN;
         bool kPressed = k && !_prevK;
+        bool lPressed = l && !_prevL;
         bool tPressed = Input.IsKeyPressed(Key.T);
         _prevEsc = esc;
         _prevF = f;
         _prevM = m;
         _prevN = n;
         _prevK = k;
+        _prevL = l;
 
         // Диалог Nemesis (пауза боя): выбор действием 1/2/3, Esc — уйти/закрыть.
         if (IsDialogueOpen)
@@ -858,6 +1113,12 @@ public partial class GameRoot : Node
                     RetreatFromForest($"Вы вернулись в логово из «{layout.NameRu}».");
                     return;
                 }
+                StoryPointDef storyNear = FindNearbyStoryPoint();
+                if (storyNear != null)
+                {
+                    InteractStoryPoint(storyNear);
+                    return;
+                }
                 SecondaryPointDef near = FindNearbySecondaryPoint();
                 if (near != null)
                 {
@@ -881,6 +1142,10 @@ public partial class GameRoot : Node
         {
             if (escPressed || nPressed) CloseJournal();
         }
+        else if (IsStoryOpen)
+        {
+            if (escPressed || lPressed) CloseStory();
+        }
         else if (IsCraftOpen)
         {
             if (escPressed || kPressed) CloseCraft();
@@ -889,6 +1154,7 @@ public partial class GameRoot : Node
 
     private string _pendingDeathNote = "";
     private bool _prevN;
+    private bool _prevL;
     private float[] _hazardTimers = Array.Empty<float>();
     private bool[] _hazardWarned = Array.Empty<bool>();
     private bool[] _hazardHit = Array.Empty<bool>();
@@ -918,12 +1184,12 @@ public partial class GameRoot : Node
             _regions[def.Id] = rt;
         }
         _regionId = "forest";
-        _regions["forest"].Visited = true;
         RegionLayouts.SetRegion(_regionId);
         _trialEnemies.Clear();
+        Story = new StoryState();
     }
 
-    public bool IsRegionUnlocked(string regionId) => Progress.Level >= RegionUnlock.RequiredLevel(regionId);
+    public bool IsRegionUnlocked(string regionId) => RegionUnlock.IsUnlocked(regionId, Progress.Level, Story);
 
     public int DefeatedCommanderCount
     {
@@ -940,10 +1206,9 @@ public partial class GameRoot : Node
     {
         if (!_regions.ContainsKey(regionId)) return false;
         NemesisRegionDef def = NemesisDefs.Region(regionId);
-        int need = RegionUnlock.RequiredLevel(regionId);
-        if (Progress.Level < need)
+        if (!IsRegionUnlocked(regionId))
         {
-            CaveMenu.Note = $"«{def.NameRu}» откроется на {need} уровне (сейчас {Progress.Level}).";
+            CaveMenu.Note = RegionUnlock.GateHint(regionId, Progress.Level, Story);
             CaveMenu.QueueRedraw();
             return false;
         }
@@ -985,9 +1250,10 @@ public partial class GameRoot : Node
             if (Player != null) Player.AddFocus(10 * gained);
             foreach (NemesisRegionDef def in NemesisDefs.Regions)
             {
-                if (oldLevel < def.UnlockLevel && Progress.Level >= def.UnlockLevel)
+                if (def.Id == "forest") continue;
+                if (oldLevel < def.UnlockLevel && Progress.Level >= def.UnlockLevel && IsRegionUnlocked(def.Id))
                 {
-                    Hud.PushMessage($"Открыт новый край: {def.NameRu}! Переход — в пещере.", Palette.Hex("#8fd88f"), 4.0f);
+                    Hud.PushMessage(StoryDefs.UnlockToast(def.Id, Progress.Level), Palette.Hex("#8fd88f"), 4.0f);
                 }
             }
         }
@@ -1094,7 +1360,9 @@ public partial class GameRoot : Node
         }
         if (escPressed)
         {
-            if (scene.Options.Count > 0) ChooseDialogueOption(scene.Options[^1]);
+            // Сюжетный выбор нельзя сделать случайно по Esc: сцену можно закрыть и вернуться позже.
+            if (scene.HasStoryChoice) CloseDialogue();
+            else if (scene.Options.Count > 0) ChooseDialogueOption(scene.Options[^1]);
             else CloseDialogue();
         }
     }
@@ -1118,6 +1386,20 @@ public partial class GameRoot : Node
         DialogueAction action = option.Action;
         CaptainState cap = speaker != null ? speaker.Captain : null;
         CloseDialogue();
+        if (action == DialogueAction.StoryChoice)
+        {
+            StoryChoiceResult result = StoryRules.Choose(Story, option.StoryChoiceId, option.StoryOptionId);
+            if (result.Ok)
+            {
+                HandleStoryUpdate(result.Update, true);
+                if (result.Option != null && !string.IsNullOrEmpty(result.Option.ResultToast))
+                {
+                    Hud.PushMessage(result.Option.ResultToast, Palette.Hex(StoryDefs.ToneColorHex(result.Option.Tone)), 3.4f);
+                }
+                SaveProgress();
+            }
+            return;
+        }
         if (cap == null || speaker == null || !speaker.IsAlive) return;
 
         if (action == DialogueAction.Leave)
@@ -1342,6 +1624,7 @@ public partial class GameRoot : Node
             cfg.SetValue("regions", "json", JsonSerializer.Serialize(regionsSnap));
             cfg.SetValue("resources", "json", JsonSerializer.Serialize(Wallet.ToSnapshot()));
             cfg.SetValue("equipment", "json", JsonSerializer.Serialize(Equipment.ToSnapshot()));
+            cfg.SetValue("story", "json", JsonSerializer.Serialize(Story));
             cfg.Save(SavePath);
         }
         catch (Exception ex)
@@ -1413,7 +1696,31 @@ public partial class GameRoot : Node
                     if (snap != null) _regions["forest"].World = NemesisWorld.FromSnapshot(snap);
                 }
             }
-            if (!_regions.ContainsKey(_regionId) || Progress.Level < RegionUnlock.RequiredLevel(_regionId))
+            // Сюжет: новый формат story/json; старые сейвы без него мигрируют по уровню и флагам регионов.
+            string storyJson = (string)cfg.GetValue("story", "json", "");
+            bool legacyStory = string.IsNullOrEmpty(storyJson);
+            Story = new StoryState();
+            if (!legacyStory)
+            {
+                StoryState loadedStory = JsonSerializer.Deserialize<StoryState>(storyJson);
+                if (loadedStory != null) Story = loadedStory;
+            }
+            StoryRules.Normalize(Story);
+            foreach (RegionRuntime rt in _regions.Values)
+            {
+                if (rt.Visited) StoryRules.ApplyEvent(Story, StoryRules.RegionFlag(rt.RegionId));
+                if (rt.CommanderDefeated) StoryRules.ApplyEvent(Story, StoryRules.WarlordFlag(rt.RegionId));
+                if (rt.TrialDone) StoryRules.ApplyEvent(Story, StoryRules.SecondaryFlag(rt.RegionId, SecondaryKind.Trial));
+                if (rt.AltarDone) StoryRules.ApplyEvent(Story, StoryRules.SecondaryFlag(rt.RegionId, SecondaryKind.Altar));
+                if (rt.CacheDone) StoryRules.ApplyEvent(Story, StoryRules.SecondaryFlag(rt.RegionId, SecondaryKind.Cache));
+            }
+            if (legacyStory)
+            {
+                StoryRules.ApplyLegacyUnlocks(Story, Progress.Level);
+            }
+            StoryRules.Normalize(Story);
+
+            if (!_regions.ContainsKey(_regionId) || !IsRegionUnlocked(_regionId))
             {
                 _regionId = "forest";
             }
@@ -1485,6 +1792,7 @@ public partial class GameRoot : Node
         Hud.Visible = false;
         TreeScreen.Close();
         JournalScreen.Close();
+        StoryScreen.Close();
         CraftScreen.Close();
         MapScreen.Close();
         CaveMenu.Visible = true;
@@ -1505,6 +1813,7 @@ public partial class GameRoot : Node
         if (!_regions.ContainsKey(regionId) || !IsRegionUnlocked(regionId)) return;
         _regionId = regionId;
         RegionLayouts.SetRegion(regionId);
+        CurrentRuntime.Visited = true;
         ClearWorld();
         Screen = GameScreen.Forest;
         RecomputeBuild();
@@ -1534,10 +1843,12 @@ public partial class GameRoot : Node
         CaveMenu.Visible = false;
         TreeScreen.Close();
         JournalScreen.Close();
+        StoryScreen.Close();
         CraftScreen.Close();
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage(RegionIntro(regionId), Palette.Hex("#ffd98a"), 3.0f);
+        NotifyStory(StoryRules.RegionFlag(regionId));
         SaveProgress();
     }
 
@@ -1908,6 +2219,54 @@ public partial class GameRoot : Node
         }
     }
 
+    public void OpenStory()
+    {
+        if (Screen != GameScreen.Cave) return;
+        CaveMenu.Visible = false;
+        StoryScreen.Open();
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    public void CloseStory()
+    {
+        StoryScreen.Close();
+        if (Screen == GameScreen.Cave)
+        {
+            CaveMenu.Visible = true;
+            CaveMenu.QueueRedraw();
+        }
+    }
+
+    /// <summary>Для скриншотов и смоук-прогонов: подменить сюжетное состояние и нормализовать его.</summary>
+    public void DebugSetStory(StoryState state)
+    {
+        Story = state ?? new StoryState();
+        StoryRules.Normalize(Story);
+    }
+
+    /// <summary>Для скриншотов и тестовых прогонов: снять сюжетные печати всех регионов (без изменения шага летописи).</summary>
+    public void DebugUnlockAllRegions()
+    {
+        foreach (string regionId in new[] { "swamp", "highlands", "underground" })
+        {
+            Story.AddFlag(StoryRules.UnlockFlag(regionId));
+        }
+    }
+
+    /// <summary>Для смоук-прогона: взаимодействовать с сюжетной точкой текущего региона по id.</summary>
+    public bool DebugInteractStoryPoint(string pointId)
+    {
+        foreach (StoryPointDef point in RegionLayouts.Current.StoryPoints)
+        {
+            if (point.Id == pointId)
+            {
+                InteractStoryPoint(point);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void OpenCraft()
     {
         if (Screen != GameScreen.Cave) return;
@@ -2088,6 +2447,16 @@ public partial class GameRoot : Node
         RegionLayoutBase layout = RegionLayouts.Current;
         float dExit = new Vector2(Player.GlobalPosition.X - layout.ExitX, Player.GlobalPosition.Z - layout.ExitZ).Length();
         if (dExit <= layout.ExitInteractRadius + 1.5f) return "F — вернуться в пещеру";
+        StoryPointDef sp = FindNearbyStoryPoint();
+        if (sp != null)
+        {
+            bool read = Story.HasFlag(StoryRules.PointFlag(sp.Id));
+            StoryChoiceDef choice = StoryDefs.Choice(sp.ChoiceId);
+            bool chosen = choice != null && Story.HasChoice(choice.Id);
+            if (read && (choice == null || chosen)) return $"{sp.NameRu} — уже осмотрено";
+            if (read) return $"F — решить: {sp.NameRu}";
+            return $"F — осмотреть: {sp.NameRu}";
+        }
         SecondaryPointDef p = FindNearbySecondaryPoint();
         if (p != null)
         {
@@ -2121,6 +2490,65 @@ public partial class GameRoot : Node
         return null;
     }
 
+    private StoryPointDef FindNearbyStoryPoint()
+    {
+        if (Player == null) return null;
+        foreach (StoryPointDef sp in RegionLayouts.Current.StoryPoints)
+        {
+            float d = new Vector2(Player.GlobalPosition.X - sp.X, Player.GlobalPosition.Z - sp.Z).Length();
+            if (d <= sp.Radius + 1.8f) return sp;
+        }
+        return null;
+    }
+
+    /// <summary>Взаимодействие с сюжетной точкой: сцена-сказание, флейвор-выбор и запись шага в летопись.</summary>
+    private void InteractStoryPoint(StoryPointDef point)
+    {
+        if (point == null || Story == null) return;
+        bool read = Story.HasFlag(StoryRules.PointFlag(point.Id));
+        StoryChoiceDef choice = StoryDefs.Choice(point.ChoiceId);
+        bool chosen = choice != null && Story.HasChoice(choice.Id);
+        if (read && (choice == null || chosen))
+        {
+            Hud.PushMessage(StoryTexts.PointAlreadySeen(point), Palette.Hex("#9aa6bb"), 1.8f);
+            return;
+        }
+        DialogueScene scene = StoryTexts.PointScene(point, Story);
+        OpenDialogue(scene, null);
+        if (!read)
+        {
+            NotifyStory(StoryRules.PointFlag(point.Id));
+            SaveProgress();
+        }
+    }
+
+    /// <summary>Обрабатывает сюжетное событие и показывает короткие уведомления о шагах, печатях и линиях.</summary>
+    private void NotifyStory(string flag)
+    {
+        StoryUpdate update = StoryRules.ApplyEvent(Story, flag);
+        HandleStoryUpdate(update, true);
+    }
+
+    private void HandleStoryUpdate(StoryUpdate update, bool toasts)
+    {
+        if (update == null) return;
+        if (update.FinaleNow && Story != null) StoryRules.MarkFinale(Story);
+        if (!toasts || Hud == null) return;
+        foreach (StoryStageDef stage in update.CompletedStages)
+        {
+            Hud.PushMessage(StoryDefs.StageToast(stage), Palette.Hex("#e6d6a8"), 2.4f);
+        }
+        foreach (string regionId in update.UnlockedRegions)
+        {
+            bool hasLevel = Progress.Level >= RegionUnlock.RequiredLevel(regionId);
+            Hud.PushMessage(StoryDefs.UnlockToast(regionId, Progress.Level), Palette.Hex(hasLevel ? "#8fd88f" : "#e6d6a8"), 4.0f);
+        }
+        foreach (StoryQuestDef quest in update.CompletedQuests)
+        {
+            Hud.PushMessage(StoryDefs.QuestToast(quest), Palette.Hex("#d9c48a"), 3.4f);
+        }
+    }
+
     private void InteractSecondaryPoint(SecondaryPointDef p)
     {
         RegionRuntime rt = CurrentRuntime;
@@ -2148,11 +2576,12 @@ public partial class GameRoot : Node
                 rt.AltarDone = true;
                 RecomputeBuild();
                 if (Player != null) Player.RefreshDerived(Build.Derived);
-                SaveProgress();
                 {
                     StatType st = RegionLayouts.Current.AltarStat;
                     Hud.PushMessage($"{p.NameRu}: +1 {StatInfo.RuName(st)} навсегда!", Palette.Hex("#f0e0a8"), 3.0f);
                 }
+                NotifyStory(StoryRules.SecondaryFlag(_regionId, SecondaryKind.Altar));
+                SaveProgress();
                 break;
             case SecondaryKind.Cache:
                 if (rt.CacheDone)
@@ -2171,6 +2600,7 @@ public partial class GameRoot : Node
                         Hud.PushMessage($"+4 {res.NameRu} ({p.NameRu})", Palette.Hex(res.ColorHex), 2.8f);
                     }
                 }
+                NotifyStory(StoryRules.SecondaryFlag(_regionId, SecondaryKind.Cache));
                 SaveProgress();
                 break;
         }
@@ -2209,6 +2639,7 @@ public partial class GameRoot : Node
             Hud.PushMessage($"+2 {rare.NameRu} (испытание пройдено!)", Palette.Hex(rare.ColorHex), 3.2f);
         }
         GrantXp(150);
+        NotifyStory(StoryRules.SecondaryFlag(_regionId, SecondaryKind.Trial));
         SaveProgress();
     }
 
@@ -2274,6 +2705,7 @@ public partial class GameRoot : Node
         {
             Hud.PushMessage($"Полководец пал: {cap.Name} ({def.TitleRu}).", Palette.Hex("#ff9a5c"), 2.8f);
         }
+        NotifyStory(StoryRules.WarlordFlag(_regionId));
         SaveProgress();
     }
 

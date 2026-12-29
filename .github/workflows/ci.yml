@@ -65,5 +65,8 @@ jobs:
       - name: Craft smoke (resources, wallet, wardrobe, equipment bonuses)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-craft'
 
-      - name: Regions smoke (4 regions, unlocks, time freeze/rest, warlords, secondary points)
+      - name: Regions smoke (4 regions, story+level unlocks, time freeze/rest, warlords, secondary points)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-regions'
+
+      - name: Story smoke (main chain, story points, choices, quests, region gates, finale, journal, save migration)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-story'

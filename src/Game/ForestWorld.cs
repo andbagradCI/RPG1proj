@@ -25,6 +25,7 @@ public partial class ForestWorld : Node3D
         }
         BuildCitadel();
         BuildSecondaryPoints();
+        BuildStoryPoints();
         BuildMountains();
         BuildBackdropForest();
         BuildTreesAndRocks();
@@ -361,6 +362,12 @@ public partial class ForestWorld : Node3D
         SecondaryPointBuilder.BuildAll(this, ForestRegionLayout.Instance, CampStyleKind.Forest);
     }
 
+    /// <summary>Сюжетные точки леса: родовой камень, старый идол и грамота у цитадели.</summary>
+    private void BuildStoryPoints()
+    {
+        StoryPointBuilder.BuildAll(this, ForestRegionLayout.Instance, CampStyleKind.Forest);
+    }
+
     // ===== Горы =====
 
     private void BuildMountains()
@@ -462,6 +469,10 @@ public partial class ForestWorld : Node3D
         foreach (SecondaryPointDef sp in ForestLayout.SecondaryPoints)
         {
             if (new Vector2(x - sp.X, z - sp.Z).Length() < 7f) return false;
+        }
+        foreach (StoryPointDef sp in ForestLayout.StoryPoints)
+        {
+            if (new Vector2(x - sp.X, z - sp.Z).Length() < 7.5f) return false;
         }
         foreach (Vector2 p in placed)
         {
