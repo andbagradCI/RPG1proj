@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -433,10 +433,10 @@ public partial class Hud : Control
 
     private void DrawContextHint(Font font, Vector2 size, PlayerController player)
     {
-        float exitDist = new Vector2(player.GlobalPosition.X - ForestLayout.ExitX, player.GlobalPosition.Z - ForestLayout.ExitZ).Length();
-        if (exitDist <= ForestLayout.ExitInteractRadius + 1.5f)
+        string hint = _game != null ? _game.CurrentInteractHint() : "";
+        if (!string.IsNullOrEmpty(hint))
         {
-            Text(font, new Vector2(size.X / 2f - 200, size.Y - 110), "F — вернуться в пещеру", 15, Palette.Hex("#8fe0c8"), HorizontalAlignment.Center, 400f);
+            Text(font, new Vector2(size.X / 2f - 250, size.Y - 110), hint, 15, Palette.Hex("#8fe0c8"), HorizontalAlignment.Center, 500f);
         }
     }
 

@@ -61,6 +61,13 @@ public static class Terrain
             float d = MathF.Sqrt(dx * dx + dz * dz);
             keep = MathF.Min(keep, SmoothStep(CampPadRadius, CampBlendRadius, d));
         }
+        // Площадка цитадели полководца.
+        {
+            float dx = x - ForestLayout.Citadel.X;
+            float dz = z - ForestLayout.Citadel.Z;
+            float d = MathF.Sqrt(dx * dx + dz * dz);
+            keep = MathF.Min(keep, SmoothStep(CampPadRadius, CampBlendRadius, d));
+        }
         float dSpawn = MathF.Sqrt(x * x + (z - SpawnPadZ) * (z - SpawnPadZ));
         keep = MathF.Min(keep, SmoothStep(SpawnPadRadius, SpawnBlendRadius, dSpawn));
         h *= keep;

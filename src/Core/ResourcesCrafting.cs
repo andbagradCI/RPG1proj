@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Rpg1.Core;
@@ -113,6 +114,67 @@ public sealed class RecipeDef
 public static class CraftingDefs
 {
     public const int RareCount = 5;
+    public const int RegionCount = 4;
+    public const int WardrobeMax = RegionCount * EquipmentSlots.Count * RareCount;
+
+    /// <summary>Порядок регионов по тирам: лес → болото → нагорье → тоннели.</summary>
+    public static readonly string[] RegionIds = { "forest", "swamp", "highlands", "underground" };
+    public static readonly string[] RegionNamesRu = { "Лес", "Болото", "Нагорье", "Тоннели" };
+
+    // Базовый бонус слотов по тирам (проценты): оружие, шлем (Фокус), нагрудник (HP), наручи (выносл.), поножи (скорость), плащ (сопр. магии).
+    private static readonly int[][] BaseBonusPct =
+    {
+        new[] { 15, 20, 26, 34 }, // Weapon: +% урона ближнего боя
+        new[] { 10, 14, 18, 23 }, // Helmet: +Фокус
+        new[] { 10, 14, 18, 23 }, // Chest: +% макс. HP
+        new[] { 10, 14, 18, 23 }, // Bracers: +% макс. выносливости
+        new[] { 4, 5, 7, 9 },     // Greaves: +% скорости перемещения
+        new[] { 4, 5, 7, 9 },     // Cloak: +% сопротивления магии
+    };
+
+    public static int TierOfRegion(string regionId)
+    {
+        for (int i = 0; i < RegionIds.Length; i++)
+            if (RegionIds[i] == regionId) return i;
+        return 0;
+    }
+
+    public static string RegionIdOfTier(int tier) => RegionIds[Math.Clamp(tier, 0, RegionCount - 1)];
+    public static string RegionNameRuOfTier(int tier) => RegionNamesRu[Math.Clamp(tier, 0, RegionCount - 1)];
+
+    /// <summary>Множитель тира для базовых бонусов, редких эффектов, сетов и (для врагов — отдельные).</summary>
+    public static double TierMult(int tier) => tier switch { 1 => 1.35, 2 => 1.75, 3 => 2.25, _ => 1.0 };
+
+    /// <summary>Множитель здоровья врагов по тирам региона.</summary>
+    public static double EnemyHealthMult(int tier) => tier switch { 1 => 1.35, 2 => 1.75, 3 => 2.25, _ => 1.0 };
+
+    /// <summary>Множитель урона врагов по тирам региона (чуть мягче, чем здоровье).</summary>
+    public static double EnemyDamageMult(int tier) => tier switch { 1 => 1.25, 2 => 1.50, 3 => 1.85, _ => 1.0 };
+
+    /// <summary>Сколько +1 к стату даёт нагрудник тира (1/2/3/4).</summary>
+    public static int ChestStatBonus(int tier) => Math.Clamp(tier, 0, 3) + 1;
+
+    public static int BaseWeaponPct(int tier) => BaseBonusPct[0][Math.Clamp(tier, 0, 3)];
+    public static int BaseFocus(int tier) => BaseBonusPct[1][Math.Clamp(tier, 0, 3)];
+    public static int BaseChestPct(int tier) => BaseBonusPct[2][Math.Clamp(tier, 0, 3)];
+    public static int BaseBracersPct(int tier) => BaseBonusPct[3][Math.Clamp(tier, 0, 3)];
+    public static int BaseGreavesPct(int tier) => BaseBonusPct[4][Math.Clamp(tier, 0, 3)];
+    public static int BaseCloakPct(int tier) => BaseBonusPct[5][Math.Clamp(tier, 0, 3)];
+
+    public static string BaseBonusText(EquipmentSlot slot, int tier)
+    {
+        tier = Math.Clamp(tier, 0, 3);
+        return slot switch
+        {
+            EquipmentSlot.Weapon => $"Урон ближнего боя +{BaseWeaponPct(tier)}%",
+            EquipmentSlot.Helmet => $"Макс. Фокус +{BaseFocus(tier)}",
+            EquipmentSlot.Chest => $"Макс. здоровье +{BaseChestPct(tier)}%",
+            EquipmentSlot.Bracers => $"Макс. выносливость +{BaseBracersPct(tier)}%",
+            EquipmentSlot.Greaves => $"Скорость перемещения +{BaseGreavesPct(tier)}%",
+            EquipmentSlot.Cloak => $"Сопротивление магии +{BaseCloakPct(tier)}%",
+            _ => "",
+        };
+    }
 
     // EffectTable[slot][arch] — эффект редкой вещи для слота и архетипа.
     private static readonly EquipmentEffect[][] EffectTable = BuildEffectTable();
@@ -186,7 +248,7 @@ public static class CraftingDefs
         new() { Id = "under_coal", NameRu = "Уголь", ColorHex = "#3f3f46", CampId = "under_barracks", CampNameRu = "Казармы", CampSlotIndex = 1 },
         new() { Id = "under_slag", NameRu = "Шлак", ColorHex = "#7a5f6a", CampId = "under_forge", CampNameRu = "Кузня", CampSlotIndex = 2 },
         new() { Id = "under_bone", NameRu = "Кости", ColorHex = "#c8bfa8", CampId = "under_crypt", CampNameRu = "Крипта", CampSlotIndex = 3 },
-        new() { Id = "under_gloom", NameRu = "Мрак", ColorHex = "#4a4f7a", CampId = "under_bridge", CampNameRu = "Подземный мост", CampSlotIndex = 4 },
+        new() { Id = "under_darkore", NameRu = "Тёмная руда", ColorHex = "#5568a0", CampId = "under_bridge", CampNameRu = "Подземный мост", CampSlotIndex = 4 },
     };
 
     // --- Подземелья: редкие ресурсы ---
@@ -244,6 +306,75 @@ public static class CraftingDefs
         EquipmentEffect[] row = EffectTable[s];
         if (a < 0 || a >= row.Length) return null;
         return row[a];
+    }
+
+    public static StatType ChestStatFor(CaptainArchetype arch) => arch switch
+    {
+        CaptainArchetype.Knight => StatType.Strength,
+        CaptainArchetype.Duelist => StatType.Agility,
+        CaptainArchetype.Ranger => StatType.Dexterity,
+        CaptainArchetype.Mage => StatType.Intellect,
+        _ => StatType.Wisdom,
+    };
+
+    private static string Num(double v, string fmt = "0") => v.ToString(fmt, CultureInfo.InvariantCulture);
+    private static string SignedPct(double delta) => (delta >= 0 ? "+" : "−") + Num(Math.Abs(delta) * 100.0) + "%";
+    private static string NegPct(double drop) => "−" + Num(drop * 100.0) + "%";
+
+    /// <summary>Текст эффекта редкой вещи с учётом тира региона (числа растут с тиром).</summary>
+    public static string EffectText(EquipmentSlot slot, CaptainArchetype arch, int tier)
+    {
+        double m = TierMult(tier);
+        switch (slot)
+        {
+            case EquipmentSlot.Weapon:
+                return arch switch
+                {
+                    CaptainArchetype.Knight => SignedPct(0.20 * m) + " силы оглушения",
+                    CaptainArchetype.Duelist => NegPct(0.20 * m) + " стоимости атак",
+                    CaptainArchetype.Ranger => Num(0.06 * m * 100.0) + "% вампиризма в ближнем бою",
+                    CaptainArchetype.Mage => SignedPct(0.15 * m) + " урона магии",
+                    _ => "Убийство лечит +" + Num(10.0 * m) + " HP",
+                };
+            case EquipmentSlot.Helmet:
+                return arch switch
+                {
+                    CaptainArchetype.Knight => NegPct(0.06 * m) + " получаемого урона",
+                    CaptainArchetype.Duelist => NegPct(0.12 * m) + " КД рывка",
+                    CaptainArchetype.Ranger => SignedPct(0.15 * m) + " урона врагам с HP < 40%",
+                    CaptainArchetype.Mage => SignedPct(0.20 * m) + " регенерации Фокуса",
+                    _ => "+" + Num(0.8 * m, "0.#") + " HP/с",
+                };
+            case EquipmentSlot.Chest:
+                return "+" + ChestStatBonus(tier) + " " + StatInfo.RuName(ChestStatFor(arch));
+            case EquipmentSlot.Bracers:
+                return arch switch
+                {
+                    CaptainArchetype.Knight => NegPct(0.25 * m) + " стоимости блока",
+                    CaptainArchetype.Duelist => "+" + Num(0.08 * m, "0.##") + " с к окну парирования",
+                    CaptainArchetype.Ranger => SignedPct(0.15 * m) + " урона после рывка",
+                    CaptainArchetype.Mage => Num(0.08 * m * 100.0) + "% магического вампиризма",
+                    _ => SignedPct(0.10 * m) + " всего лечения",
+                };
+            case EquipmentSlot.Greaves:
+                return arch switch
+                {
+                    CaptainArchetype.Knight => SignedPct(0.10 * m) + " макс. выносливости",
+                    CaptainArchetype.Duelist => NegPct(0.15 * m) + " стоимости рывка",
+                    CaptainArchetype.Ranger => SignedPct(0.06 * m) + " скорости перемещения",
+                    CaptainArchetype.Mage => NegPct(0.08 * m) + " КД способностей",
+                    _ => SignedPct(0.15 * m) + " регенерации выносливости",
+                };
+            default:
+                return arch switch
+                {
+                    CaptainArchetype.Knight => "+" + Num(0.5 * m, "0.#") + " HP/с в бою",
+                    CaptainArchetype.Duelist => SignedPct(0.06 * m) + " скорости атаки",
+                    CaptainArchetype.Ranger => SignedPct(0.10 * m) + " урона при HP < 40%",
+                    CaptainArchetype.Mage => SignedPct(0.15 * m) + " урона духа-хранителя",
+                    _ => SignedPct(0.05 * m) + " сопротивления магии",
+                };
+        }
     }
 
     /// <summary>Название предмета: «Стальной тесак», «Рунные наручи» (мн. число для наручей и поножей).</summary>
@@ -472,128 +603,204 @@ public sealed class ResourceWalletSnapshot
 
 public sealed class EquipmentState
 {
-    private readonly int[] _ownedMask = new int[EquipmentSlots.Count];
-    private readonly int[] _equipped = new int[EquipmentSlots.Count];
+    // Маска гардероба: 4 региона (тира) × 6 слотов; индекс = tier * EquipmentSlots.Count + slot.
+    private readonly int[] _ownedMask = new int[CraftingDefs.RegionCount * EquipmentSlots.Count];
+    private readonly int[] _equippedTier = new int[EquipmentSlots.Count];
+    private readonly int[] _equippedArch = new int[EquipmentSlots.Count];
 
     public EquipmentState()
     {
-        for (int i = 0; i < _equipped.Length; i++) _equipped[i] = -1;
+        for (int i = 0; i < EquipmentSlots.Count; i++)
+        {
+            _equippedTier[i] = -1;
+            _equippedArch[i] = -1;
+        }
     }
-
-    /// <summary>Длина 6: битовая маска (1 &lt;&lt; (int)arch) — что есть в гардеробе слота.</summary>
-    public int[] OwnedMask => _ownedMask;
-    /// <summary>Длина 6: -1 или (int)архетип надетой вещи.</summary>
-    public int[] Equipped => _equipped;
 
     public static EquipmentState Empty() => new();
 
     private static bool ValidSlot(int slot) => slot >= 0 && slot < EquipmentSlots.Count;
     private static bool ValidArch(int arch) => arch >= 0 && arch < CraftingDefs.RareCount;
+    private static bool ValidTier(int tier) => tier >= 0 && tier < CraftingDefs.RegionCount;
+    private static int Idx(int tier, int slot) => tier * EquipmentSlots.Count + slot;
 
-    public bool Owns(EquipmentSlot slot, CaptainArchetype arch)
+    /// <summary>Маска гардероба по всем тирам (длина 24 = 4×6).</summary>
+    public int[] OwnedMaskByTier => _ownedMask;
+    public int[] EquippedTier => _equippedTier;
+    public int[] EquippedArch => _equippedArch;
+
+    public bool Owns(int tier, EquipmentSlot slot, CaptainArchetype arch)
     {
         int s = (int)slot;
         int a = (int)arch;
-        if (!ValidSlot(s) || !ValidArch(a)) return false;
-        return (_ownedMask[s] & (1 << a)) != 0;
+        if (!ValidTier(tier) || !ValidSlot(s) || !ValidArch(a)) return false;
+        return (_ownedMask[Idx(tier, s)] & (1 << a)) != 0;
     }
 
-    public bool IsEquipped(EquipmentSlot slot, CaptainArchetype arch)
+    /// <summary>Совместимость: владение вещью леса (тир 0).</summary>
+    public bool Owns(EquipmentSlot slot, CaptainArchetype arch) => Owns(0, slot, arch);
+
+    public bool IsEquipped(int tier, EquipmentSlot slot, CaptainArchetype arch)
     {
         int s = (int)slot;
         int a = (int)arch;
-        if (!ValidSlot(s) || !ValidArch(a)) return false;
-        return _equipped[s] == a && (_ownedMask[s] & (1 << a)) != 0;
+        if (!ValidTier(tier) || !ValidSlot(s) || !ValidArch(a)) return false;
+        return _equippedTier[s] == tier && _equippedArch[s] == a && Owns(tier, slot, arch);
     }
+
+    public bool IsEquipped(EquipmentSlot slot, CaptainArchetype arch) => IsEquipped(0, slot, arch);
+
+    public int EquippedTierOf(EquipmentSlot slot)
+    {
+        int s = (int)slot;
+        return ValidSlot(s) ? _equippedTier[s] : -1;
+    }
+
+    public int EquippedArchOf(EquipmentSlot slot)
+    {
+        int s = (int)slot;
+        return ValidSlot(s) ? _equippedArch[s] : -1;
+    }
+
+    public bool IsSlotEquipped(EquipmentSlot slot) => EquippedTierOf(slot) >= 0 && EquippedArchOf(slot) >= 0;
 
     public int WardrobeCount
     {
         get
         {
             int total = 0;
-            for (int s = 0; s < EquipmentSlots.Count; s++) total += PopCount(_ownedMask[s]);
+            for (int i = 0; i < _ownedMask.Length; i++) total += PopCount(_ownedMask[i]);
             return total;
         }
     }
 
-    public int WardrobeCountForSlot(EquipmentSlot slot)
+    public int WardrobeCountForTier(int tier)
     {
-        int s = (int)slot;
-        if (!ValidSlot(s)) return 0;
-        return PopCount(_ownedMask[s]);
+        if (!ValidTier(tier)) return 0;
+        int total = 0;
+        for (int s = 0; s < EquipmentSlots.Count; s++) total += PopCount(_ownedMask[Idx(tier, s)]);
+        return total;
     }
 
-    public void AddToWardrobe(EquipmentSlot slot, CaptainArchetype arch, bool equip = true)
+    public int WardrobeCountForSlot(int tier, EquipmentSlot slot)
+    {
+        int s = (int)slot;
+        if (!ValidTier(tier) || !ValidSlot(s)) return 0;
+        return PopCount(_ownedMask[Idx(tier, s)]);
+    }
+
+    /// <summary>Совместимость: число вещей слота в гардеробе леса.</summary>
+    public int WardrobeCountForSlot(EquipmentSlot slot) => WardrobeCountForSlot(0, slot);
+
+    public void AddToWardrobe(int tier, EquipmentSlot slot, CaptainArchetype arch, bool equip = true)
     {
         int s = (int)slot;
         int a = (int)arch;
-        if (!ValidSlot(s) || !ValidArch(a)) return;
-        _ownedMask[s] |= 1 << a;
-        if (equip) _equipped[s] = a;
+        if (!ValidTier(tier) || !ValidSlot(s) || !ValidArch(a)) return;
+        _ownedMask[Idx(tier, s)] |= 1 << a;
+        if (equip)
+        {
+            _equippedTier[s] = tier;
+            _equippedArch[s] = a;
+        }
     }
 
-    public bool Equip(EquipmentSlot slot, CaptainArchetype arch)
+    public void AddToWardrobe(EquipmentSlot slot, CaptainArchetype arch, bool equip = true) => AddToWardrobe(0, slot, arch, equip);
+
+    public bool Equip(int tier, EquipmentSlot slot, CaptainArchetype arch)
     {
-        if (!Owns(slot, arch)) return false;
-        _equipped[(int)slot] = (int)arch;
+        if (!Owns(tier, slot, arch)) return false;
+        int s = (int)slot;
+        _equippedTier[s] = tier;
+        _equippedArch[s] = (int)arch;
         return true;
     }
+
+    public bool Equip(EquipmentSlot slot, CaptainArchetype arch) => Equip(0, slot, arch);
 
     public bool Unequip(EquipmentSlot slot)
     {
         int s = (int)slot;
         if (!ValidSlot(s)) return false;
-        bool had = _equipped[s] >= 0;
-        _equipped[s] = -1;
+        bool had = _equippedTier[s] >= 0 || _equippedArch[s] >= 0;
+        _equippedTier[s] = -1;
+        _equippedArch[s] = -1;
         return had;
     }
 
     public void Clear()
     {
+        Array.Clear(_ownedMask, 0, _ownedMask.Length);
         for (int s = 0; s < EquipmentSlots.Count; s++)
         {
-            _ownedMask[s] = 0;
-            _equipped[s] = -1;
+            _equippedTier[s] = -1;
+            _equippedArch[s] = -1;
         }
     }
 
     public EquipmentState Clone()
     {
         var copy = new EquipmentState();
-        Array.Copy(_ownedMask, copy._ownedMask, EquipmentSlots.Count);
-        Array.Copy(_equipped, copy._equipped, EquipmentSlots.Count);
+        Array.Copy(_ownedMask, copy._ownedMask, _ownedMask.Length);
+        Array.Copy(_equippedTier, copy._equippedTier, EquipmentSlots.Count);
+        Array.Copy(_equippedArch, copy._equippedArch, EquipmentSlots.Count);
         return copy;
     }
 
     public EquipmentSnapshot ToSnapshot()
     {
+        var equippedLegacy = new int[EquipmentSlots.Count];
+        for (int s = 0; s < EquipmentSlots.Count; s++)
+            equippedLegacy[s] = _equippedTier[s] == 0 ? _equippedArch[s] : -1;
         return new EquipmentSnapshot
         {
             OwnedMask = (int[])_ownedMask.Clone(),
-            Equipped = (int[])_equipped.Clone(),
+            Equipped = equippedLegacy,
+            EquippedTier = (int[])_equippedTier.Clone(),
+            EquippedArch = (int[])_equippedArch.Clone(),
         };
     }
 
-    /// <summary>Загрузка сейва: терпимо к null, неверной длине и мусорным значениям.</summary>
+    /// <summary>Загрузка сейва: терпимо к null, неверной длине, старому формату (6 масок = лес) и мусору.</summary>
     public static EquipmentState FromSnapshot(EquipmentSnapshot snapshot)
     {
         var state = new EquipmentState();
         if (snapshot == null) return state;
         const int validBits = (1 << CraftingDefs.RareCount) - 1;
+        int[] maskSrc = snapshot.OwnedMask;
+        if (maskSrc != null && maskSrc.Length >= CraftingDefs.RegionCount * EquipmentSlots.Count)
+        {
+            for (int tier = 0; tier < CraftingDefs.RegionCount; tier++)
+                for (int s = 0; s < EquipmentSlots.Count; s++)
+                    state._ownedMask[Idx(tier, s)] = maskSrc[Idx(tier, s)] & validBits;
+        }
+        else if (maskSrc != null)
+        {
+            // Старый формат M5: только лес (тир 0).
+            for (int s = 0; s < EquipmentSlots.Count && s < maskSrc.Length; s++)
+                state._ownedMask[Idx(0, s)] = maskSrc[s] & validBits;
+        }
+        bool hasNewEquip = snapshot.EquippedTier != null && snapshot.EquippedArch != null
+            && snapshot.EquippedTier.Length >= EquipmentSlots.Count && snapshot.EquippedArch.Length >= EquipmentSlots.Count;
         for (int s = 0; s < EquipmentSlots.Count; s++)
         {
-            int mask = 0;
-            if (snapshot.OwnedMask != null && s < snapshot.OwnedMask.Length)
-                mask = snapshot.OwnedMask[s] & validBits;
-            state._ownedMask[s] = mask;
-            int eq = -1;
-            if (snapshot.Equipped != null && s < snapshot.Equipped.Length)
+            int tier = -1, arch = -1;
+            if (hasNewEquip)
             {
-                int candidate = snapshot.Equipped[s];
-                if (candidate >= 0 && candidate < CraftingDefs.RareCount && (mask & (1 << candidate)) != 0)
-                    eq = candidate;
+                tier = snapshot.EquippedTier[s];
+                arch = snapshot.EquippedArch[s];
             }
-            state._equipped[s] = eq;
+            else if (snapshot.Equipped != null && s < snapshot.Equipped.Length)
+            {
+                // Старый формат: надетый архетип без региона = лес.
+                tier = 0;
+                arch = snapshot.Equipped[s];
+            }
+            if (ValidTier(tier) && ValidArch(arch) && state.Owns(tier, (EquipmentSlot)s, (CaptainArchetype)arch))
+            {
+                state._equippedTier[s] = tier;
+                state._equippedArch[s] = arch;
+            }
         }
         return state;
     }
@@ -613,8 +820,12 @@ public sealed class EquipmentState
 
 public sealed class EquipmentSnapshot
 {
-    public int[] OwnedMask { get; set; } = new int[EquipmentSlots.Count];
-    public int[] Equipped { get; set; } = new int[EquipmentSlots.Count];
+    /// <summary>Маска гардероба: длина 24 (4 тира × 6 слотов) или 6 в старых сейвах M5 (только лес).</summary>
+    public int[] OwnedMask { get; set; } = Array.Empty<int>();
+    /// <summary>Старый формат M5: -1 или архетип надетой вещи леса.</summary>
+    public int[] Equipped { get; set; } = Array.Empty<int>();
+    public int[] EquippedTier { get; set; } = Array.Empty<int>();
+    public int[] EquippedArch { get; set; } = Array.Empty<int>();
 }
 
 // ===== Бонусы экипировки =====
@@ -662,6 +873,12 @@ public sealed class EquipmentBonuses
     public bool SetRanger2, SetRanger4, SetRanger6;
     public bool SetMage2, SetMage4, SetMage6;
     public bool SetPriest2, SetPriest4, SetPriest6;
+    // Масштаб числовых величин сетовых бонусов (максимальный тир среди надетых вещей архетипа).
+    public double SetKnightScale = 1.0;
+    public double SetDuelistScale = 1.0;
+    public double SetRangerScale = 1.0;
+    public double SetMageScale = 1.0;
+    public double SetPriestScale = 1.0;
 }
 
 /// <summary>Описание сетового бонуса: архетип (редкость), порог частей (2/4/6), название и эффект.</summary>
@@ -680,14 +897,30 @@ public static class CraftingRules
     /// <summary>Сколько надетых вещей сделано из редкого ресурса этого архетипа.</summary>
     public static int EquippedCountOfArchetype(EquipmentState equipment, CaptainArchetype arch)
     {
-        if (equipment == null || equipment.Equipped == null) return 0;
+        if (equipment == null) return 0;
         int count = 0;
-        for (int s = 0; s < EquipmentSlots.Count && s < equipment.Equipped.Length; s++)
+        for (int s = 0; s < EquipmentSlots.Count; s++)
         {
-            if (equipment.Equipped[s] != (int)arch) continue;
-            if (equipment.Owns((EquipmentSlot)s, arch)) count++;
+            int tier = equipment.EquippedTierOf((EquipmentSlot)s);
+            if (tier < 0 || equipment.EquippedArchOf((EquipmentSlot)s) != (int)arch) continue;
+            if (equipment.Owns(tier, (EquipmentSlot)s, arch)) count++;
         }
         return count;
+    }
+
+    /// <summary>Множитель силы сетовых бонусов архетипа: максимальный тир среди надетых вещей этого архетипа.</summary>
+    public static double EquippedScaleOfArchetype(EquipmentState equipment, CaptainArchetype arch)
+    {
+        if (equipment == null) return 1.0;
+        double best = 1.0;
+        for (int s = 0; s < EquipmentSlots.Count; s++)
+        {
+            int tier = equipment.EquippedTierOf((EquipmentSlot)s);
+            if (tier < 0 || equipment.EquippedArchOf((EquipmentSlot)s) != (int)arch) continue;
+            if (!equipment.Owns(tier, (EquipmentSlot)s, arch)) continue;
+            best = Math.Max(best, CraftingDefs.TierMult(tier));
+        }
+        return best;
     }
 
     /// <summary>Достигнут ли порог сета (2/4/6 частей) для архетипа.</summary>
@@ -714,20 +947,22 @@ public static class CraftingRules
         return list;
     }
 
-    /// <summary>Собирает бонусы надетых вещей (база слота + редкий эффект архетипа + сетовые бонусы 2/4/6).</summary>
-    public static EquipmentBonuses ComputeBonuses(EquipmentState equipment, NemesisRegionDef region)
+    /// <summary>Собирает бонусы надетых вещей всех регионов (база слота + редкий эффект + сетовые бонусы 2/4/6).</summary>
+    public static EquipmentBonuses ComputeBonuses(EquipmentState equipment, NemesisRegionDef region = null)
     {
         var bonuses = new EquipmentBonuses();
         if (equipment == null) return bonuses;
         for (int s = 0; s < EquipmentSlots.Count; s++)
         {
-            int archIdx = equipment.Equipped != null && s < equipment.Equipped.Length ? equipment.Equipped[s] : -1;
-            if (archIdx < 0 || archIdx >= CraftingDefs.RareCount) continue;
             var slot = (EquipmentSlot)s;
+            int tier = equipment.EquippedTierOf(slot);
+            int archIdx = equipment.EquippedArchOf(slot);
+            if (tier < 0 || tier >= CraftingDefs.RegionCount) continue;
+            if (archIdx < 0 || archIdx >= CraftingDefs.RareCount) continue;
             var arch = (CaptainArchetype)archIdx;
-            if (!equipment.Owns(slot, arch)) continue;
-            ApplyBaseBonus(bonuses, slot);
-            ApplyRareEffect(bonuses, slot, arch);
+            if (!equipment.Owns(tier, slot, arch)) continue;
+            ApplyBaseBonus(bonuses, slot, tier);
+            ApplyRareEffect(bonuses, slot, arch, tier);
         }
         for (int a = 0; a < CraftingDefs.RareCount; a++)
         {
@@ -736,13 +971,19 @@ public static class CraftingRules
             bool two = count >= 2;
             bool four = count >= 4;
             bool six = count >= 6;
+            double scale = count >= 2 ? EquippedScaleOfArchetype(equipment, arch) : 1.0;
             switch (arch)
             {
-                case CaptainArchetype.Knight: bonuses.SetKnight2 = two; bonuses.SetKnight4 = four; bonuses.SetKnight6 = six; break;
-                case CaptainArchetype.Duelist: bonuses.SetDuelist2 = two; bonuses.SetDuelist4 = four; bonuses.SetDuelist6 = six; break;
-                case CaptainArchetype.Ranger: bonuses.SetRanger2 = two; bonuses.SetRanger4 = four; bonuses.SetRanger6 = six; break;
-                case CaptainArchetype.Mage: bonuses.SetMage2 = two; bonuses.SetMage4 = four; bonuses.SetMage6 = six; break;
-                case CaptainArchetype.Priest: bonuses.SetPriest2 = two; bonuses.SetPriest4 = four; bonuses.SetPriest6 = six; break;
+                case CaptainArchetype.Knight:
+                    bonuses.SetKnight2 = two; bonuses.SetKnight4 = four; bonuses.SetKnight6 = six; bonuses.SetKnightScale = scale; break;
+                case CaptainArchetype.Duelist:
+                    bonuses.SetDuelist2 = two; bonuses.SetDuelist4 = four; bonuses.SetDuelist6 = six; bonuses.SetDuelistScale = scale; break;
+                case CaptainArchetype.Ranger:
+                    bonuses.SetRanger2 = two; bonuses.SetRanger4 = four; bonuses.SetRanger6 = six; bonuses.SetRangerScale = scale; break;
+                case CaptainArchetype.Mage:
+                    bonuses.SetMage2 = two; bonuses.SetMage4 = four; bonuses.SetMage6 = six; bonuses.SetMageScale = scale; break;
+                case CaptainArchetype.Priest:
+                    bonuses.SetPriest2 = two; bonuses.SetPriest4 = four; bonuses.SetPriest6 = six; bonuses.SetPriestScale = scale; break;
             }
         }
         return bonuses;
@@ -805,6 +1046,11 @@ public static class CraftingRules
         mods.SetPriest2 = b.SetPriest2;
         mods.SetPriest4 = b.SetPriest4;
         mods.SetPriest6 = b.SetPriest6;
+        mods.SetKnightScale = b.SetKnightScale;
+        mods.SetDuelistScale = b.SetDuelistScale;
+        mods.SetRangerScale = b.SetRangerScale;
+        mods.SetMageScale = b.SetMageScale;
+        mods.SetPriestScale = b.SetPriestScale;
     }
 
     /// <summary>
@@ -850,7 +1096,8 @@ public static class CraftingRules
             reason = "Неизвестный слот или архетип";
             return false;
         }
-        if (equipment.Owns(slot, arch))
+        int tier = CraftingDefs.TierOfRegion(region.Id);
+        if (equipment.Owns(tier, slot, arch))
         {
             reason = "Такая вещь уже есть в гардеробе";
             return false;
@@ -910,7 +1157,8 @@ public static class CraftingRules
         }
         RareResourceDef rare = region.RareResources[(int)arch];
         wallet.Spend(rare.Id, 1);
-        equipment.AddToWardrobe(slot, arch, equip: true);
+        int tier = CraftingDefs.TierOfRegion(region.Id);
+        equipment.AddToWardrobe(tier, slot, arch, equip: true);
         return true;
     }
 
@@ -942,81 +1190,77 @@ public static class CraftingRules
 
     // ===== Внутреннее =====
 
-    private static void ApplyBaseBonus(EquipmentBonuses b, EquipmentSlot slot)
+    private static void ApplyBaseBonus(EquipmentBonuses b, EquipmentSlot slot, int tier)
     {
         switch (slot)
         {
-            case EquipmentSlot.Weapon: b.MeleeDamageMult *= 1.15; break;
-            case EquipmentSlot.Helmet: b.FocusMaxFlat += 10; break;
-            case EquipmentSlot.Chest: b.MaxHealthMult *= 1.10; break;
-            case EquipmentSlot.Bracers: b.MaxStaminaMult *= 1.10; break;
-            case EquipmentSlot.Greaves: b.MoveSpeedMult *= 1.04; break;
-            case EquipmentSlot.Cloak: b.MagicResistFlat += 0.04; break;
+            case EquipmentSlot.Weapon: b.MeleeDamageMult *= 1.0 + CraftingDefs.BaseWeaponPct(tier) / 100.0; break;
+            case EquipmentSlot.Helmet: b.FocusMaxFlat += CraftingDefs.BaseFocus(tier); break;
+            case EquipmentSlot.Chest: b.MaxHealthMult *= 1.0 + CraftingDefs.BaseChestPct(tier) / 100.0; break;
+            case EquipmentSlot.Bracers: b.MaxStaminaMult *= 1.0 + CraftingDefs.BaseBracersPct(tier) / 100.0; break;
+            case EquipmentSlot.Greaves: b.MoveSpeedMult *= 1.0 + CraftingDefs.BaseGreavesPct(tier) / 100.0; break;
+            case EquipmentSlot.Cloak: b.MagicResistFlat += CraftingDefs.BaseCloakPct(tier) / 100.0; break;
         }
     }
 
-    private static void ApplyRareEffect(EquipmentBonuses b, EquipmentSlot slot, CaptainArchetype arch)
+    private static double AddMult(double factor, double scale) => 1.0 + (factor - 1.0) * scale;
+
+    private static void ApplyRareEffect(EquipmentBonuses b, EquipmentSlot slot, CaptainArchetype arch, int tier)
     {
+        double m = CraftingDefs.TierMult(tier);
         switch (slot)
         {
             case EquipmentSlot.Weapon:
                 switch (arch)
                 {
-                    case CaptainArchetype.Knight: b.StaggerPowerMult *= 1.2; break;
-                    case CaptainArchetype.Duelist: b.AttackStaminaMult *= 0.8; break;
-                    case CaptainArchetype.Ranger: b.LifeStealMelee += 0.06; break;
-                    case CaptainArchetype.Mage: b.SpellDamageMult *= 1.15; break;
-                    case CaptainArchetype.Priest: b.KillHeal += 10; break;
+                    case CaptainArchetype.Knight: b.StaggerPowerMult *= AddMult(1.2, m); break;
+                    case CaptainArchetype.Duelist: b.AttackStaminaMult *= AddMult(0.8, m); break;
+                    case CaptainArchetype.Ranger: b.LifeStealMelee += 0.06 * m; break;
+                    case CaptainArchetype.Mage: b.SpellDamageMult *= AddMult(1.15, m); break;
+                    case CaptainArchetype.Priest: b.KillHeal += 10.0 * m; break;
                 }
                 break;
             case EquipmentSlot.Helmet:
                 switch (arch)
                 {
-                    case CaptainArchetype.Knight: b.DamageTakenMult *= 0.94; break;
-                    case CaptainArchetype.Duelist: b.DodgeCooldownMult *= 0.88; break;
-                    case CaptainArchetype.Ranger: b.LowHpDamageBonus += 0.15; break;
-                    case CaptainArchetype.Mage: b.FocusRegenMult *= 1.2; break;
-                    case CaptainArchetype.Priest: b.HealthRegen += 0.8; break;
+                    case CaptainArchetype.Knight: b.DamageTakenMult *= AddMult(0.94, m); break;
+                    case CaptainArchetype.Duelist: b.DodgeCooldownMult *= AddMult(0.88, m); break;
+                    case CaptainArchetype.Ranger: b.LowHpDamageBonus += 0.15 * m; break;
+                    case CaptainArchetype.Mage: b.FocusRegenMult *= AddMult(1.2, m); break;
+                    case CaptainArchetype.Priest: b.HealthRegen += 0.8 * m; break;
                 }
                 break;
             case EquipmentSlot.Chest:
-                switch (arch)
-                {
-                    case CaptainArchetype.Knight: b.StatBonus[StatType.Strength] += 1; break;
-                    case CaptainArchetype.Duelist: b.StatBonus[StatType.Agility] += 1; break;
-                    case CaptainArchetype.Ranger: b.StatBonus[StatType.Dexterity] += 1; break;
-                    case CaptainArchetype.Mage: b.StatBonus[StatType.Intellect] += 1; break;
-                    case CaptainArchetype.Priest: b.StatBonus[StatType.Wisdom] += 1; break;
-                }
+                b.StatBonus[CraftingDefs.ChestStatFor(arch)] += CraftingDefs.ChestStatBonus(tier);
                 break;
             case EquipmentSlot.Bracers:
                 switch (arch)
                 {
-                    case CaptainArchetype.Knight: b.BlockStaminaMult *= 0.75; break;
-                    case CaptainArchetype.Duelist: b.ParryWindowBonus += 0.08; break;
-                    case CaptainArchetype.Ranger: b.PostDodgeDamageBonus += 0.15; break;
-                    case CaptainArchetype.Mage: b.SpellLifesteal += 0.08; break;
-                    case CaptainArchetype.Priest: b.HealingMult *= 1.1; break;
+                    case CaptainArchetype.Knight: b.BlockStaminaMult *= AddMult(0.75, m); break;
+                    case CaptainArchetype.Duelist: b.ParryWindowBonus += 0.08 * m; break;
+                    case CaptainArchetype.Ranger: b.PostDodgeDamageBonus += 0.15 * m; break;
+                    case CaptainArchetype.Mage: b.SpellLifesteal += 0.08 * m; break;
+                    case CaptainArchetype.Priest: b.HealingMult *= AddMult(1.1, m); break;
                 }
                 break;
             case EquipmentSlot.Greaves:
                 switch (arch)
                 {
-                    case CaptainArchetype.Knight: b.MaxStaminaMult *= 1.1; break;
-                    case CaptainArchetype.Duelist: b.DodgeStaminaMult *= 0.85; break;
-                    case CaptainArchetype.Ranger: b.MoveSpeedMult *= 1.06; break;
-                    case CaptainArchetype.Mage: b.CooldownMult *= 0.92; break;
-                    case CaptainArchetype.Priest: b.StaminaRegenMult *= 1.15; break;
+                    case CaptainArchetype.Knight: b.MaxStaminaMult *= AddMult(1.1, m); break;
+                    case CaptainArchetype.Duelist: b.DodgeStaminaMult *= AddMult(0.85, m); break;
+                    case CaptainArchetype.Ranger: b.MoveSpeedMult *= AddMult(1.06, m); break;
+                    case CaptainArchetype.Mage: b.CooldownMult *= AddMult(0.92, m); break;
+                    case CaptainArchetype.Priest: b.StaminaRegenMult *= AddMult(1.15, m); break;
                 }
                 break;
             case EquipmentSlot.Cloak:
                 switch (arch)
                 {
-                    case CaptainArchetype.Knight: b.InCombatRegen += 0.5; break;
-                    case CaptainArchetype.Duelist: b.AttackSpeedMult *= 1.06; break;
-                    case CaptainArchetype.Ranger: b.LowHpDamageBonus += 0.10; break;
-                    case CaptainArchetype.Mage: b.PetDamageMult *= 1.15; break;
-                    case CaptainArchetype.Priest: b.MagicResistFlat += 0.05; break;
+                    case CaptainArchetype.Knight: b.InCombatRegen += 0.5 * m; break;
+                    case CaptainArchetype.Duelist: b.AttackSpeedMult *= AddMult(1.06, m); break;
+                    case CaptainArchetype.Ranger: b.LowHpDamageBonus += 0.10 * m; break;
+                    case CaptainArchetype.Mage: b.PetDamageMult *= AddMult(1.15, m); break;
+                    case CaptainArchetype.Priest: b.MagicResistFlat += 0.05 * m; break;
                 }
                 break;
         }
@@ -1075,6 +1319,11 @@ public static class CraftingRules
             FlurryUpgrade = src.FlurryUpgrade,
             FireRuneUpgrade = src.FireRuneUpgrade,
             SpiritGuardianUpgrade = src.SpiritGuardianUpgrade,
+            SetKnightScale = src.SetKnightScale,
+            SetDuelistScale = src.SetDuelistScale,
+            SetRangerScale = src.SetRangerScale,
+            SetMageScale = src.SetMageScale,
+            SetPriestScale = src.SetPriestScale,
         };
     }
 }

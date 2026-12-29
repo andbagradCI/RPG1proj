@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -21,7 +21,10 @@ public partial class Enemy : CharacterBody3D
     public EnemyArchetypeDef Def { get; private set; }
     public string CampId { get; private set; }
     public double Health { get; private set; }
-    public double MaxHealth => _captainMaxHealth > 0 ? _captainMaxHealth : Def.MaxHealth;
+    public double RegionHealthMult { get; protected set; } = 1.0;
+    public double RegionDamageMult { get; protected set; } = 1.0;
+    public bool IsWarlord => _captain != null && _captain.IsWarlord;
+    public double MaxHealth => _captainMaxHealth > 0 ? _captainMaxHealth : Def.MaxHealth * RegionHealthMult;
     /// <summary>Ключ обычного спавна (для возрождения по дням); -1 у капитанов и свиты.</summary>
     public int SpawnKey { get; private set; } = -1;
     /// <summary>Капитан Nemesis, если этот враг — капитан (иначе null).</summary>
@@ -114,10 +117,12 @@ public partial class Enemy : CharacterBody3D
         _game = game;
         Def = def;
         CampId = campId ?? "";
-        _camp = string.IsNullOrEmpty(CampId) || !ForestLayout.Camps.Any(c => c.Id == CampId) ? null : ForestLayout.GetCamp(CampId);
-        _ramps = _camp != null ? ForestLayout.GetCampRamps(_camp) : Array.Empty<CampRamp>();
+        _camp = string.IsNullOrEmpty(CampId) ? null : RegionLayouts.Current.GetCamp(CampId);
+        _ramps = _camp != null ? RegionLayouts.Current.GetCampRamps(_camp) : Array.Empty<CampRamp>();
         _home = home;
-        Health = def.MaxHealth;
+        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult;
+        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult;
+        Health = def.MaxHealth * RegionHealthMult;
         Stamina = 100;
         _rng.Seed = (ulong)(seed * 7919 + 17);
         _strafeDir = _rng.Randf() > 0.5f ? 1f : -1f;
@@ -221,7 +226,7 @@ public partial class Enemy : CharacterBody3D
     private bool InFort(Vector3 worldPos)
     {
         if (_camp == null) return false;
-        Vector3 l = ForestLayout.WorldToCampLocal(_camp, worldPos);
+        Vector3 l = RegionLayouts.Current.WorldToCampLocal(_camp, worldPos);
         float r = ForestLayout.PalisadeRadius + 1.5f;
         return l.X * l.X + l.Z * l.Z < r * r;
     }
@@ -235,7 +240,7 @@ public partial class Enemy : CharacterBody3D
         if (_camp == null || _ramps.Length == 0) return directDir;
         // «Верх» — только помост/площадки/пандус внутри крепости; холмы и овраги снаружи — обычный рельеф.
         bool targetHigh = InFort(targetPos) && targetPos.Y > 1.3f;
-        Vector3 local = ForestLayout.WorldToCampLocal(_camp, GlobalPosition);
+        Vector3 local = RegionLayouts.Current.WorldToCampLocal(_camp, GlobalPosition);
         Vector3 localForward = new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw)); // локальная +Z (вниз с помоста)
         Vector3 localRight = new Vector3(Mathf.Cos(_camp.Yaw), 0f, -Mathf.Sin(_camp.Yaw)); // локальная +X
 
@@ -273,7 +278,7 @@ public partial class Enemy : CharacterBody3D
 
         if (goingUp)
         {
-            Vector3 lb = ForestLayout.WorldToCampLocal(_camp, best.Bottom);
+            Vector3 lb = RegionLayouts.Current.WorldToCampLocal(_camp, best.Bottom);
             bool aligned = Mathf.Abs(local.X - lb.X) < 0.55f;
             if (!aligned)
             {
@@ -283,7 +288,7 @@ public partial class Enemy : CharacterBody3D
                     return new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw));
                 }
                 // Затем выравниваемся по центру пандуса, оставаясь впереди него.
-                Vector3 frontCenter = ForestLayout.CampLocalToWorld(_camp, new Vector3(lb.X, 0f, ForestLayout.RampBottomZ + 1.9f));
+                Vector3 frontCenter = RegionLayouts.Current.CampLocalToWorld(_camp, new Vector3(lb.X, 0f, ForestLayout.RampBottomZ + 1.9f));
                 Vector3 toCenter = frontCenter - GlobalPosition;
                 toCenter.Y = 0;
                 if (toCenter.LengthSquared() > 0.0001f) return toCenter.Normalized();
@@ -620,7 +625,7 @@ public partial class Enemy : CharacterBody3D
         MoveAndSlide();
 
         Vector3 p = GlobalPosition;
-        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 0.8f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 0.8f);
         if (cx != p.X || cz != p.Z)
         {
             p.X = cx;

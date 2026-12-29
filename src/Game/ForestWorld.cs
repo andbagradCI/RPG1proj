@@ -21,8 +21,10 @@ public partial class ForestWorld : Node3D
         BuildCaveMouth();
         for (int i = 0; i < ForestLayout.Camps.Length; i++)
         {
-            BuildCamp(ForestLayout.Camps[i], i);
+            CampBuilder.Build(this, ForestLayout.Camps[i], CampStyleKind.Forest, 0f);
         }
+        BuildCitadel();
+        BuildSecondaryPoints();
         BuildMountains();
         BuildBackdropForest();
         BuildTreesAndRocks();
@@ -275,6 +277,15 @@ public partial class ForestWorld : Node3D
         _paths.Add((c5, c3, 2.8f));
         _paths.Add((c2, c3, 2.6f));
         _paths.Add((c1, c4, 2.6f));
+        // Тропы к цитадели и вторичным точкам региона.
+        if (ForestLayout.Citadel != null)
+        {
+            _paths.Add((hub, V(ForestLayout.Citadel.X, 0, ForestLayout.Citadel.Z), 3.0f));
+        }
+        foreach (SecondaryPointDef sp in ForestLayout.SecondaryPoints)
+        {
+            _paths.Add((hub, V(sp.X, 0, sp.Z), 2.4f));
+        }
 
         BuildTrailRibbons();
     }
@@ -357,416 +368,19 @@ public partial class ForestWorld : Node3D
         ring.Scale = new Vector3(1f, 1f, 0.6f);
     }
 
-    // ===== Лагеря-крепости =====
+    // ===== Цитадель и вторичные точки =====
 
-    private void AddBoxShape(StaticBody3D body, Vector3 pos, Vector3 size, float pitchX = 0f)
+    /// <summary>Цитадель полководца строится тем же CampBuilder, что и лагеря (стиль с золотыми акцентами).</summary>
+    private void BuildCitadel()
     {
-        body.AddChild(new CollisionShape3D
-        {
-            Shape = new BoxShape3D { Size = size },
-            Position = pos,
-            Rotation = new Vector3(pitchX, 0f, 0f),
-        });
+        if (ForestLayout.Citadel == null) return;
+        CampBuilder.Build(this, ForestLayout.Citadel, CampStyleKind.Forest, 0f, isCitadel: true);
     }
 
-    private MeshInstance3D AddPrism(Node parent, Vector3 size, Color color, Vector3 pos, float rotY = 0f)
+    /// <summary>Круг испытаний, алтарь духов леса и тайник скитальца (без коллизий).</summary>
+    private void BuildSecondaryPoints()
     {
-        var mi = new MeshInstance3D
-        {
-            Mesh = new PrismMesh { Size = size, LeftToRight = 0.5f },
-            MaterialOverride = Palette.Mat(color),
-            Position = pos,
-            Rotation = V(0, rotY, 0),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        parent.AddChild(mi);
-        return mi;
-    }
-
-    private void BuildCamp(CampDef camp, int index)
-    {
-        // Корень лагеря: локальные координаты (X — вбок, +Z — к воротам, -Z — к помосту).
-        var root = new Node3D { Position = V(camp.X, 0, camp.Z), Rotation = V(0, camp.Yaw, 0) };
-        AddChild(root);
-        var body = new StaticBody3D { Name = "FortColliders" };
-        root.AddChild(body);
-
-        // Утоптанная земля.
-        Palette.Cylinder(17.2f, 17.2f, 0.04f, Palette.Hex("#7e6e52"), V(0, 0.035f, 0), 32, false, root);
-        Palette.Cylinder(9.0f, 9.0f, 0.05f, Palette.Hex("#87765a"), V(0, 0.045f, 0), 26, false, root);
-
-        BuildDeck(root, body);
-        BuildRamps(root, body);
-        BuildSideWalkways(root, body);
-        BuildCourtyard(root, body);
-        BuildPalisade(root, body);
-    }
-
-    /// <summary>Приподнятый деревянный помост (16×9 м, верх на высоте 2.6 м) с командным шатром.</summary>
-    private void BuildDeck(Node3D root, StaticBody3D body)
-    {
-        // Опоры.
-        foreach (float px in new[] { -7.5f, -3.2f, 3.2f, 7.5f })
-        {
-            foreach (float pz in new[] { -2.0f, -10.0f })
-            {
-                Palette.Cylinder(0.2f, 0.26f, 2.45f, Palette.Hex("#5c4330"), V(px, 1.22f, pz), 6, false, root);
-            }
-        }
-        // Основание и доски настила.
-        Palette.Box(V(16f, 0.3f, 9f), Palette.Hex("#6b4f36"), V(0, 2.45f, -6.0f), false, root);
-        for (int i = 0; i < 8; i++)
-        {
-            Color plank = i % 2 == 0 ? Palette.Hex("#9b7a52") : Palette.Hex("#8f6f49");
-            Palette.Box(V(1.95f, 0.05f, 8.94f), plank, V(-7.0f + i * 2.0f, 2.625f, -6.0f), false, root);
-        }
-        // Передняя балка.
-        Palette.Box(V(16.2f, 0.4f, 0.28f), Palette.Hex("#5c4330"), V(0, 2.42f, -1.44f), false, root);
-        AddBoxShape(body, V(0, 2.45f, -6.0f), V(16f, 0.3f, 9f));
-
-        // Командный шатёр на помосте (с коллизией).
-        AddPrism(root, V(ForestLayout.TentHalfWidth * 2f, 3.4f, 4.4f), Palette.Hex("#b7a37e"), V(0, ForestLayout.DeckTopY + 1.7f, -8.0f));
-        Palette.Box(V(1.4f, 2.2f, 0.09f), Palette.Hex("#4f4334"), V(0, ForestLayout.DeckTopY + 1.1f, -5.76f), false, root);
-        Palette.Box(V(2.4f, 0.35f, 0.09f), Palette.Hex("#e0c060"), V(0, ForestLayout.DeckTopY + 2.55f, -5.76f), false, root);
-        Palette.Cylinder(0.04f, 0.05f, 1.5f, Palette.Hex("#5a4029"), V(0, ForestLayout.DeckTopY + 3.4f + 0.75f, -8.0f), 5, false, root);
-        Palette.Box(V(0.9f, 0.5f, 0.05f), Palette.Hex("#a43c3c"), V(0.45f, ForestLayout.DeckTopY + 3.4f + 1.15f, -8.0f), false, root);
-        AddBoxShape(body, V(0, ForestLayout.DeckTopY + 1.45f, -8.0f), V(ForestLayout.TentHalfWidth * 2f - 0.2f, 2.9f, 4.2f));
-
-        // Перила помоста (с коллизиями): проёмы под пандусы и мостки.
-        float top = ForestLayout.DeckTopY;
-        RailZ(root, body, -10.42f, -8f, 8f, top);          // задний край
-        RailX(root, body, -7.92f, -10.4f, -6.62f, top);     // левый бок до мостков
-        RailX(root, body, -7.92f, -4.58f, -1.58f, top);     // левый бок после мостков
-        RailX(root, body, 7.92f, -10.4f, -6.62f, top);
-        RailX(root, body, 7.92f, -4.58f, -1.58f, top);
-        RailZ(root, body, -1.58f, -7.9f, -6.95f, top);      // передний край: простенки у пандусов
-        RailZ(root, body, -1.58f, -4.05f, 4.05f, top);
-        RailZ(root, body, -1.58f, 6.95f, 7.9f, top);
-
-        // Знамя на помосте.
-        BuildBanner(root, V(-7.4f, top, -9.6f));
-        BuildBanner(root, V(7.4f, top, -9.6f));
-    }
-
-    private void BuildRamps(Node3D root, StaticBody3D body)
-    {
-        float rise = ForestLayout.DeckTopY;
-        float run = ForestLayout.RampBottomZ - ForestLayout.RampTopZ;
-        float length = Mathf.Sqrt(rise * rise + run * run);
-        float beta = Mathf.Atan2(rise, run);
-        // Центр плиты пандуса смещён так, чтобы ВЕРХНЯЯ грань шла ровно от земли (z=3.1, y=0) к помосту (z=-1.5, y=2.6).
-        float halfThick = 0.1f;
-        float rampCy = 1.3f - halfThick * Mathf.Cos(beta);
-        float rampCz = 0.8f - halfThick * Mathf.Sin(beta);
-        foreach (float xc in new[] { -ForestLayout.RampCenterX, ForestLayout.RampCenterX })
-        {
-            var ramp = new Node3D { Position = V(xc, rampCy, rampCz), Rotation = V(beta, 0, 0) };
-            root.AddChild(ramp);
-            for (int i = 0; i < 3; i++)
-            {
-                Color plank = i % 2 == 0 ? Palette.Hex("#8f6f49") : Palette.Hex("#9b7a52");
-                Palette.Box(V(0.9f, 0.16f, length), plank, V(-0.92f + i * 0.92f, 0, 0), false, ramp);
-            }
-            // Боковые тетивы и низкие бортики.
-            Palette.Box(V(0.14f, 0.3f, length), Palette.Hex("#5c4330"), V(-1.4f, 0.04f, 0), false, ramp);
-            Palette.Box(V(0.14f, 0.3f, length), Palette.Hex("#5c4330"), V(1.4f, 0.04f, 0), false, ramp);
-            Palette.Box(V(0.1f, 0.26f, length), Palette.Hex("#7a5c3e"), V(-1.3f, 0.32f, 0), false, ramp);
-            Palette.Box(V(0.1f, 0.26f, length), Palette.Hex("#7a5c3e"), V(1.3f, 0.32f, 0), false, ramp);
-            // Входная площадка у земли.
-            Palette.Box(V(3.0f, 0.08f, 0.6f), Palette.Hex("#8f6f49"), V(xc, 0.045f, ForestLayout.RampBottomZ + 0.3f), false, root);
-            AddBoxShape(body, V(xc, rampCy, rampCz), V(2.8f, 0.2f, length), beta);
-        }
-    }
-
-    private void BuildSideWalkways(Node3D root, StaticBody3D body)
-    {
-        float top = ForestLayout.DeckTopY;
-        foreach (float side in new[] { -1f, 1f })
-        {
-            float bridgeMidX = (ForestLayout.DeckHalfWidth + ForestLayout.SidePlatformInnerX) * 0.5f * side;
-            float bridgeLen = ForestLayout.SidePlatformInnerX - ForestLayout.DeckHalfWidth;
-            // Мостки от помоста к боковой площадке.
-            for (int i = 0; i < 3; i++)
-            {
-                Color plank = i % 2 == 0 ? Palette.Hex("#9b7a52") : Palette.Hex("#8f6f49");
-                Palette.Box(V(bridgeLen, 0.14f, 0.62f), plank, V(bridgeMidX, top - 0.07f, ForestLayout.BridgeCenterZ - 0.68f + i * 0.68f), false, root);
-            }
-            AddBoxShape(body, V(bridgeMidX, top - 0.1f, ForestLayout.BridgeCenterZ), V(bridgeLen, 0.2f, ForestLayout.BridgeHalfWidth * 2f));
-            // Перила мостков.
-            RailZ(root, body, ForestLayout.BridgeCenterZ - ForestLayout.BridgeHalfWidth - 0.04f,
-                Mathf.Min(ForestLayout.DeckHalfWidth * side, ForestLayout.SidePlatformInnerX * side),
-                Mathf.Max(ForestLayout.DeckHalfWidth * side, ForestLayout.SidePlatformInnerX * side), top);
-            RailZ(root, body, ForestLayout.BridgeCenterZ + ForestLayout.BridgeHalfWidth + 0.04f,
-                Mathf.Min(ForestLayout.DeckHalfWidth * side, ForestLayout.SidePlatformInnerX * side),
-                Mathf.Max(ForestLayout.DeckHalfWidth * side, ForestLayout.SidePlatformInnerX * side), top);
-            // Опора мостков.
-            Palette.Cylinder(0.16f, 0.2f, top - 0.3f, Palette.Hex("#5c4330"), V(bridgeMidX, (top - 0.3f) * 0.5f, ForestLayout.BridgeCenterZ), 6, false, root);
-
-            // Боковая площадка (стрелковая галерея).
-            float platCx = (ForestLayout.SidePlatformInnerX + ForestLayout.SidePlatformOuterX) * 0.5f * side;
-            float platW = ForestLayout.SidePlatformOuterX - ForestLayout.SidePlatformInnerX;
-            Palette.Box(V(platW, 0.28f, ForestLayout.SidePlatformMaxZ - ForestLayout.SidePlatformMinZ), Palette.Hex("#6b4f36"),
-                V(platCx, top - 0.14f, ForestLayout.BridgeCenterZ), false, root);
-            for (int i = 0; i < 4; i++)
-            {
-                Color plank = i % 2 == 0 ? Palette.Hex("#9b7a52") : Palette.Hex("#8f6f49");
-                Palette.Box(V(0.8f, 0.05f, 3.36f), plank,
-                    V((ForestLayout.SidePlatformInnerX + 0.45f + i * 0.86f) * side, top + 0.02f, ForestLayout.BridgeCenterZ), false, root);
-            }
-            foreach (float dx in new[] { ForestLayout.SidePlatformInnerX + 0.25f, ForestLayout.SidePlatformOuterX - 0.25f })
-            {
-                foreach (float dz in new[] { ForestLayout.SidePlatformMinZ + 0.25f, ForestLayout.SidePlatformMaxZ - 0.25f })
-                {
-                    Palette.Cylinder(0.17f, 0.22f, top - 0.28f, Palette.Hex("#5c4330"), V(dx * side, (top - 0.28f) * 0.5f, dz), 6, false, root);
-                }
-            }
-            AddBoxShape(body, V(platCx, top - 0.14f, ForestLayout.BridgeCenterZ), V(platW, 0.28f, ForestLayout.SidePlatformMaxZ - ForestLayout.SidePlatformMinZ));
-            // Перила площадки (кроме проёма к мосткам с внутренней стороны).
-            RailX(root, body, (ForestLayout.SidePlatformOuterX + 0.06f) * side, ForestLayout.SidePlatformMinZ, ForestLayout.SidePlatformMaxZ, top);
-            RailZ(root, body, ForestLayout.SidePlatformMinZ - 0.06f,
-                Mathf.Min(ForestLayout.SidePlatformInnerX * side, ForestLayout.SidePlatformOuterX * side),
-                Mathf.Max(ForestLayout.SidePlatformInnerX * side, ForestLayout.SidePlatformOuterX * side), top);
-            RailZ(root, body, ForestLayout.SidePlatformMaxZ + 0.06f,
-                Mathf.Min(ForestLayout.SidePlatformInnerX * side, ForestLayout.SidePlatformOuterX * side),
-                Mathf.Max(ForestLayout.SidePlatformInnerX * side, ForestLayout.SidePlatformOuterX * side), top);
-            RailX(root, body, ForestLayout.SidePlatformInnerX * side, ForestLayout.SidePlatformMinZ, ForestLayout.BridgeCenterZ - ForestLayout.BridgeHalfWidth - 0.06f, top);
-            RailX(root, body, ForestLayout.SidePlatformInnerX * side, ForestLayout.BridgeCenterZ + ForestLayout.BridgeHalfWidth + 0.06f, ForestLayout.SidePlatformMaxZ, top);
-        }
-    }
-
-    private void BuildCourtyard(Node3D root, StaticBody3D body)
-    {
-        // Кострище в центре двора.
-        Vector3 fire = V(0, 0, 3.8f);
-        for (int i = 0; i < 9; i++)
-        {
-            float a = i * Mathf.Pi * 2f / 9f;
-            Palette.Sphere(0.17f, Palette.Hex("#6f6a63"), fire + V(Mathf.Cos(a) * 0.85f, 0.1f, Mathf.Sin(a) * 0.85f), false, root);
-        }
-        foreach (float rot in new[] { 0.3f, 1.4f, 2.5f })
-        {
-            Palette.Cylinder(0.09f, 0.1f, 1.3f, Palette.Hex("#5a4029"), fire + V(0, 0.16f, 0), 6, false, root).Rotation = V(Mathf.Pi / 2f, rot, 0);
-        }
-        Palette.Cylinder(0f, 0.44f, 1.0f, Palette.Hex("#ff8a2f"), fire + V(0, 0.64f, 0), 8, true, root);
-        Palette.Cylinder(0f, 0.25f, 0.72f, Palette.Hex("#ffd35a"), fire + V(0.03f, 0.54f, 0.02f), 8, true, root);
-        var light = new OmniLight3D
-        {
-            Position = fire + V(0, 1.35f, 0),
-            LightColor = Palette.Hex("#ff9a4a"),
-            LightEnergy = 1.6f,
-            OmniRange = 10f,
-        };
-        root.AddChild(light);
-
-        // Палатки во дворе.
-        AddTent(root, V(-9.6f, 0, 4.4f), V(3.3f, 2.7f, 4.0f), Palette.Hex("#a8946f"), V(0, 0, 3.8f), withPennant: false);
-        AddTent(root, V(9.6f, 0, 4.4f), V(3.3f, 2.7f, 4.0f), Palette.Hex("#c0ad86"), V(0, 0, 3.8f), withPennant: false);
-        // Навес-кухня.
-        BuildCanopy(root, V(-8.6f, 0, 11.4f), Mathf.Atan2(8.6f, -7.6f));
-        // Высокая сторожевая башня (декоративная, выше помоста).
-        BuildWatchtower(root, V(10.2f, 0, 12.0f));
-        // Телега, стойка с оружием, припасы, поленница.
-        BuildCart(root, V(3.6f, 0, 12.2f), 0.42f);
-        BuildWeaponRack(root, V(-3.6f, 0, 12.9f), 0.1f);
-        BuildSupplies(root, V(6.4f, 0, 9.4f));
-        BuildWoodpile(root, V(12.8f, 0, 7.0f), 0.25f);
-        BuildBanner(root, V(-13.0f, 0, 8.4f));
-    }
-
-    private void RailZ(Node3D root, StaticBody3D body, float z, float x1, float x2, float yBase)
-    {
-        if (x2 < x1) (x1, x2) = (x2, x1);
-        float len = x2 - x1;
-        if (len < 0.15f) return;
-        float mid = (x1 + x2) * 0.5f;
-        Palette.Box(V(len, 0.1f, 0.13f), Palette.Hex("#7a5c3e"), V(mid, yBase + 1.02f, z), false, root);
-        Palette.Box(V(len, 0.08f, 0.09f), Palette.Hex("#6b4f36"), V(mid, yBase + 0.55f, z), false, root);
-        int posts = Mathf.Max(1, Mathf.RoundToInt(len / 1.6f));
-        for (int i = 0; i <= posts; i++)
-        {
-            float px = Mathf.Lerp(x1, x2, posts == 0 ? 0.5f : i / (float)posts);
-            Palette.Box(V(0.13f, 1.06f, 0.13f), Palette.Hex("#5c4330"), V(px, yBase + 0.53f, z), false, root);
-        }
-        AddBoxShape(body, V(mid, yBase + 0.53f, z), V(len, 1.06f, 0.2f));
-    }
-
-    private void RailX(Node3D root, StaticBody3D body, float x, float z1, float z2, float yBase)
-    {
-        if (z2 < z1) (z1, z2) = (z2, z1);
-        float len = z2 - z1;
-        if (len < 0.15f) return;
-        float mid = (z1 + z2) * 0.5f;
-        Palette.Box(V(0.13f, 0.1f, len), Palette.Hex("#7a5c3e"), V(x, yBase + 1.02f, mid), false, root);
-        Palette.Box(V(0.09f, 0.08f, len), Palette.Hex("#6b4f36"), V(x, yBase + 0.55f, mid), false, root);
-        int posts = Mathf.Max(1, Mathf.RoundToInt(len / 1.6f));
-        for (int i = 0; i <= posts; i++)
-        {
-            float pz = Mathf.Lerp(z1, z2, posts == 0 ? 0.5f : i / (float)posts);
-            Palette.Box(V(0.13f, 1.06f, 0.13f), Palette.Hex("#5c4330"), V(x, yBase + 0.53f, pz), false, root);
-        }
-        AddBoxShape(body, V(x, yBase + 0.53f, mid), V(0.2f, 1.06f, len));
-    }
-
-    private void AddTent(Node3D root, Vector3 localPos, Vector3 size, Color color, Vector3 towardLocal, bool withPennant)
-    {
-        Vector3 dir = towardLocal - localPos;
-        dir.Y = 0;
-        float yaw = Mathf.Atan2(dir.X, dir.Z);
-        var node = new Node3D { Position = localPos, Rotation = V(0, yaw, 0) };
-        root.AddChild(node);
-        AddPrism(node, size, color, V(0, size.Y / 2f, 0));
-        Palette.Box(V(size.X * 0.34f, size.Y * 0.55f, 0.08f), Palette.Hex("#4f4334"), V(0, size.Y * 0.28f, size.Z * 0.5f + 0.05f), false, node);
-        Palette.Cylinder(0.03f, 0.03f, 0.9f, Palette.Hex("#6b5a44"), V(size.X * 0.42f, 0.45f, size.Z * 0.5f + 0.5f), 5, false, node).Rotation = V(0.6f, 0, 0);
-        Palette.Cylinder(0.03f, 0.03f, 0.9f, Palette.Hex("#6b5a44"), V(-size.X * 0.42f, 0.45f, size.Z * 0.5f + 0.5f), 5, false, node).Rotation = V(0.6f, 0, 0);
-        if (withPennant)
-        {
-            Palette.Cylinder(0.04f, 0.045f, 1.4f, Palette.Hex("#5a4029"), V(0, size.Y + 0.65f, 0), 5, false, node);
-            Palette.Box(V(0.75f, 0.45f, 0.04f), Palette.Hex("#a43c3c"), V(0.4f, size.Y + 1.05f, 0), false, node);
-        }
-    }
-
-    private void BuildCanopy(Node3D root, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        foreach (float dx in new[] { -1.8f, 1.8f })
-        {
-            foreach (float dz in new[] { -1.5f, 1.5f })
-                Palette.Cylinder(0.07f, 0.08f, 2.45f, Palette.Hex("#6b4f36"), V(dx, 1.22f, dz), 6, false, node);
-        }
-        var roof = Palette.Box(V(4.2f, 0.12f, 3.6f), Palette.Hex("#7a5c40"), V(0, 2.52f, 0), false, node);
-        roof.Rotation = V(0, 0, 0.04f);
-        Palette.Box(V(2.0f, 0.1f, 0.9f), Palette.Hex("#8a6a45"), V(0.2f, 0.86f, 0.25f), false, node);
-        Palette.Box(V(0.12f, 0.82f, 0.75f), Palette.Hex("#6b4f36"), V(-0.6f, 0.42f, 0.25f), false, node);
-        Palette.Box(V(0.12f, 0.82f, 0.75f), Palette.Hex("#6b4f36"), V(1.0f, 0.42f, 0.25f), false, node);
-        Palette.Cylinder(0.25f, 0.21f, 0.32f, Palette.Hex("#3c3f45"), V(0.2f, 1.07f, 0.25f), 10, false, node);
-        Palette.Cylinder(0.4f, 0.4f, 0.5f, Palette.Hex("#6a5a44"), V(-1.1f, 0.25f, 0.9f), 9, false, node);
-    }
-
-    private void BuildWatchtower(Node3D root, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        foreach (float dx in new[] { -1.1f, 1.1f })
-        {
-            foreach (float dz in new[] { -1.1f, 1.1f })
-                Palette.Cylinder(0.1f, 0.14f, 6.2f, Palette.Hex("#6b4f36"), V(dx, 3.1f, dz), 6, false, node);
-        }
-        // Ярус-балкон на 3.2 м.
-        Palette.Box(V(3.4f, 0.2f, 3.4f), Palette.Hex("#8a6a45"), V(0, 3.25f, 0), false, node);
-        foreach (float s in new[] { -1.6f, 1.6f })
-        {
-            Palette.Box(V(3.3f, 0.12f, 0.12f), Palette.Hex("#6b4f36"), V(0, 3.85f, s), false, node);
-            Palette.Box(V(0.12f, 0.12f, 3.3f), Palette.Hex("#6b4f36"), V(s, 3.85f, 0), false, node);
-        }
-        // Верхняя площадка и крыша.
-        Palette.Box(V(2.6f, 0.16f, 2.6f), Palette.Hex("#8a6a45"), V(0, 5.55f, 0), false, node);
-        AddPrism(node, V(3.8f, 1.3f, 3.8f), Palette.Hex("#6b4f36"), V(0, 6.85f, 0));
-        Palette.Cylinder(0.05f, 0.05f, 1.4f, Palette.Hex("#5a4029"), V(0, 7.9f, 0), 5, false, node);
-        Palette.Box(V(0.9f, 0.5f, 0.05f), Palette.Hex("#a43c3c"), V(0.45f, 8.4f, 0), false, node);
-        // Лестница-брус.
-        Palette.Box(V(0.55f, 0.12f, 4.2f), Palette.Hex("#7a5c40"), V(0, 1.9f, 2.4f), false, node).Rotation = V(-1.08f, 0, 0);
-    }
-
-    private void BuildCart(Node3D root, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        Palette.Box(V(2.1f, 0.35f, 1.2f), Palette.Hex("#8a6a45"), V(0, 0.72f, 0), false, node);
-        Palette.Box(V(2.1f, 0.32f, 0.08f), Palette.Hex("#9b7a52"), V(0, 0.98f, 0.58f), false, node);
-        Palette.Box(V(2.1f, 0.32f, 0.08f), Palette.Hex("#9b7a52"), V(0, 0.98f, -0.58f), false, node);
-        foreach (float sx in new[] { -0.58f, 0.58f })
-        {
-            foreach (float sz in new[] { -0.68f, 0.68f })
-            {
-                var wheel = Palette.Cylinder(0.46f, 0.46f, 0.13f, Palette.Hex("#5a4029"), V(sx, 0.46f, sz), 12, false, node);
-                wheel.Rotation = V(Mathf.Pi / 2f, 0, 0);
-            }
-        }
-        Palette.Box(V(1.5f, 0.08f, 0.08f), Palette.Hex("#6b4f36"), V(1.75f, 0.7f, 0.36f), false, node);
-        Palette.Box(V(1.5f, 0.08f, 0.08f), Palette.Hex("#6b4f36"), V(1.75f, 0.7f, -0.36f), false, node);
-        Palette.Box(V(1.0f, 0.55f, 0.85f), Palette.Hex("#b7a37e"), V(-0.25f, 1.15f, 0), false, node).Rotation = V(0, 0.2f, 0);
-    }
-
-    private void BuildWeaponRack(Node3D root, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        Palette.Box(V(0.14f, 1.55f, 0.14f), Palette.Hex("#5a4029"), V(-1.0f, 0.77f, 0), false, node);
-        Palette.Box(V(0.14f, 1.55f, 0.14f), Palette.Hex("#5a4029"), V(1.0f, 0.77f, 0), false, node);
-        Palette.Box(V(2.2f, 0.12f, 0.14f), Palette.Hex("#5a4029"), V(0, 1.46f, 0), false, node);
-        foreach (float wx in new[] { -0.6f, 0.0f, 0.6f })
-        {
-            var weapon = Palette.Box(V(0.07f, 1.9f, 0.07f), Palette.Hex("#cfd6de"), V(wx, 0.95f, 0.12f), false, node);
-            weapon.Rotation = V(0.12f, 0, wx * 0.12f);
-        }
-    }
-
-    private void BuildSupplies(Node3D root, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        Palette.Box(V(0.95f, 0.95f, 0.95f), Palette.Hex("#8a6a45"), V(-0.45f, 0.48f, 0), false, node).Rotation = V(0, 0.25f, 0);
-        Palette.Box(V(0.8f, 0.8f, 0.8f), Palette.Hex("#9b7a52"), V(0.5f, 0.4f, 0.15f), false, node).Rotation = V(0, -0.2f, 0);
-        Palette.Box(V(0.7f, 0.7f, 0.7f), Palette.Hex("#a98960"), V(-0.35f, 1.32f, 0.05f), false, node).Rotation = V(0, 0.5f, 0);
-        Palette.Cylinder(0.34f, 0.34f, 0.9f, Palette.Hex("#7a5f42"), V(1.35f, 0.45f, 0.25f), 10, false, node);
-        Palette.Cylinder(0.34f, 0.34f, 0.9f, Palette.Hex("#6d553c"), V(-1.25f, 0.45f, 0.35f), 10, false, node);
-    }
-
-    private void BuildBanner(Node3D root, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        Palette.Cylinder(0.06f, 0.07f, 4.8f, Palette.Hex("#5a4029"), V(0, 2.4f, 0), 6, false, node);
-        Palette.Box(V(1.6f, 1.0f, 0.06f), Palette.Hex("#a43c3c"), V(0.8f, 3.95f, 0), false, node);
-        Palette.Box(V(0.3f, 0.3f, 0.08f), Palette.Hex("#e0c060"), V(0.8f, 3.95f, 0), false, node);
-    }
-
-    private void BuildWoodpile(Node3D root, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        float[] ys = { 0.17f, 0.17f, 0.48f };
-        int[] counts = { 2, 1, 2 };
-        for (int row = 0; row < 3; row++)
-        {
-            for (int i = 0; i < counts[row]; i++)
-            {
-                float z = (i - (counts[row] - 1) * 0.5f) * 0.34f;
-                var log = Palette.Cylinder(0.16f, 0.16f, 1.7f, Palette.Hex(row == 2 ? "#7a5c3e" : "#6b4f36"), V(0, ys[row], z), 8, false, node);
-                log.Rotation = V(0, 0, Mathf.Pi / 2f);
-            }
-        }
-    }
-
-    private void BuildPalisade(Node3D root, StaticBody3D body)
-    {
-        const int posts = 36;
-        float radius = ForestLayout.PalisadeRadius;
-        const float gapAngle = Mathf.Pi * 0.5f; // локальная +Z (ворота)
-        for (int i = 0; i < posts; i++)
-        {
-            float a = i * Mathf.Tau / posts;
-            if (Mathf.Abs(Mathf.AngleDifference(a, gapAngle)) < 0.2f) continue;
-            float x = Mathf.Cos(a) * radius;
-            float z = Mathf.Sin(a) * radius;
-            float h = 3.1f + (i % 3) * 0.25f;
-            Palette.Cylinder(0.16f, 0.23f, h, Palette.Hex("#6b4f36"), V(x, h / 2f, z), 6, false, root);
-            Palette.Cylinder(0f, 0.21f, 0.46f, Palette.Hex("#7c5d41"), V(x, h + 0.23f, z), 6, false, root);
-        }
-        // Воротные башни-столбы и перекладина.
-        foreach (float s in new[] { -1f, 1f })
-        {
-            float gx = s * 3.35f;
-            float gz = 16.55f;
-            Palette.Box(V(0.75f, 5.2f, 0.75f), Palette.Hex("#5c4330"), V(gx, 2.6f, gz), false, root);
-            Palette.Box(V(1.05f, 0.45f, 1.05f), Palette.Hex("#7c5d41"), V(gx, 5.35f, gz), false, root);
-            AddPrism(root, V(1.4f, 0.7f, 1.4f), Palette.Hex("#4f3a29"), V(gx, 5.95f, gz));
-            AddBoxShape(body, V(gx, 2.6f, gz), V(0.75f, 5.2f, 0.75f));
-        }
-        Palette.Box(V(7.6f, 0.55f, 0.6f), Palette.Hex("#6b4f36"), V(0, 5.0f, 16.55f), false, root);
-        Palette.Box(V(2.8f, 0.5f, 0.06f), Palette.Hex("#a43c3c"), V(0, 4.4f, 16.22f), false, root);
-        Palette.Box(V(0.45f, 0.45f, 0.08f), Palette.Hex("#e0c060"), V(0, 4.4f, 16.18f), false, root);
+        SecondaryPointBuilder.BuildAll(this, ForestRegionLayout.Instance, CampStyleKind.Forest);
     }
 
     // ===== Горы =====
@@ -863,9 +477,13 @@ public partial class ForestWorld : Node3D
         if (new Vector2(x, z).DistanceTo(new Vector2(ForestLayout.ExitX, ForestLayout.ExitZ)) < 10f) return false;
         float pathDist = DistanceToPath(x, z, out float halfWidth);
         if (pathDist < halfWidth + 2.4f) return false;
-        foreach (CampDef camp in ForestLayout.Camps)
+        foreach (CampDef camp in ForestRegionLayout.Instance.Forts)
         {
             if (new Vector2(x - camp.X, z - camp.Z).Length() < ForestLayout.PalisadeRadius + 2.2f + margin * 0.3f) return false;
+        }
+        foreach (SecondaryPointDef sp in ForestLayout.SecondaryPoints)
+        {
+            if (new Vector2(x - sp.X, z - sp.Z).Length() < 7f) return false;
         }
         foreach (Vector2 p in placed)
         {

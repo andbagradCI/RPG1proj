@@ -5,23 +5,32 @@ using Rpg1.Core;
 
 namespace Rpg1.Game.UI;
 
-/// <summary>Карта леса (M в лесу): топография (холмы, овраги, ручей, река), лагеря, тропы и положение игрока.</summary>
+/// <summary>
+/// Карта текущего региона (M в походе): гипсометрическая подложка по рельефу региона,
+/// тропы, лагеря, цитадель полководца, вторичные точки, события Nemesis, игрок и подсказки.
+/// Лес выглядит как раньше (подложка, подписи), остальные края — в своей палитре.
+/// </summary>
 public partial class MapScreen : Control
 {
     private const float MapX0 = 320f, MapY0 = 66f, MapW = 640f, MapH = 590f;
-    private const float WorldXMin = -100f, WorldXMax = 100f, WorldZMin = -92f, WorldZMax = 128f;
 
     private readonly List<(Vector3 a, Vector3 b)> _trails = new();
     private readonly List<(Vector2 pos, CaptainState cap)> _captainMarkers = new();
     private readonly List<(Vector2 pos, NemesisEventState ev)> _eventMarkers = new();
+    private readonly List<(Vector2 pos, SecondaryPointDef pt)> _pointMarkers = new();
+    private readonly Dictionary<string, ImageTexture> _reliefCache = new();
     private GameRoot _game;
     private ImageTexture _relief;
+    private RegionLayoutBase _layout;
+    private string _builtRegionId = "";
+    private float _worldXMin = -100f, _worldXMax = 100f, _worldZMin = -92f, _worldZMax = 128f;
+    private Vector2 _citadelMarker = new(-9999f, -9999f);
+    private bool _citadelCleared;
 
     public void Setup(GameRoot game)
     {
         _game = game;
-        BuildTrails();
-        _relief = BuildReliefTexture();
+        SyncRegion(true);
     }
 
     public override void _Ready()
@@ -33,6 +42,7 @@ public partial class MapScreen : Control
 
     public void Open()
     {
+        SyncRegion(false);
         Visible = true;
         QueueRedraw();
     }
@@ -47,36 +57,118 @@ public partial class MapScreen : Control
         if (Visible) QueueRedraw();
     }
 
+    /// <summary>Синхронизация с текущим регионом: кэш подложки по RegionId, тропы и границы мира.</summary>
+    private void SyncRegion(bool force)
+    {
+        RegionLayoutBase layout = RegionLayouts.Current;
+        if (!force && _layout != null && _layout.RegionId == layout.RegionId && _builtRegionId == layout.RegionId) return;
+        _layout = layout;
+        _builtRegionId = layout.RegionId;
+        if (layout.RegionId == "forest")
+        {
+            // Для леса сохраняем прежние границы карты (как в M1–M5).
+            _worldXMin = -100f;
+            _worldXMax = 100f;
+            _worldZMin = -92f;
+            _worldZMax = 128f;
+        }
+        else
+        {
+            _worldXMin = layout.WorldMinX;
+            _worldXMax = layout.WorldMaxX;
+            _worldZMin = layout.WorldMinZ;
+            _worldZMax = layout.WorldMaxZ;
+        }
+        BuildTrails();
+        if (!_reliefCache.TryGetValue(layout.RegionId, out _relief))
+        {
+            _relief = BuildReliefTexture(layout);
+            _reliefCache[layout.RegionId] = _relief;
+        }
+    }
+
     private void BuildTrails()
     {
-        Vector3 mouth = new(ForestLayout.SpawnX, 0, ForestLayout.SpawnZ - 2f);
-        Vector3 hub = new(ForestLayout.HubX, 0, ForestLayout.HubZ);
-        Vector3 c1 = new(ForestLayout.Camps[0].X, 0, ForestLayout.Camps[0].Z);
-        Vector3 c2 = new(ForestLayout.Camps[1].X, 0, ForestLayout.Camps[1].Z);
-        Vector3 c3 = new(ForestLayout.Camps[2].X, 0, ForestLayout.Camps[2].Z);
-        Vector3 c4 = new(ForestLayout.Camps[3].X, 0, ForestLayout.Camps[3].Z);
-        Vector3 c5 = new(ForestLayout.Camps[4].X, 0, ForestLayout.Camps[4].Z);
-        _trails.Add((mouth, hub));
-        _trails.Add((hub, c5));
-        _trails.Add((hub, c1));
-        _trails.Add((hub, c2));
-        _trails.Add((c5, c4));
-        _trails.Add((c5, c3));
-        _trails.Add((c2, c3));
-        _trails.Add((c1, c4));
+        _trails.Clear();
+        RegionLayoutBase layout = _layout;
+        if (layout == null) return;
+        Vector3 mouth = new(layout.SpawnX, 0f, layout.SpawnZ - 2f);
+        Vector3 hub = new(layout.HubX, 0f, layout.HubZ);
+        CampDef[] camps = layout.Camps;
+        if (layout.RegionId == "forest" && camps.Length >= 5)
+        {
+            Vector3 c1 = new(camps[0].X, 0f, camps[0].Z);
+            Vector3 c2 = new(camps[1].X, 0f, camps[1].Z);
+            Vector3 c3 = new(camps[2].X, 0f, camps[2].Z);
+            Vector3 c4 = new(camps[3].X, 0f, camps[3].Z);
+            Vector3 c5 = new(camps[4].X, 0f, camps[4].Z);
+            _trails.Add((mouth, hub));
+            _trails.Add((hub, c5));
+            _trails.Add((hub, c1));
+            _trails.Add((hub, c2));
+            _trails.Add((c5, c4));
+            _trails.Add((c5, c3));
+            _trails.Add((c2, c3));
+            _trails.Add((c1, c4));
+        }
+        else
+        {
+            _trails.Add((mouth, hub));
+            foreach (CampDef c in camps) _trails.Add((hub, new Vector3(c.X, 0f, c.Z)));
+            if (camps.Length >= 5)
+            {
+                _trails.Add((new Vector3(camps[4].X, 0f, camps[4].Z), new Vector3(camps[3].X, 0f, camps[3].Z)));
+                _trails.Add((new Vector3(camps[4].X, 0f, camps[4].Z), new Vector3(camps[2].X, 0f, camps[2].Z)));
+                _trails.Add((new Vector3(camps[1].X, 0f, camps[1].Z), new Vector3(camps[2].X, 0f, camps[2].Z)));
+                _trails.Add((new Vector3(camps[0].X, 0f, camps[0].Z), new Vector3(camps[3].X, 0f, camps[3].Z)));
+            }
+        }
+        if (layout.Citadel != null) _trails.Add((hub, new Vector3(layout.Citadel.X, 0f, layout.Citadel.Z)));
+        foreach (SecondaryPointDef sp in layout.SecondaryPoints) _trails.Add((hub, new Vector3(sp.X, 0f, sp.Z)));
     }
 
-    private static Vector2 ToMap(float x, float z)
+    private Vector2 ToMap(float x, float z)
     {
         return new Vector2(
-            MapX0 + (x - WorldXMin) / (WorldXMax - WorldXMin) * MapW,
-            MapY0 + (z - WorldZMin) / (WorldZMax - WorldZMin) * MapH);
+            MapX0 + (x - _worldXMin) / (_worldXMax - _worldXMin) * MapW,
+            MapY0 + (z - _worldZMin) / (_worldZMax - _worldZMin) * MapH);
     }
 
-    /// <summary>Гипсометрическая растровая подложка: раскраска по высоте + мягкая отмывка рельефа.</summary>
-    private static ImageTexture BuildReliefTexture()
+    // ===== Растровая подложка рельефа =====
+
+    private static float OutsideDistance(RegionLayoutBase layout, float x, float z)
+    {
+        float dx = Mathf.Max(Mathf.Max(layout.MinX - x, 0f), x - layout.MaxX);
+        float dz = Mathf.Max(Mathf.Max(layout.MinZ - z, 0f), z - layout.MaxZ);
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    private ImageTexture BuildReliefTexture(RegionLayoutBase layout)
     {
         const int w = 260, h = 280;
+        var img = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
+        if (layout.RegionId == "forest")
+        {
+            BuildForestRelief(img, layout, w, h);
+        }
+        else if (layout.RegionId == "swamp")
+        {
+            BuildSwampRelief(img, layout, w, h);
+        }
+        else if (layout.RegionId == "highlands")
+        {
+            BuildHighlandsRelief(img, layout, w, h);
+        }
+        else
+        {
+            BuildUndergroundRelief(img, layout, w, h);
+        }
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Лес: прежняя гипсометрическая раскраска (холмы, овраги, ручей, река) без изменений.</summary>
+    private void BuildForestRelief(Image img, RegionLayoutBase layout, int w, int h)
+    {
         Color water = Palette.Hex("#2f5f88");
         Color ravine = Palette.Hex("#1d3024");
         Color sand = Palette.Hex("#8f8666");
@@ -85,15 +177,14 @@ public partial class MapScreen : Control
         Color grassHigh = Palette.Hex("#4a7a4c");
         Color grassTop = Palette.Hex("#648f5c");
         Color beyondTint = Palette.Hex("#14261d");
-        var img = Image.CreateEmpty(w, h, false, Image.Format.Rgb8);
         for (int py = 0; py < h; py++)
         {
-            float z = Mathf.Lerp(WorldZMin, WorldZMax, (py + 0.5f) / h);
+            float z = Mathf.Lerp(_worldZMin, _worldZMax, (py + 0.5f) / h);
             for (int px = 0; px < w; px++)
             {
-                float x = Mathf.Lerp(WorldXMin, WorldXMax, (px + 0.5f) / w);
-                float height = Terrain.Height(x, z);
-                float nw = Terrain.Height(x - 1.5f, z - 1.5f);
+                float x = Mathf.Lerp(_worldXMin, _worldXMax, (px + 0.5f) / w);
+                float height = layout.Height(x, z);
+                float nw = layout.Height(x - 1.5f, z - 1.5f);
                 float shade = Mathf.Clamp(0.96f + (height - nw) * 0.44f, 0.74f, 1.28f);
 
                 bool inRiverBand = Mathf.Abs(z - ForestLayout.RiverCenterZ) < ForestLayout.RiverHalfWidth + 1.6f;
@@ -137,7 +228,160 @@ public partial class MapScreen : Control
                 img.SetPixel(px, py, c);
             }
         }
-        return ImageTexture.CreateFromImage(img);
+    }
+
+    /// <summary>Болото: тёмно-зелёные/бурые кочки и мох, сине-зелёная вода с глубиной.</summary>
+    private void BuildSwampRelief(Image img, RegionLayoutBase layout, int w, int h)
+    {
+        Color deepWater = Palette.Hex("#1e3836");
+        Color shallowWater = Palette.Hex("#31584e");
+        Color mud = Palette.Hex("#343a2b");
+        Color mossLow = Palette.Hex("#2a3a2d");
+        Color mossMid = Palette.Hex("#394a33");
+        Color mossHigh = Palette.Hex("#4d5438");
+        Color bog = Palette.Hex("#353b2b");
+        float waterY = layout.WaterY;
+        for (int py = 0; py < h; py++)
+        {
+            float z = Mathf.Lerp(_worldZMin, _worldZMax, (py + 0.5f) / h);
+            for (int px = 0; px < w; px++)
+            {
+                float x = Mathf.Lerp(_worldXMin, _worldXMax, (px + 0.5f) / w);
+                float height = layout.Height(x, z);
+                float nw = layout.Height(x - 1.5f, z - 1.5f);
+                float shade = Mathf.Clamp(0.96f + (height - nw) * 0.44f, 0.74f, 1.28f);
+                Color c;
+                if (height < waterY + 0.05f)
+                {
+                    float depth = Mathf.Clamp((waterY - height) / 0.9f, 0f, 1f);
+                    c = shallowWater.Lerp(deepWater, depth);
+                }
+                else if (height < waterY + 0.25f)
+                {
+                    c = mud.Lerp(mossLow, Mathf.Clamp((height - (waterY + 0.05f)) / 0.2f, 0f, 1f));
+                }
+                else if (height < 0.24f)
+                {
+                    c = mossLow.Lerp(mossMid, Mathf.Clamp((height - (waterY + 0.25f)) / 0.24f, 0f, 1f));
+                }
+                else if (height < 0.42f)
+                {
+                    c = mossMid.Lerp(mossHigh, Mathf.Clamp((height - 0.24f) / 0.18f, 0f, 1f));
+                }
+                else
+                {
+                    c = mossHigh.Lerp(bog, Mathf.Clamp((height - 0.42f) / 0.2f, 0f, 1f));
+                }
+                float blot = 0.94f + 0.06f * Mathf.Sin(x * 0.31f + 1.1f) * Mathf.Cos(z * 0.27f - 0.6f);
+                float k = shade * blot;
+                if (!layout.IsInsidePlayable(x, z, 6f) && height >= waterY + 0.05f)
+                {
+                    c = c.Lerp(Palette.Hex("#24302a"), 0.35f);
+                }
+                c = new Color(
+                    Mathf.Clamp(c.R * k, 0f, 1f),
+                    Mathf.Clamp(c.G * k, 0f, 1f),
+                    Mathf.Clamp(c.B * k, 0f, 1f));
+                img.SetPixel(px, py, c);
+            }
+        }
+    }
+
+    /// <summary>Нагорье: трава на низинах, камень на плато, снег на вершинах.</summary>
+    private void BuildHighlandsRelief(Image img, RegionLayoutBase layout, int w, int h)
+    {
+        Color grassLow = Palette.Hex("#3f5a3c");
+        Color grassHigh = Palette.Hex("#657a4a");
+        Color rockLow = Palette.Hex("#6b727a");
+        Color rockHigh = Palette.Hex("#8e959d");
+        Color snowLow = Palette.Hex("#dfe7ee");
+        Color snowHigh = Palette.Hex("#f2f6fa");
+        Color coldTint = Palette.Hex("#55606d");
+        for (int py = 0; py < h; py++)
+        {
+            float z = Mathf.Lerp(_worldZMin, _worldZMax, (py + 0.5f) / h);
+            for (int px = 0; px < w; px++)
+            {
+                float x = Mathf.Lerp(_worldXMin, _worldXMax, (px + 0.5f) / w);
+                float height = layout.Height(x, z);
+                float nw = layout.Height(x - 1.5f, z - 1.5f);
+                float shade = Mathf.Clamp(0.96f + (height - nw) * 0.44f, 0.74f, 1.28f);
+                Color c;
+                if (height < 2.2f)
+                {
+                    c = grassLow.Lerp(grassHigh, Mathf.Clamp(height / 2.2f, 0f, 1f));
+                }
+                else if (height < 4.5f)
+                {
+                    c = rockLow.Lerp(rockHigh, Mathf.Clamp((height - 2.2f) / 2.3f, 0f, 1f));
+                }
+                else
+                {
+                    c = snowLow.Lerp(snowHigh, Mathf.Clamp((height - 4.5f) / 0.8f, 0f, 1f));
+                }
+                if (!layout.IsInsidePlayable(x, z, 4f))
+                {
+                    c = c.Lerp(coldTint, 0.35f);
+                }
+                c = new Color(
+                    Mathf.Clamp(c.R * shade, 0f, 1f),
+                    Mathf.Clamp(c.G * shade, 0f, 1f),
+                    Mathf.Clamp(c.B * shade, 0f, 1f));
+                img.SetPixel(px, py, c);
+            }
+        }
+    }
+
+    /// <summary>Подземелье: тёмный сине-серый камень с подсветкой у лагерей, цитадели, точек и развилки.</summary>
+    private void BuildUndergroundRelief(Image img, RegionLayoutBase layout, int w, int h)
+    {
+        Color low = Palette.Hex("#20252f");
+        Color mid = Palette.Hex("#2a313d");
+        Color high = Palette.Hex("#374050");
+        Color lit = Palette.Hex("#55647e");
+        Color outerDark = Palette.Hex("#12161f");
+        Color outerRock = Palette.Hex("#1e2531");
+        for (int py = 0; py < h; py++)
+        {
+            float z = Mathf.Lerp(_worldZMin, _worldZMax, (py + 0.5f) / h);
+            for (int px = 0; px < w; px++)
+            {
+                float x = Mathf.Lerp(_worldXMin, _worldXMax, (px + 0.5f) / w);
+                float height = layout.Height(x, z);
+                float nw = layout.Height(x - 1.5f, z - 1.5f);
+                float shade = Mathf.Clamp(0.96f + (height - nw) * 0.5f, 0.8f, 1.2f);
+                Color c;
+                if (!layout.IsInsidePlayable(x, z, 0f))
+                {
+                    float d = OutsideDistance(layout, x, z);
+                    c = outerDark.Lerp(outerRock, Mathf.Clamp(d / 12f, 0f, 1f));
+                }
+                else
+                {
+                    float t = Mathf.Clamp((height - 0.05f) / 0.4f, 0f, 1f);
+                    c = t < 0.5f ? low.Lerp(mid, Mathf.Clamp(t * 2f, 0f, 1f)) : mid.Lerp(high, Mathf.Clamp((t - 0.5f) * 2f, 0f, 1f));
+                    Vector2 p = new(x, z);
+                    float glow = 1f - Mathf.Clamp(p.DistanceTo(new Vector2(layout.HubX, layout.HubZ)) / 12f, 0f, 1f);
+                    foreach (CampDef camp in layout.Forts)
+                    {
+                        if (camp == null) continue;
+                        float g = 1f - Mathf.Clamp(new Vector2(x - camp.X, z - camp.Z).Length() / (RegionLayoutBase.PalisadeRadius + 6f), 0f, 1f);
+                        if (g > glow) glow = g;
+                    }
+                    foreach (SecondaryPointDef sp in layout.SecondaryPoints)
+                    {
+                        float g = 1f - Mathf.Clamp(new Vector2(x - sp.X, z - sp.Z).Length() / 10f, 0f, 1f);
+                        if (g > glow) glow = g;
+                    }
+                    c = c.Lerp(lit, Mathf.Clamp(glow * 0.55f, 0f, 0.55f));
+                }
+                c = new Color(
+                    Mathf.Clamp(c.R * shade, 0f, 1f),
+                    Mathf.Clamp(c.G * shade, 0f, 1f),
+                    Mathf.Clamp(c.B * shade, 0f, 1f));
+                img.SetPixel(px, py, c);
+            }
+        }
     }
 
     private static void Peak(Control canvas, Vector2 c, float halfW, float h, Color rock, Color snow)
@@ -154,7 +398,6 @@ public partial class MapScreen : Control
         DrawString(font, pos, text, align, width, size, color);
     }
 
-
     private static Color EventColor(NemesisEventType type) => type switch
     {
         NemesisEventType.ContestCamp => Palette.Hex("#ff9a5c"),
@@ -164,6 +407,61 @@ public partial class MapScreen : Control
         NemesisEventType.Ritual => Palette.Hex("#b070ff"),
         NemesisEventType.Recruit => Palette.Hex("#6fe3d0"),
         _ => Palette.Hex("#9fd89a"),
+    };
+
+    private static Color SecondaryColor(SecondaryKind kind, string regionId)
+    {
+        if (kind == SecondaryKind.Trial) return Palette.Hex("#ff9a5c");
+        if (kind == SecondaryKind.Cache) return Palette.Hex("#e8b86a");
+        return regionId switch
+        {
+            "swamp" => Palette.Hex("#b6d85a"),
+            "highlands" => Palette.Hex("#9fc8ff"),
+            "underground" => Palette.Hex("#b08fe0"),
+            _ => Palette.Hex("#6fe0a0"),
+        };
+    }
+
+    private Color SecondaryColor(SecondaryKind kind) => SecondaryColor(kind, _layout.RegionId);
+
+    private Color LairColor() => _layout.RegionId switch
+    {
+        "swamp" => Palette.Hex("#9fd89a"),
+        "highlands" => Palette.Hex("#9fc8ff"),
+        "underground" => Palette.Hex("#8fb7ff"),
+        _ => Palette.Hex("#8fe0c8"),
+    };
+
+    private Color FrameFillColor() => _layout.RegionId switch
+    {
+        "swamp" => Palette.Hex("#0b1412"),
+        "highlands" => Palette.Hex("#11161c"),
+        "underground" => Palette.Hex("#0a0d13"),
+        _ => Palette.Hex("#0f1512"),
+    };
+
+    private Color FrameBorderColor() => _layout.RegionId switch
+    {
+        "swamp" => Palette.Hex("#44605a"),
+        "highlands" => Palette.Hex("#5c6b7e"),
+        "underground" => Palette.Hex("#46557a"),
+        _ => Palette.Hex("#4c5e49"),
+    };
+
+    private Color TrailColor() => _layout.RegionId switch
+    {
+        "swamp" => new Color(0.74f, 0.66f, 0.46f, 0.62f),
+        "highlands" => new Color(0.82f, 0.80f, 0.72f, 0.58f),
+        "underground" => new Color(0.62f, 0.70f, 0.88f, 0.58f),
+        _ => new Color(0.80f, 0.72f, 0.52f, 0.55f),
+    };
+
+    private Color PlayableColor() => _layout.RegionId switch
+    {
+        "swamp" => new Color(0.65f, 0.80f, 0.72f, 0.40f),
+        "highlands" => new Color(0.80f, 0.86f, 0.95f, 0.45f),
+        "underground" => new Color(0.60f, 0.72f, 0.95f, 0.42f),
+        _ => new Color(0.72f, 0.82f, 0.62f, 0.42f),
     };
 
     private void DrawDiamond(Vector2 c, float r, Color fill, Color outline, float width)
@@ -176,76 +474,45 @@ public partial class MapScreen : Control
     public override void _Draw()
     {
         if (_game == null) return;
+        if (_layout == null || _layout.RegionId != RegionLayouts.Current.RegionId) SyncRegion(false);
+        if (_layout == null) return;
+
         Font font = ThemeDB.FallbackFont;
         Vector2 view = GetViewportRect().Size;
         DrawRect(new Rect2(0, 0, view.X, view.Y), new Color(0.035f, 0.045f, 0.055f, 0.95f));
 
-        Label(font, new Vector2(MapX0, 42), "КАРТА ЛЕСА", 24, Palette.Hex("#e9dfc8"));
+        string title = _layout.RegionId == "forest" ? "КАРТА ЛЕСА" : $"КАРТА: {_layout.NameRu.ToUpperInvariant()}";
+        Label(font, new Vector2(MapX0, 42), title, 24, Palette.Hex("#e9dfc8"));
         NemesisWorld world = _game.Nemesis;
         if (world != null)
         {
-            Label(font, new Vector2(MapX0 + 170f, 42), $"День {world.Day}", 12, Palette.Hex("#a7b0c2"));
+            float titleW = font.GetStringSize(title, HorizontalAlignment.Left, -1, 24).X;
+            float dayX = MapX0 + Mathf.Max(170f, titleW + 18f);
+            Label(font, new Vector2(dayX, 42), $"День {world.Day}", 12, Palette.Hex("#a7b0c2"));
         }
         Label(font, new Vector2(MapX0, MapY0 + MapH + 26), "M / Esc — закрыть", 12, Palette.Hex("#8d97aa"));
 
-        DrawRect(new Rect2(MapX0, MapY0, MapW, MapH), Palette.Hex("#0f1512"));
+        DrawRect(new Rect2(MapX0, MapY0, MapW, MapH), FrameFillColor());
         Rect2 mapRect = new(MapX0, MapY0, MapW, MapH);
-        DrawTextureRect(_relief, mapRect, false);
-        DrawRect(mapRect, Palette.Hex("#4c5e49"), false, 1.5f);
+        if (_relief != null) DrawTextureRect(_relief, mapRect, false);
+        DrawRect(mapRect, FrameBorderColor(), false, 1.5f);
 
         // Игровая зона — тонкий контур.
-        Vector2 fTopLeft = ToMap(ForestLayout.MinX, ForestLayout.MinZ);
-        Vector2 fBottomRight = ToMap(ForestLayout.MaxX, ForestLayout.MaxZ);
-        DrawRect(new Rect2(fTopLeft.X, fTopLeft.Y, fBottomRight.X - fTopLeft.X, fBottomRight.Y - fTopLeft.Y),
-            new Color(0.72f, 0.82f, 0.62f, 0.42f), false, 1f);
+        Vector2 pTopLeft = ToMap(_layout.MinX, _layout.MinZ);
+        Vector2 pBottomRight = ToMap(_layout.MaxX, _layout.MaxZ);
+        DrawRect(new Rect2(pTopLeft.X, pTopLeft.Y, pBottomRight.X - pTopLeft.X, pBottomRight.Y - pTopLeft.Y), PlayableColor(), false, 1f);
 
-        // Река: рябь и подпись.
-        Vector2 riverTop = ToMap(0f, ForestLayout.RiverNorthBankZ);
-        Vector2 riverBottom = ToMap(0f, ForestLayout.RiverSouthBankZ);
-        float rw = riverBottom.Y - riverTop.Y;
-        for (int i = 0; i < 3; i++)
-        {
-            float y = riverTop.Y + rw * (0.28f + i * 0.22f);
-            DrawLine(new Vector2(MapX0 + 8f, y), new Vector2(MapX0 + MapW - 8f, y), new Color(0.62f, 0.8f, 0.93f, 0.28f), 1.2f);
-        }
-        Label(font, new Vector2(MapX0, riverTop.Y - 4f), "Р Е К А", 10, Palette.Hex("#b7d5ea"), HorizontalAlignment.Center, MapW);
-        Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "НЕПРОХОДИМЫЙ ЛЕС", 10, new Color(0.55f, 0.68f, 0.58f, 0.6f), HorizontalAlignment.Center, MapW);
-
-        // Ручей в восточном овраге.
-        var streamPts = new List<Vector2>();
-        for (int i = 0; i <= 24; i++)
-        {
-            var p = Terrain.SamplePolyline(Terrain.RavineEast, i / 24f);
-            streamPts.Add(ToMap(p.x, p.z));
-        }
-        DrawPolyline(streamPts.ToArray(), new Color(0.36f, 0.62f, 0.86f, 0.9f), 2f, true);
+        DrawRegionOverlay(font);
 
         // Тропы.
+        Color trailCol = TrailColor();
         foreach (var (a, b) in _trails)
         {
-            DrawLine(ToMap(a.X, a.Z), ToMap(b.X, b.Z), new Color(0.80f, 0.72f, 0.52f, 0.55f), 1.7f, true);
-        }
-
-        // Горы по периметру.
-        Color rock = Palette.Hex("#5d646e");
-        Color rockLight = Palette.Hex("#6e7681");
-        Color snow = Palette.Hex("#cdd5dc");
-        for (int i = 0; i < 32; i++)
-        {
-            float x = WorldXMin + 3f + i * 6.25f;
-            Vector2 p = ToMap(x, ForestLayout.MinZ - 5.6f);
-            Peak(this, p + new Vector2(0, (i % 2 == 0) ? -2f : 2f), 8.5f, 12f, i % 2 == 0 ? rock : rockLight, snow);
-        }
-        for (int i = 0; i < 26; i++)
-        {
-            float z = ForestLayout.MinZ - 6f + i * 5.2f;
-            if (z > ForestLayout.MaxZ) break;
-            Peak(this, ToMap(ForestLayout.MinX - 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rock : rockLight, snow);
-            Peak(this, ToMap(ForestLayout.MaxX + 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rockLight : rock, snow);
+            DrawLine(ToMap(a.X, a.Z), ToMap(b.X, b.Z), trailCol, 1.7f, true);
         }
 
         // Лагеря-крепости.
-        foreach (CampDef camp in ForestLayout.Camps)
+        foreach (CampDef camp in _layout.Camps)
         {
             bool cleared = _game.Enemies.Count > 0 && !_game.Enemies.Any(e => e != null && e.IsAlive && e.CampId == camp.Id);
             Vector2 p = ToMap(camp.X, camp.Z);
@@ -263,12 +530,18 @@ public partial class MapScreen : Control
                 Label(font, new Vector2(p.X + 16f, p.Y + 4f), camp.Name, 12, col.Lerp(Colors.White, 0.25f));
         }
 
-        // Логово в северной горе.
-        Vector2 cave = ToMap(ForestLayout.CaveMouthX, ForestLayout.CaveMouthZ);
+        DrawCitadelMarkers(font);
+        DrawSecondaryMarkers(font);
+
+        // Логово / выход из региона в северной стене.
+        Color lairCol = LairColor();
+        float lairX = _layout.RegionId == "forest" ? ForestLayout.CaveMouthX : _layout.ExitX;
+        float lairZ = _layout.RegionId == "forest" ? ForestLayout.CaveMouthZ : _layout.ExitZ;
+        Vector2 cave = ToMap(lairX, lairZ);
         DrawCircle(cave, 8f, Palette.Hex("#0a0c10"));
-        DrawArc(cave, 8f, 0f, Mathf.Tau, 20, Palette.Hex("#8fe0c8"), 2f, true);
-        DrawArc(cave, 4f, Mathf.Pi, Mathf.Tau, 12, Palette.Hex("#8fe0c8"), 2f, true);
-        Label(font, new Vector2(cave.X + 13f, cave.Y + 4f), "Логово", 12, Palette.Hex("#8fe0c8"));
+        DrawArc(cave, 8f, 0f, Mathf.Tau, 20, lairCol, 2f, true);
+        DrawArc(cave, 4f, Mathf.Pi, Mathf.Tau, 12, lairCol, 2f, true);
+        Label(font, new Vector2(cave.X + 13f, cave.Y + 4f), "Логово", 12, lairCol);
 
         _captainMarkers.Clear();
         _eventMarkers.Clear();
@@ -296,6 +569,166 @@ public partial class MapScreen : Control
         DrawMapTooltip(font, view);
     }
 
+    /// <summary>Биомные подписи и ориентиры на карте (лес — река, ручей, горы; остальные края — свои).</summary>
+    private void DrawRegionOverlay(Font font)
+    {
+        if (_layout.RegionId == "forest")
+        {
+            // Река: рябь и подпись.
+            Vector2 riverTop = ToMap(0f, ForestLayout.RiverNorthBankZ);
+            Vector2 riverBottom = ToMap(0f, ForestLayout.RiverSouthBankZ);
+            float rw = riverBottom.Y - riverTop.Y;
+            for (int i = 0; i < 3; i++)
+            {
+                float y = riverTop.Y + rw * (0.28f + i * 0.22f);
+                DrawLine(new Vector2(MapX0 + 8f, y), new Vector2(MapX0 + MapW - 8f, y), new Color(0.62f, 0.8f, 0.93f, 0.28f), 1.2f);
+            }
+            Label(font, new Vector2(MapX0, riverTop.Y - 4f), "Р Е К А", 10, Palette.Hex("#b7d5ea"), HorizontalAlignment.Center, MapW);
+            Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "НЕПРОХОДИМЫЙ ЛЕС", 10, new Color(0.55f, 0.68f, 0.58f, 0.6f), HorizontalAlignment.Center, MapW);
+
+            // Ручей в восточном овраге.
+            var streamPts = new List<Vector2>();
+            for (int i = 0; i <= 24; i++)
+            {
+                var p = Terrain.SamplePolyline(Terrain.RavineEast, i / 24f);
+                streamPts.Add(ToMap(p.x, p.z));
+            }
+            DrawPolyline(streamPts.ToArray(), new Color(0.36f, 0.62f, 0.86f, 0.9f), 2f, true);
+
+            // Горы по периметру.
+            Color rock = Palette.Hex("#5d646e");
+            Color rockLight = Palette.Hex("#6e7681");
+            Color snow = Palette.Hex("#cdd5dc");
+            for (int i = 0; i < 32; i++)
+            {
+                float x = _worldXMin + 3f + i * 6.25f;
+                Vector2 p = ToMap(x, _layout.MinZ - 5.6f);
+                Peak(this, p + new Vector2(0, (i % 2 == 0) ? -2f : 2f), 8.5f, 12f, i % 2 == 0 ? rock : rockLight, snow);
+            }
+            for (int i = 0; i < 26; i++)
+            {
+                float z = _layout.MinZ - 6f + i * 5.2f;
+                if (z > _layout.MaxZ) break;
+                Peak(this, ToMap(_layout.MinX - 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rock : rockLight, snow);
+                Peak(this, ToMap(_layout.MaxX + 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rockLight : rock, snow);
+            }
+        }
+        else if (_layout.RegionId == "swamp")
+        {
+            Color ripple = new(0.55f, 0.75f, 0.68f, 0.22f);
+            var rr = new RandomNumberGenerator { Seed = 8801 };
+            for (int i = 0; i < 26; i++)
+            {
+                float x = rr.RandfRange(_worldXMin + 4f, _worldXMax - 4f);
+                float z = rr.RandfRange(_worldZMin + 4f, _worldZMax - 4f);
+                if (_layout.IsInsidePlayable(x, z, 3f)) continue;
+                Vector2 p = ToMap(x, z);
+                DrawLine(p, p + new Vector2(rr.RandfRange(10f, 24f), 0f), ripple, 1.2f);
+            }
+            Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "Т О П Ь", 10, new Color(0.55f, 0.75f, 0.68f, 0.6f), HorizontalAlignment.Center, MapW);
+        }
+        else if (_layout.RegionId == "highlands")
+        {
+            Color rock = Palette.Hex("#5d646e");
+            Color rockLight = Palette.Hex("#6e7681");
+            Color snow = Palette.Hex("#dfe7ee");
+            for (int i = 0; i < 32; i++)
+            {
+                float x = _worldXMin + 3f + i * 6.25f;
+                Vector2 p = ToMap(x, _layout.MinZ - 5.6f);
+                Peak(this, p + new Vector2(0, (i % 2 == 0) ? -2f : 2f), 8.5f, 12f, i % 2 == 0 ? rock : rockLight, snow);
+            }
+            for (int i = 0; i < 26; i++)
+            {
+                float z = _layout.MinZ - 6f + i * 5.2f;
+                if (z > _layout.MaxZ) break;
+                Peak(this, ToMap(_layout.MinX - 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rock : rockLight, snow);
+                Peak(this, ToMap(_layout.MaxX + 5.6f, z), 8f, 11.5f, i % 2 == 0 ? rockLight : rock, snow);
+            }
+            for (int i = 0; i < 20; i++)
+            {
+                float x = _layout.MinX + 4f + i * 8.0f;
+                Vector2 p = ToMap(x, _layout.MaxZ + 7.5f);
+                Peak(this, p + new Vector2(0, (i % 2 == 0) ? 2f : -2f), 8f, 11f, i % 2 == 0 ? rock : rockLight, snow);
+            }
+        }
+        else if (_layout.RegionId == "underground")
+        {
+            Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "Г Л У Б И Н Ы", 10, new Color(0.6f, 0.72f, 0.9f, 0.55f), HorizontalAlignment.Center, MapW);
+        }
+    }
+
+    /// <summary>Метка цитадели полководца (корона) с подписью; при зачистке — приглушённая и с крестом.</summary>
+    private void DrawCitadelMarkers(Font font)
+    {
+        _citadelMarker = new Vector2(-9999f, -9999f);
+        _citadelCleared = false;
+        CampDef cit = _layout.Citadel;
+        if (cit == null) return;
+        _citadelCleared = _game.Enemies.Count > 0 && !_game.Enemies.Any(e => e != null && e.IsAlive && e.CampId == cit.Id);
+        WarlordDef wdef = WarlordDefs.ForRegion(_layout.RegionId);
+        Color col = _citadelCleared ? Palette.Hex("#8a919d") : Palette.Hex("#ffd98a");
+        Vector2 cp = ToMap(cit.X, cit.Z);
+        _citadelMarker = cp;
+        DrawCircle(cp, 11.5f, new Color(0.04f, 0.05f, 0.06f, 0.92f));
+        DrawArc(cp, 11.5f, 0f, Mathf.Tau, 26, col, 2f, true);
+        Vector2[] crown =
+        {
+            cp + new Vector2(-7.5f, 4.5f), cp + new Vector2(-8.5f, -5f), cp + new Vector2(-3.6f, -1.2f),
+            cp + new Vector2(0f, -8.5f), cp + new Vector2(3.6f, -1.2f), cp + new Vector2(8.5f, -5f), cp + new Vector2(7.5f, 4.5f),
+        };
+        DrawColoredPolygon(crown, col);
+        DrawPolyline(new[] { crown[0], crown[1], crown[2], crown[3], crown[4], crown[5], crown[6], crown[0] }, Palette.Hex("#2a2010"), 1.3f, true);
+        DrawCircle(cp + new Vector2(0f, 0.5f), 1.7f, Palette.Hex("#2a2010"));
+        if (_citadelCleared)
+        {
+            DrawLine(cp + new Vector2(-5f, -6f), cp + new Vector2(5f, 5f), Palette.Hex("#2a2010"), 1.8f, true);
+            DrawLine(cp + new Vector2(5f, -6f), cp + new Vector2(-5f, 5f), Palette.Hex("#2a2010"), 1.8f, true);
+        }
+        string label = $"Цитадель: {wdef.TitleRu}";
+        Color lc = col.Lerp(Colors.White, 0.2f);
+        if (cit.X > 15f)
+            Label(font, new Vector2(cp.X - 20f - 170f, cp.Y + 4f), label, 12, lc, HorizontalAlignment.Right, 170f);
+        else
+            Label(font, new Vector2(cp.X + 20f, cp.Y + 4f), label, 12, lc);
+    }
+
+    /// <summary>Три вторичные точки региона: испытание (ромб), алтарь (круг) и тайник (сундук).</summary>
+    private void DrawSecondaryMarkers(Font font)
+    {
+        _pointMarkers.Clear();
+        if (_layout.SecondaryPoints == null) return;
+        foreach (SecondaryPointDef sp in _layout.SecondaryPoints)
+        {
+            Vector2 p = ToMap(sp.X, sp.Z);
+            Color col = SecondaryColor(sp.Kind);
+            DrawCircle(p, 8f, new Color(0.04f, 0.05f, 0.06f, 0.9f));
+            switch (sp.Kind)
+            {
+                case SecondaryKind.Trial:
+                    DrawDiamond(p, 6f, col, Palette.Hex("#1a1210"), 1.3f);
+                    break;
+                case SecondaryKind.Altar:
+                    DrawArc(p, 6f, 0f, Mathf.Tau, 18, col, 2f, true);
+                    DrawCircle(p, 2.4f, col);
+                    break;
+                default:
+                    DrawRect(new Rect2(p.X - 5f, p.Y - 4f, 10f, 8f), col);
+                    DrawRect(new Rect2(p.X - 5f, p.Y - 4f, 10f, 8f), Palette.Hex("#1a1208"), false, 1.2f);
+                    DrawLine(p + new Vector2(-5f, -1f), p + new Vector2(5f, -1f), Palette.Hex("#1a1208"), 1.2f);
+                    break;
+            }
+            string lab = Fit(font, sp.NameRu, 130f, 10);
+            Color lc = col.Lerp(Colors.White, 0.35f);
+            lc = new Color(lc.R, lc.G, lc.B, 0.88f);
+            if (sp.X > 15f)
+                Label(font, new Vector2(p.X - 12f - 130f, p.Y + 4f), lab, 10, lc, HorizontalAlignment.Right, 130f);
+            else
+                Label(font, new Vector2(p.X + 12f, p.Y + 4f), lab, 10, lc);
+            _pointMarkers.Add((p, sp));
+        }
+    }
+
     /// <summary>Метки держателей лагерей и известных активных событий Nemesis (с подписями, без наведения).</summary>
     private void DrawNemesisMarkers(Font font)
     {
@@ -303,7 +736,7 @@ public partial class MapScreen : Control
         if (world == null) return;
 
         // Держатели лагерей: золотой ромб с засечками ранга.
-        foreach (CampDef camp in ForestLayout.Camps)
+        foreach (CampDef camp in _layout.Camps)
         {
             CaptainState holder = world.HolderOf(camp.Id);
             if (holder == null) continue;
@@ -321,17 +754,26 @@ public partial class MapScreen : Control
         // События: у лагеря — цветное кольцо и подпись под названием лагеря; в удалённом урочище — крупный маркер с подписью.
         foreach (NemesisEventState ev in world.GetKnownActiveEvents())
         {
-            if (!world.TryEventPoint(ev, out float ex, out float ez)) continue;
+            CampDef evCamp = ev.CampId.Length > 0 ? _layout.GetCamp(ev.CampId) : null;
+            float ex, ez;
+            if (evCamp != null)
+            {
+                ex = evCamp.X;
+                ez = evCamp.Z;
+            }
+            else if (!world.TryEventPoint(ev, out ex, out ez))
+            {
+                continue;
+            }
             Color col = EventColor(ev.Type);
             Vector2 mp = ToMap(ex, ez);
             bool battle = world.IsBattleEvent(ev.Type);
-            if (ev.CampId.Length > 0)
+            if (evCamp != null)
             {
-                CampDef camp = ForestLayout.GetCamp(ev.CampId);
                 DrawArc(mp, 13.5f, 0f, Mathf.Tau, 30, col, 2.6f, true);
                 if (battle) DrawArc(mp, 17.5f, 0f, Mathf.Tau, 30, new Color(col.R, col.G, col.B, 0.55f), 2f, true);
                 string text = $"{ev.ShortRu} · {ev.DaysLeft(world.Day)} дн.";
-                bool labelLeft = camp.X > 15f;
+                bool labelLeft = evCamp.X > 15f;
                 if (labelLeft) Label(font, new Vector2(mp.X - 18f - 170f, mp.Y + 21f), text, 11, col.Lerp(Colors.White, 0.15f), HorizontalAlignment.Right, 170f);
                 else Label(font, new Vector2(mp.X + 20f, mp.Y + 21f), text, 11, col.Lerp(Colors.White, 0.15f));
                 _eventMarkers.Add((mp, ev));
@@ -341,7 +783,7 @@ public partial class MapScreen : Control
                 if (battle) DrawArc(mp, 13f, 0f, Mathf.Tau, 24, col, 2f, true);
                 DrawCircle(mp, 11f, new Color(col.R, col.G, col.B, 0.2f));
                 DrawDiamond(mp, 8f, col, Palette.Hex("#141018"), 1.6f);
-                string l1 = world.EventPlaceName(ev);
+                string l1 = EventPlaceName(world, ev);
                 string l2 = $"{ev.ShortRu} · {ev.DaysLeft(world.Day)} дн.";
                 bool labelLeft = ex > 20f;
                 if (labelLeft)
@@ -359,7 +801,19 @@ public partial class MapScreen : Control
         }
     }
 
-    /// <summary>Постоянная панель «События в лесу» справа от карты: все известные активные события видны сразу.</summary>
+    /// <summary>Название места события с учётом лагерей всех регионов (NemesisDefs знает только лес).</summary>
+    private string EventPlaceName(NemesisWorld world, NemesisEventState ev)
+    {
+        if (ev == null) return "";
+        if (!string.IsNullOrEmpty(ev.CampId))
+        {
+            CampDef camp = _layout?.GetCamp(ev.CampId);
+            if (camp != null) return camp.Name;
+        }
+        return world != null ? world.EventPlaceName(ev) : "";
+    }
+
+    /// <summary>Постоянная панель активных событий справа от карты.</summary>
     private void DrawEventsPanel(Font font, Vector2 view, NemesisWorld world)
     {
         if (world == null) return;
@@ -374,12 +828,16 @@ public partial class MapScreen : Control
             .ToList();
         DrawRect(new Rect2(px, py, pw, MapH), new Color(0.03f, 0.04f, 0.055f, 0.85f));
         DrawRect(new Rect2(px, py, pw, MapH), new Color(0.35f, 0.4f, 0.5f, 0.35f), false, 1f);
-        Label(font, new Vector2(px + 14f, py + 24f), "СОБЫТИЯ В ЛЕСУ", 14, Palette.Hex("#e9dfc8"));
+        string header = _layout.RegionId == "forest"
+            ? "СОБЫТИЯ В ЛЕСУ"
+            : Fit(font, $"СОБЫТИЯ: {_layout.NameRu.ToUpperInvariant()}", pw - 28f, 14);
+        Label(font, new Vector2(px + 14f, py + 24f), header, 14, Palette.Hex("#e9dfc8"));
         DrawLine(new Vector2(px + 14f, py + 32f), new Vector2(px + 140f, py + 32f), new Color(0.6f, 0.52f, 0.36f, 0.5f), 1.2f);
         float y = py + 54f;
         if (events.Count == 0)
         {
-            Label(font, new Vector2(px + 14f, y), "В лесу тихо.", 12, Palette.Hex("#7f8a9f"));
+            string empty = _layout.RegionId == "forest" ? "В лесу тихо." : "В краю тихо.";
+            Label(font, new Vector2(px + 14f, y), empty, 12, Palette.Hex("#7f8a9f"));
             return;
         }
         foreach (NemesisEventState ev in events)
@@ -388,7 +846,7 @@ public partial class MapScreen : Control
             Color col = EventColor(ev.Type);
             DrawDiamond(new Vector2(px + 20f, y - 4f), 5f, col, Palette.Hex("#141018"), 1.2f);
             Label(font, new Vector2(px + 32f, y), ev.ShortRu, 13, col.Lerp(Colors.White, 0.2f));
-            string place = world.EventPlaceName(ev);
+            string place = EventPlaceName(world, ev);
             Label(font, new Vector2(px + 32f, y + 14f), Fit(font, place, pw - 42f, 11), 11, Palette.Hex("#c8d0dc"));
             string tail = $"осталось {ev.DaysLeft(world.Day)} дн.";
             if (ev.IsPublic && ev.Participants.Count > 1)
@@ -422,6 +880,8 @@ public partial class MapScreen : Control
         Vector2 mouse = GetViewport().GetMousePosition();
         CaptainState cap = null;
         NemesisEventState evHit = null;
+        SecondaryPointDef ptHit = null;
+        bool citadelHit = false;
         Vector2 anchor = Vector2.Zero;
         NemesisWorld world = _game.Nemesis;
         foreach (var (mpos, capState) in _captainMarkers)
@@ -430,7 +890,7 @@ public partial class MapScreen : Control
         }
         if (cap == null && world != null)
         {
-            foreach (CampDef camp in ForestLayout.Camps)
+            foreach (CampDef camp in _layout.Camps)
             {
                 CaptainState holderAt = world.HolderOf(camp.Id);
                 if (holderAt == null) continue;
@@ -440,12 +900,24 @@ public partial class MapScreen : Control
         }
         if (cap == null)
         {
+            foreach (var (mpos, pt) in _pointMarkers)
+            {
+                if (mpos.DistanceTo(mouse) <= 12f) { ptHit = pt; anchor = mpos; break; }
+            }
+        }
+        if (cap == null && ptHit == null && _layout.Citadel != null && _citadelMarker.X > -9000f && _citadelMarker.DistanceTo(mouse) <= 14f)
+        {
+            citadelHit = true;
+            anchor = _citadelMarker;
+        }
+        if (cap == null && ptHit == null && !citadelHit)
+        {
             foreach (var (mpos, ev) in _eventMarkers)
             {
                 if (mpos.DistanceTo(mouse) <= 13f) { evHit = ev; anchor = mpos; break; }
             }
         }
-        if (cap == null && evHit == null) return;
+        if (cap == null && evHit == null && ptHit == null && !citadelHit) return;
 
         var lines = new List<(string text, Color col, int size)>();
         string title;
@@ -461,16 +933,45 @@ public partial class MapScreen : Control
             }
             NemesisEventState evNow = world?.GetActiveEventForCaptain(cap.Id);
             string goal = evNow != null
-                ? $"{evNow.ShortRu} — {evNow.DaysLeft(world.Day)} дн. ({world.EventPlaceName(evNow)})"
+                ? $"{evNow.ShortRu} — {evNow.DaysLeft(world.Day)} дн. ({EventPlaceName(world, evNow)})"
                 : $"{NemesisDefs.Agenda(cap.Agenda).NameRu} — через {Mathf.Max(1, cap.AgendaDaysLeft)} дн.";
             lines.Add(("Затея: " + goal, Palette.Hex("#f0c070"), 11));
             lines.Add(($"Свита {CaptainRules.RetinueCount(cap)} · защита +{cap.BonusArmor * 8}%" + (cap.ScarLevel > 0 ? $" · шрамы {cap.ScarLevel}" : ""), Palette.Hex("#9aa6bb"), 10));
+        }
+        else if (ptHit != null)
+        {
+            title = ptHit.NameRu;
+            accent = SecondaryColor(ptHit.Kind);
+            string kindRu = ptHit.Kind switch
+            {
+                SecondaryKind.Trial => "Испытание",
+                SecondaryKind.Altar => "Алтарь",
+                _ => "Тайник",
+            };
+            lines.Add(($"{kindRu} · {_layout.NameRu}", Palette.Hex("#a7b0c2"), 11));
+            lines.Add((ptHit.DescriptionRu, Palette.Hex("#dfe5ee"), 11));
+            lines.Add((ptHit.Kind switch
+            {
+                SecondaryKind.Trial => "Стражи пробуждаются при взаимодействии (F).",
+                SecondaryKind.Altar => $"Постоянный дар: +1 {StatInfo.RuName(_layout.AltarStat)}.",
+                _ => "Схрон с припасами края.",
+            }, Palette.Hex("#9aa6bb"), 10));
+        }
+        else if (citadelHit)
+        {
+            WarlordDef wdef = WarlordDefs.ForRegion(_layout.RegionId);
+            title = $"Цитадель: {wdef.TitleRu}";
+            accent = _citadelCleared ? Palette.Hex("#a7b0c2") : Palette.Hex("#ffd98a");
+            lines.Add(($"Полководец: {wdef.FirstName} {wdef.Epithet} ({NemesisDefs.Captain(wdef.Archetype).NameRu})", Palette.Hex("#dfe5ee"), 11));
+            lines.Add((_citadelCleared ? "Полководец повержен, цитадель пуста." : "Полководец удерживает цитадель со стражей.",
+                _citadelCleared ? Palette.Hex("#8fd88f") : Palette.Hex("#f0c070"), 11));
+            lines.Add(($"Край: {_layout.NameRu}", Palette.Hex("#9aa6bb"), 10));
         }
         else
         {
             title = evHit.ShortRu;
             accent = EventColor(evHit.Type);
-            lines.Add((world.EventPlaceName(evHit), Palette.Hex("#a7b0c2"), 11));
+            lines.Add((EventPlaceName(world, evHit), Palette.Hex("#a7b0c2"), 11));
             lines.Add(($"Осталось дней: {evHit.DaysLeft(world.Day)}", Palette.Hex("#f0c070"), 11));
             var names = new List<string>();
             foreach (int pid in evHit.Participants)

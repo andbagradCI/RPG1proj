@@ -207,6 +207,8 @@ public sealed class NemesisRegionDef
     public string NameRu { get; init; }
     public string Description { get; init; }
     public bool IsImplemented { get; init; }
+    /// <summary>Уровень, на котором регион открывается в пещере (пока что гейт по уровню).</summary>
+    public int UnlockLevel { get; init; } = 1;
     public NemesisCampSlot[] Camps { get; init; }
     /// <summary>Ближние точки интереса (для лагерей/будущих механик).</summary>
     public NemesisPoiDef[] Pois { get; init; }
@@ -252,21 +254,22 @@ public static class NemesisDefs
         {
             Id = "forest",
             NameRu = "Лес людей",
-            Description = "Хвойный лес у гор, изрезанный оврагами, с пятью лагерями-крепостями людей.",
+            Description = "Хвойный лес у гор, изрезанный оврагами, с пятью лагерями-крепостями людей и цитаделью лесного воеводы.",
             IsImplemented = true,
+            UnlockLevel = RegionUnlock.Forest,
             Camps = ForestLayout.Camps.Select(c => new NemesisCampSlot { Id = c.Id, NameRu = c.Name, X = c.X, Z = c.Z }).ToArray(),
             Pois = ForestPois,
             RemoteSpawns = ForestRemoteSpawns,
             CampResources = CraftingDefs.ForestCampResources,
             RareResources = CraftingDefs.ForestRareResources,
         };
-        // Заготовки регионов для будущих пакетов: та же модель ростера (5 лагерей + тени) и точек интереса.
         var swamp = new NemesisRegionDef
         {
             Id = "swamp",
             NameRu = "Гнилые болота",
-            Description = "Топь с гатями и затопленными деревнями (следующий регион, вне M4).",
-            IsImplemented = false,
+            Description = "Топь с гатями, затопленными деревнями и часовней; 5 лагерей и затонувшая цитадель топяного полководца.",
+            IsImplemented = true,
+            UnlockLevel = RegionUnlock.Swamp,
             Camps = new[]
             {
                 new NemesisCampSlot { Id = "swamp_stilts", NameRu = "Деревня на сваях", X = -40f, Z = -30f },
@@ -280,13 +283,19 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 0, Name = "Омут", X = -20f, Z = -52f },
                 new NemesisPoiDef { Index = 1, Name = "Кочки", X = 26f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Затонувший сруб", X = -30f, Z = -8f },
+                new NemesisPoiDef { Index = 3, Name = "Затонувшая лодка", X = 56f, Z = -56f },
+                new NemesisPoiDef { Index = 4, Name = "Топяной колодец", X = -56f, Z = 62f },
             },
             RemoteSpawns = new[]
             {
-                new NemesisPoiDef { Index = 0, Name = "Гиблая топь", X = -62f, Z = -52f },
-                new NemesisPoiDef { Index = 1, Name = "Кривая ива", X = 60f, Z = -50f },
-                new NemesisPoiDef { Index = 2, Name = "Затонувшая гать", X = -62f, Z = 54f },
-                new NemesisPoiDef { Index = 3, Name = "Тихий плёс", X = 62f, Z = 52f },
+                new NemesisPoiDef { Index = 0, Name = "Гиблая топь", X = -68f, Z = -62f },
+                new NemesisPoiDef { Index = 1, Name = "Кривая ива", X = 68f, Z = -60f },
+                new NemesisPoiDef { Index = 2, Name = "Зыбкая заводь", X = -74f, Z = 2f },
+                new NemesisPoiDef { Index = 3, Name = "Затонувшая гать", X = -76f, Z = 18f },
+                new NemesisPoiDef { Index = 4, Name = "Тихий плёс", X = -70f, Z = 62f },
+                new NemesisPoiDef { Index = 5, Name = "Камышовая топь", X = 74f, Z = 62f },
+                new NemesisPoiDef { Index = 6, Name = "Гнилой коряжник", X = -6f, Z = 64f },
+                new NemesisPoiDef { Index = 7, Name = "Ольховый остров", X = 72f, Z = 12f },
             },
             CampResources = CraftingDefs.SwampCampResources,
             RareResources = CraftingDefs.SwampRareResources,
@@ -295,8 +304,9 @@ public static class NemesisDefs
         {
             Id = "highlands",
             NameRu = "Крутые нагорья",
-            Description = "Скалы, ветробойные сосны и горные форты (будущий регион, вне M4).",
-            IsImplemented = false,
+            Description = "Скалы, ветробойные сосны и горные форты на террасах; 5 лагерей и горная цитадель.",
+            IsImplemented = true,
+            UnlockLevel = RegionUnlock.Highlands,
             Camps = new[]
             {
                 new NemesisCampSlot { Id = "high_watch", NameRu = "Верхний дозор", X = -40f, Z = -30f },
@@ -310,13 +320,19 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 0, Name = "Орлиный утёс", X = -22f, Z = -50f },
                 new NemesisPoiDef { Index = 1, Name = "Каменная осыпь", X = 28f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Сухое русло", X = -30f, Z = -8f },
+                new NemesisPoiDef { Index = 3, Name = "Сосновая гряда", X = -60f, Z = -54f },
+                new NemesisPoiDef { Index = 4, Name = "Ледниковая чаша", X = 62f, Z = 62f },
             },
             RemoteSpawns = new[]
             {
-                new NemesisPoiDef { Index = 0, Name = "Северный ветробой", X = -62f, Z = -52f },
-                new NemesisPoiDef { Index = 1, Name = "Козья тропа", X = 60f, Z = -50f },
-                new NemesisPoiDef { Index = 2, Name = "Каменный хаос", X = -62f, Z = 54f },
-                new NemesisPoiDef { Index = 3, Name = "Орлиное гнездо", X = 62f, Z = 52f },
+                new NemesisPoiDef { Index = 0, Name = "Северный ветробой", X = -68f, Z = -62f },
+                new NemesisPoiDef { Index = 1, Name = "Козья тропа", X = 68f, Z = -60f },
+                new NemesisPoiDef { Index = 2, Name = "Каменный хаос", X = -74f, Z = 2f },
+                new NemesisPoiDef { Index = 3, Name = "Серпантин", X = -76f, Z = 18f },
+                new NemesisPoiDef { Index = 4, Name = "Осыпь", X = -70f, Z = 62f },
+                new NemesisPoiDef { Index = 5, Name = "Орлиное гнездо", X = 74f, Z = 62f },
+                new NemesisPoiDef { Index = 6, Name = "Ветреная седловина", X = -6f, Z = 64f },
+                new NemesisPoiDef { Index = 7, Name = "Снежный карниз", X = 72f, Z = 12f },
             },
             CampResources = CraftingDefs.HighlandsCampResources,
             RareResources = CraftingDefs.HighlandsRareResources,
@@ -325,8 +341,9 @@ public static class NemesisDefs
         {
             Id = "underground",
             NameRu = "Глубокие штольни",
-            Description = "Подземелья под корнями леса: рудники, крипты, подземные реки (будущий регион, вне M4).",
-            IsImplemented = false,
+            Description = "Подземелья под корнями леса: рудники, крипты, подземные реки; 5 лагерей и Древний зал верховного полководца.",
+            IsImplemented = true,
+            UnlockLevel = RegionUnlock.Underground,
             Camps = new[]
             {
                 new NemesisCampSlot { Id = "under_adit", NameRu = "Старая штольня", X = -40f, Z = -30f },
@@ -340,13 +357,19 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 0, Name = "Обвал", X = -22f, Z = -50f },
                 new NemesisPoiDef { Index = 1, Name = "Подземное озеро", X = 28f, Z = -6f },
                 new NemesisPoiDef { Index = 2, Name = "Забытый алтарь", X = -30f, Z = -8f },
+                new NemesisPoiDef { Index = 3, Name = "Затопленный штрек", X = -58f, Z = -54f },
+                new NemesisPoiDef { Index = 4, Name = "Кристальный грот", X = 58f, Z = 60f },
             },
             RemoteSpawns = new[]
             {
-                new NemesisPoiDef { Index = 0, Name = "Дальний штрек", X = -62f, Z = -52f },
-                new NemesisPoiDef { Index = 1, Name = "Затопленный ход", X = 60f, Z = -50f },
-                new NemesisPoiDef { Index = 2, Name = "Костяная галерея", X = -62f, Z = 54f },
-                new NemesisPoiDef { Index = 3, Name = "Бездонный колодец", X = 62f, Z = 52f },
+                new NemesisPoiDef { Index = 0, Name = "Дальний штрек", X = -68f, Z = -62f },
+                new NemesisPoiDef { Index = 1, Name = "Затопленный ход", X = 68f, Z = -60f },
+                new NemesisPoiDef { Index = 2, Name = "Костяная галерея", X = -74f, Z = 2f },
+                new NemesisPoiDef { Index = 3, Name = "Рудная жила", X = -76f, Z = 18f },
+                new NemesisPoiDef { Index = 4, Name = "Гулкий колодец", X = -70f, Z = 62f },
+                new NemesisPoiDef { Index = 5, Name = "Бездонный колодец", X = 74f, Z = 62f },
+                new NemesisPoiDef { Index = 6, Name = "Тёмный тупик", X = -6f, Z = 64f },
+                new NemesisPoiDef { Index = 7, Name = "Кристальная жила", X = 72f, Z = 12f },
             },
             CampResources = CraftingDefs.UndergroundCampResources,
             RareResources = CraftingDefs.UndergroundRareResources,
@@ -522,6 +545,8 @@ public sealed class CaptainState
     public int ExtraRetinue { get; set; }
     public int ScarLevel { get; set; }
     public bool Known { get; set; }
+    /// <summary>Полководец региона (надкапитан): не бежит, погибает от любого летального удара со 100% шансом.</summary>
+    public bool IsWarlord { get; set; }
     public int DeathDay { get; set; }
     public string DeathCause { get; set; } = "";
     public string KilledByAbility { get; set; } = "";
@@ -536,7 +561,7 @@ public sealed class CaptainState
     /// <summary>Отображаемое имя: эпитет заменяет фамилию после изменений («Гарен Пепельный»).</summary>
     public string Name => string.IsNullOrEmpty(Epithet) ? BaseName : $"{FirstName} «{Epithet}»";
     public string ArchetypeNameRu => NemesisDefs.Captain(Archetype).NameRu;
-    public string RankRu => Rank switch { 1 => "Младший", 2 => "Старший", _ => "Командор" };
+    public string RankRu => IsWarlord ? "Полководец" : Rank switch { 1 => "Младший", 2 => "Старший", _ => "Командор" };
 
     public bool HasTrait(TraitType t) => Traits.Contains(t);
     public bool HasAdaptation(AdaptationType a) => Adaptations.Contains(a);
@@ -548,6 +573,7 @@ public sealed class CaptainState
         get
         {
             if (Status == CaptainStatus.Dead) return "Погиб";
+            if (IsWarlord) return "Полководец региона";
             if (Status == CaptainStatus.Holder)
             {
                 string camp = NemesisDefs.CampName(CampId);
@@ -557,7 +583,7 @@ public sealed class CaptainState
         }
     }
 
-    public string CampShortRu => Status == CaptainStatus.Holder ? NemesisDefs.CampName(CampId) : "";
+    public string CampShortRu => IsWarlord ? "Цитадель" : (Status == CaptainStatus.Holder ? NemesisDefs.CampName(CampId) : "");
 }
 
 public sealed class NemesisEventState

@@ -79,7 +79,9 @@ public partial class Enemy
         EnemyArchetypeDef def = EnemyArchetypes.CaptainDef(state.Archetype);
         Setup(game, def, campId ?? "", home, seed);
         _captain = state;
-        _captainMaxHealth = Math.Round(arch.BaseHealth * CaptainRules.HealthMult(state));
+        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult * (state.IsWarlord ? 2.2 : 1.0);
+        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult * (state.IsWarlord ? 1.35 : 1.0);
+        _captainMaxHealth = Math.Round(arch.BaseHealth * CaptainRules.HealthMult(state) * RegionHealthMult);
         Health = _captainMaxHealth;
         Stamina = 100;
         _tacticCd1 = 1.2f + _rng.Randf() * 0.8f;
@@ -542,7 +544,7 @@ public partial class Enemy
     {
         double baseDmg = CaptainRules.DamageMult(_captain);
         if (_damageBuffTimer > 0f) baseDmg *= 1.2;
-        double dmg = (float)Def.Damage * baseDmg * mult;
+        double dmg = (float)Def.Damage * baseDmg * mult * RegionDamageMult;
         if (_windupTargetsFoe) dmg *= 1.1 * (1.0 + 0.25 * PressureBonus);
         return dmg;
     }
@@ -819,7 +821,7 @@ public partial class Enemy
     {
         if (!t.Valid) return;
         Vector3 pos = t.Pos;
-        var (cx, cz) = ForestLayout.ClampPlayable(pos.X, pos.Z, 1f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(pos.X, pos.Z, 1f);
         pos.X = cx;
         pos.Z = cz;
         pos.Y = t.Pos.Y;
@@ -980,8 +982,8 @@ public partial class Enemy
     /// <summary>Телепорт на землю (высота рельефа) в безопасную точку: не в воду, не за пределы леса.</summary>
     private void SafeTeleportGround(Vector3 target)
     {
-        var (cx, cz) = ForestLayout.ClampPlayable(target.X, target.Z, 1.6f);
-        if (Terrain.Height(cx, cz) < Terrain.WaterY + 0.25f)
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(target.X, target.Z, 1.6f);
+        if (RegionLayouts.Current.Height(cx, cz) < RegionLayouts.Current.WaterY + 0.25f)
         {
             // Пробуем сместиться к исходной точке, чтобы не приземлиться в воду.
             for (int k = 1; k <= 4; k++)
@@ -989,10 +991,10 @@ public partial class Enemy
                 float t = k / 5f;
                 float mx = Mathf.Lerp(cx, GlobalPosition.X, t);
                 float mz = Mathf.Lerp(cz, GlobalPosition.Z, t);
-                if (Terrain.Height(mx, mz) >= Terrain.WaterY + 0.25f) { cx = mx; cz = mz; break; }
+                if (RegionLayouts.Current.Height(mx, mz) >= RegionLayouts.Current.WaterY + 0.25f) { cx = mx; cz = mz; break; }
             }
         }
-        float y = Terrain.Height(cx, cz) + 0.08f;
+        float y = RegionLayouts.Current.Height(cx, cz) + 0.08f;
         // Внутри лагеря на земле под помостом оставляем высоту рельефа (помост — коллизия над головой не мешает).
         GlobalPosition = new Vector3(cx, y, cz);
         Velocity = Vector3.Zero;
@@ -1003,6 +1005,14 @@ public partial class Enemy
     private void CaptainOnLethal(string source, string ability)
     {
         if (_captain == null || _captainFightOver) return;
+        // Полководец региона: не бежит, не выживает после летального удара — погибает со 100% шансом.
+        if (_captain.IsWarlord)
+        {
+            if (_retreating) CaptainDie("добит при отступлении", ability);
+            else if (source == "devour") CaptainDie("съеден живьём", "devour");
+            else CaptainDie(KilledByPlayer ? (source == "melee" ? "убит в бою" : "убит способностью") : "пал в свалке", ability);
+            return;
+        }
         if (_retreating)
         {
             CaptainDie("добит при отступлении", ability);
@@ -1044,7 +1054,7 @@ public partial class Enemy
         PlayerController player = _game.Player;
         if (_camp != null)
         {
-            _retreatTarget = ForestLayout.CampLocalToWorld(_camp, new Vector3(0f, 0f, ForestLayout.PalisadeRadius + 4f));
+            _retreatTarget = RegionLayouts.Current.CampLocalToWorld(_camp, new Vector3(0f, 0f, ForestLayout.PalisadeRadius + 4f));
         }
         else
         {
@@ -1055,8 +1065,8 @@ public partial class Enemy
             if (away.LengthSquared() < 0.01f) away = new Vector3(0f, 0f, 1f);
             away = away.Normalized();
             Vector3 target = GlobalPosition + away * 38f;
-            var (cx, cz) = ForestLayout.ClampPlayable(target.X, target.Z, 1.5f);
-            if (Terrain.Height(cx, cz) < Terrain.WaterY + 0.2f) { cx = GlobalPosition.X; cz = GlobalPosition.Z; }
+            var (cx, cz) = RegionLayouts.Current.ClampPlayable(target.X, target.Z, 1.5f);
+            if (RegionLayouts.Current.Height(cx, cz) < RegionLayouts.Current.WaterY + 0.2f) { cx = GlobalPosition.X; cz = GlobalPosition.Z; }
             _retreatTarget = new Vector3(cx, 0f, cz);
         }
         _game.Hud.PushMessage($"{_captain.Name} отступает!", Palette.Hex("#ff8a5c"), 2.2f);

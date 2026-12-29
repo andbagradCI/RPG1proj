@@ -159,12 +159,28 @@ public static class ForestLayout
         },
     };
 
+    /// <summary>Цитадель полководца (отдельная от 5 лагерей крепость-заготовка под надкапитана).</summary>
+    public static readonly CampDef Citadel = new()
+    {
+        Id = "forest_citadel", Name = "Цитадель лесного воеводы", X = 64f, Z = -4f,
+        Spawns = Array.Empty<CampSpawn>(),
+    };
+
+    /// <summary>Вторичные квестовые точки леса: испытание, алтарь и тайник.</summary>
+    public static readonly SecondaryPointDef[] SecondaryPoints =
+    {
+        new() { Id = "forest_trial", Kind = SecondaryKind.Trial, NameRu = "Круг испытаний", DescriptionRu = "Древний круг камней: пробуждение лесных стражей.", X = -62f, Z = 10f },
+        new() { Id = "forest_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь духов леса", DescriptionRu = "Алтарь у восточной горы, дарующий постоянную стойкость (+1 Выносливость).", X = 62f, Z = 58f },
+        new() { Id = "forest_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник скитальца", DescriptionRu = "Заброшенный схрон у южной тропы.", X = -4f, Z = 60f },
+    };
+
     static ForestLayout()
     {
         foreach (CampDef camp in Camps)
         {
             camp.Yaw = MathF.Atan2(HubX - camp.X, HubZ - camp.Z);
         }
+        Citadel.Yaw = MathF.Atan2(HubX - Citadel.X, HubZ - Citadel.Z);
     }
 
     public static int TotalEnemies => Camps.Sum(c => c.Spawns.Length);

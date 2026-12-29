@@ -154,6 +154,11 @@ public sealed class Modifiers
     public bool SetRanger2, SetRanger4, SetRanger6;
     public bool SetMage2, SetMage4, SetMage6;
     public bool SetPriest2, SetPriest4, SetPriest6;
+    public double SetKnightScale = 1.0;
+    public double SetDuelistScale = 1.0;
+    public double SetRangerScale = 1.0;
+    public double SetMageScale = 1.0;
+    public double SetPriestScale = 1.0;
 }
 
 public sealed class DerivedStats

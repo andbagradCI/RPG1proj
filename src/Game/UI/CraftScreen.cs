@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -19,6 +19,8 @@ public partial class CraftScreen : Control
     private GameRoot _game;
     private EquipmentSlot _selectedSlot = EquipmentSlot.Weapon;
     private CaptainArchetype _selectedRare = CaptainArchetype.Knight;
+    private int _selectedTier;
+    private readonly Rect2[] _tierRects = new Rect2[CraftingDefs.RegionCount];
     private Vector2 _mouse;
     private string _resultText = "";
     private Color _resultColor = Palette.Hex("#c8b680");
@@ -44,6 +46,7 @@ public partial class CraftScreen : Control
     {
         Visible = true;
         _selectedSlot = EquipmentSlot.Weapon;
+        _selectedTier = CraftingDefs.TierOfRegion(_game != null ? _game.CurrentRegionId : "forest");
         _resultText = "";
         _mouse = Vector2.Zero;
         PickDefaultVariant();
@@ -70,13 +73,19 @@ public partial class CraftScreen : Control
         _resultText = "";
     }
 
+    public void DebugSelectTier(int tier)
+    {
+        _selectedTier = Mathf.Clamp(tier, 0, CraftingDefs.RegionCount - 1);
+        _resultText = "";
+    }
+
     private void PickDefaultVariant()
     {
-        // По умолчанию выбираем первый ещё не созданный вариант в слоте (чтобы кнопка «Сковать» была осмысленной).
+        // По умолчанию выбираем первый ещё не созданный вариант в слоте выбранного региона.
         for (int i = 0; i < CraftingDefs.RareCount; i++)
         {
             CaptainArchetype arch = (CaptainArchetype)i;
-            if (!_game.Equipment.Owns(_selectedSlot, arch))
+            if (!_game.Equipment.Owns(_selectedTier, _selectedSlot, arch))
             {
                 _selectedRare = arch;
                 return;
@@ -101,6 +110,22 @@ public partial class CraftScreen : Control
 
     private void HandleClick(Vector2 pos)
     {
+        for (int i = 0; i < _tierRects.Length; i++)
+        {
+            if (!_tierRects[i].HasPoint(pos)) continue;
+            string rid = CraftingDefs.RegionIdOfTier(i);
+            if (!_game.IsRegionUnlocked(rid))
+            {
+                ShowResult($"{NemesisDefs.Region(rid).NameRu}: нужен {RegionUnlock.RequiredLevel(rid)} уровень", Palette.Hex("#9aa6bb"));
+                return;
+            }
+            if (_selectedTier != i)
+            {
+                _selectedTier = i;
+                PickDefaultVariant();
+            }
+            return;
+        }
         foreach (var (rect, slot) in _slotRects)
         {
             if (rect.HasPoint(pos))
@@ -117,13 +142,14 @@ public partial class CraftScreen : Control
         {
             if (!rect.HasPoint(pos)) continue;
             _selectedRare = arch;
-            if (_game.Equipment.Owns(_selectedSlot, arch))
+            if (_game.Equipment.Owns(_selectedTier, _selectedSlot, arch))
             {
                 // Клик по созданной вещи: надеть или снять.
-                bool ok = _game.Equipment.IsEquipped(_selectedSlot, arch)
+                bool equipped = _game.Equipment.IsEquipped(_selectedTier, _selectedSlot, arch);
+                bool ok = equipped
                     ? _game.TryUnequipItem(_selectedSlot)
-                    : _game.TryEquipItem(_selectedSlot, arch);
-                if (ok) ShowResult(_game.Equipment.IsEquipped(_selectedSlot, arch) ? "Надето: " + ItemName(arch) : "Снято: " + ItemName(arch), Palette.Hex("#c8b680"));
+                    : _game.TryEquipItem(_selectedTier, _selectedSlot, arch);
+                if (ok) ShowResult((equipped ? "Снято: " : "Надето: ") + ItemName(arch), Palette.Hex("#c8b680"));
             }
             return;
         }
@@ -132,18 +158,18 @@ public partial class CraftScreen : Control
 
     private void TryCraft()
     {
-        if (_game.Equipment.Owns(_selectedSlot, _selectedRare))
+        if (_game.Equipment.Owns(_selectedTier, _selectedSlot, _selectedRare))
         {
             ShowResult("Такая вещь уже есть в гардеробе", Palette.Hex("#9aa6bb"));
             return;
         }
-        if (_game.TryCraftItem(_selectedSlot, _selectedRare))
+        if (_game.TryCraftItem(_selectedTier, _selectedSlot, _selectedRare))
         {
             ShowResult("Создано: " + ItemName(_selectedRare), RareColor(_selectedRare));
         }
         else
         {
-            CraftingRules.CanCraft(_game.Wallet, _game.Equipment, _game.CurrentRegion, _selectedSlot, _selectedRare, out string reason);
+            CraftingRules.CanCraft(_game.Wallet, _game.Equipment, Region, _selectedSlot, _selectedRare, out string reason);
             ShowResult(reason, Palette.Hex("#e07a6a"));
         }
     }
@@ -155,17 +181,25 @@ public partial class CraftScreen : Control
         _resultTimer = 4.5f;
     }
 
-    private NemesisRegionDef Region => _game != null ? _game.CurrentRegion : NemesisDefs.Region("forest");
+    private NemesisRegionDef Region => NemesisDefs.Region(CraftingDefs.RegionIdOfTier(_selectedTier));
 
     private RareResourceDef Rare(CaptainArchetype arch) => CraftingDefs.RareForArchetype(Region, arch);
 
-    private Color RareColor(CaptainArchetype arch)
+    private Color RareColor(CaptainArchetype arch) => RareColorOf(_selectedTier, arch);
+
+    private static Color RareColorOf(int tier, CaptainArchetype arch)
     {
-        RareResourceDef r = Rare(arch);
+        NemesisRegionDef reg = NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier));
+        RareResourceDef r = CraftingDefs.RareForArchetype(reg, arch);
         return Palette.Hex(r != null ? r.ColorHex : "#ffffff");
     }
 
     private string ItemName(CaptainArchetype arch) => CraftingDefs.ItemName(arch, _selectedSlot, Region);
+
+    private static string ItemNameOf(int tier, CaptainArchetype arch, EquipmentSlot slot)
+    {
+        return CraftingDefs.ItemName(arch, slot, NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier)));
+    }
 
     private static string RareShort(CaptainArchetype arch) => arch switch
     {
@@ -211,9 +245,28 @@ public partial class CraftScreen : Control
         // Заголовок.
         Txt(font, new Vector2(ListX, 46f), "КУЗНЯ", 25, Palette.Hex("#e9dfc8"));
         DrawLine(new Vector2(ListX, 58f), new Vector2(ListX + 110f, 58f), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
-        Txt(font, new Vector2(view.X - 50f - 260f, 44f), $"Гардероб: {eq.WardrobeCount} / {EquipmentSlots.Count * CraftingDefs.RareCount}", 12, Palette.Hex("#a7b0c2"), HorizontalAlignment.Right, 260f);
+        Txt(font, new Vector2(view.X - 50f - 260f, 44f), $"Гардероб: {eq.WardrobeCount} / {CraftingDefs.WardrobeMax}", 12, Palette.Hex("#a7b0c2"), HorizontalAlignment.Right, 260f);
 
-        // Ресурсы: обычные (по лагерям) и редкие.
+        // Вкладки регионов (гардероб и рецепты выбранного края).
+        for (int i = 0; i < CraftingDefs.RegionCount; i++)
+        {
+            string rid = CraftingDefs.RegionIdOfTier(i);
+            Rect2 tr = new(220f + i * 112f, 18f, 104f, 30f);
+            _tierRects[i] = tr;
+            bool unlocked = _game.IsRegionUnlocked(rid);
+            bool active = i == _selectedTier;
+            bool hov = tr.HasPoint(_mouse);
+            Color tabFill = active ? Palette.Hex("#3a2f1c") : (unlocked ? (hov ? Palette.Hex("#222b38") : Palette.Hex("#161c26")) : Palette.Hex("#12151b"));
+            Color border = active ? Palette.Hex("#e2be7a") : (unlocked ? Palette.Hex("#5b6b82") : Palette.Hex("#2c313b"));
+            Color tcol = active ? Palette.Hex("#fff3d6") : (unlocked ? Palette.Hex("#cfd6e2") : Palette.Hex("#566070"));
+            DrawRect(tr, tabFill);
+            DrawRect(tr, border, false, active ? 1.6f : 1f);
+            string lab = CraftingDefs.RegionNamesRu[i].ToUpperInvariant();
+            if (!unlocked) lab += $" · {RegionUnlock.RequiredLevel(rid)}";
+            Txt(font, new Vector2(tr.Position.X, tr.Position.Y + 20f), lab, unlocked ? 11 : 10, tcol, HorizontalAlignment.Center, tr.Size.X);
+        }
+
+        // Ресурсы: обычные (по лагерям) и редкие — выбранного региона.
         DrawResourcesStrip(font, region, wallet);
 
         // Список слотов слева.
@@ -230,11 +283,13 @@ public partial class CraftScreen : Control
             DrawRect(r, border, false, selected ? 1.6f : 1f);
             if (selected) DrawRect(new Rect2(r.Position.X, r.Position.Y, 3f, r.Size.Y), Palette.Hex("#ffd98a"));
             Txt(font, new Vector2(r.Position.X + 14f, r.Position.Y + 21f), EquipmentSlots.NameRu(slot), 14, selected ? Palette.Hex("#ffe6a8") : Palette.Hex("#dfe5ee"));
-            int arch = eq.Equipped[i];
-            if (arch >= 0 && arch < CraftingDefs.RareCount && eq.Owns(slot, (CaptainArchetype)arch))
+            int eqT = eq.EquippedTierOf(slot);
+            int arch = eq.EquippedArchOf(slot);
+            if (eqT >= 0 && arch >= 0 && arch < CraftingDefs.RareCount && eq.Owns(eqT, slot, (CaptainArchetype)arch))
             {
-                Color rc = RareColor((CaptainArchetype)arch);
-                Txt(font, new Vector2(r.Position.X + 14f, r.Position.Y + 40f), Fit(font, CraftingDefs.ItemName((CaptainArchetype)arch, slot, region), r.Size.X - 28f, 11), 11, rc.Lightened(0.15f));
+                Color rc = RareColorOf(eqT, (CaptainArchetype)arch);
+                string nm = ItemNameOf(eqT, (CaptainArchetype)arch, slot);
+                Txt(font, new Vector2(r.Position.X + 14f, r.Position.Y + 40f), Fit(font, nm, r.Size.X - 28f, 11), 11, rc.Lightened(0.15f));
             }
             else
             {
@@ -260,7 +315,7 @@ public partial class CraftScreen : Control
         Txt(font, new Vector2(cx, py + 32f), slotTitle, 18, Palette.Hex("#ffe6a8"));
         if (recipe != null)
         {
-            Txt(font, new Vector2(cx, py + 32f), "База: " + recipe.BaseBonusRu, 12, Palette.Hex("#9fd89a"), HorizontalAlignment.Right, cw);
+            Txt(font, new Vector2(cx, py + 32f), $"Тир {_selectedTier + 1} · {CraftingDefs.BaseBonusText(_selectedSlot, _selectedTier)}", 12, Palette.Hex("#9fd89a"), HorizontalAlignment.Right, cw);
             // Строка рецепта: материалы «есть/нужно».
             float ry = py + 60f;
             float rx = cx;
@@ -280,14 +335,15 @@ public partial class CraftScreen : Control
             Txt(font, new Vector2(cx, ry + 20f), "Редкий ресурс (1 шт.) задаёт свойство и цвет вещи.", 11, Palette.Hex("#6f7a8d"));
         }
 
-        // Текущая надетая вещь.
+        // Текущая надетая вещь (может быть из любого региона).
         float ty = py + 106f;
-        int eqArch = eq.Equipped[(int)_selectedSlot];
-        if (eqArch >= 0 && eqArch < CraftingDefs.RareCount && eq.Owns(_selectedSlot, (CaptainArchetype)eqArch))
+        int eqTierCur = eq.EquippedTierOf(_selectedSlot);
+        int eqArch = eq.EquippedArchOf(_selectedSlot);
+        if (eqTierCur >= 0 && eqArch >= 0 && eqArch < CraftingDefs.RareCount && eq.Owns(eqTierCur, _selectedSlot, (CaptainArchetype)eqArch))
         {
             CaptainArchetype ea = (CaptainArchetype)eqArch;
-            string line = $"Надето: {CraftingDefs.ItemName(ea, _selectedSlot, region)}  —  {BaseBonusText(_selectedSlot)}; {EffectText(ea)}";
-            Txt(font, new Vector2(cx, ty), Fit(font, line, cw, 12), 12, RareColor(ea).Lightened(0.2f));
+            string line = $"Надето: {ItemNameOf(eqTierCur, ea, _selectedSlot)}  —  {CraftingDefs.BaseBonusText(_selectedSlot, eqTierCur)}; {CraftingDefs.EffectText(_selectedSlot, ea, eqTierCur)}";
+            Txt(font, new Vector2(cx, ty), Fit(font, line, cw, 12), 12, RareColorOf(eqTierCur, ea).Lightened(0.2f));
         }
         else
         {
@@ -305,8 +361,8 @@ public partial class CraftScreen : Control
             if (rare == null) continue;
             Rect2 r = new(px + 14f, vy + i * VariantRowH, pw - 28f, VariantRowH - 6f);
             _variantRects.Add((r, arch));
-            bool owned = eq.Owns(_selectedSlot, arch);
-            bool equipped = eq.IsEquipped(_selectedSlot, arch);
+            bool owned = eq.Owns(_selectedTier, _selectedSlot, arch);
+            bool equipped = eq.IsEquipped(_selectedTier, _selectedSlot, arch);
             bool selected = arch == _selectedRare;
             bool hovered = r.HasPoint(_mouse);
             Color rc = Palette.Hex(rare.ColorHex);
@@ -318,7 +374,7 @@ public partial class CraftScreen : Control
             DrawArc(new Vector2(r.Position.X + 20f, r.Position.Y + 25f), 7f, 0f, Mathf.Tau, 16, new Color(0, 0, 0, 0.55f), 1.2f, true);
             string name = CraftingDefs.ItemName(arch, _selectedSlot, region);
             Txt(font, new Vector2(r.Position.X + 38f, r.Position.Y + 22f), name, 15, rc.Lightened(0.18f));
-            string eff = EffectText(arch);
+            string eff = CraftingDefs.EffectText(_selectedSlot, arch, _selectedTier);
             Txt(font, new Vector2(r.Position.X + 38f, r.Position.Y + 40f), Fit(font, $"Эффект: {eff}", r.Size.X - 220f, 11), 11, Palette.Hex("#b8c2d2"));
             string status;
             Color statusCol;
@@ -343,7 +399,7 @@ public partial class CraftScreen : Control
 
         // Нижняя строка: статус/результат и кнопка «Сковать».
         float bottomY = py + ph - 58f;
-        bool selectedOwned = eq.Owns(_selectedSlot, _selectedRare);
+        bool selectedOwned = eq.Owns(_selectedTier, _selectedSlot, _selectedRare);
         bool canCraft = !selectedOwned && CraftingRules.CanCraft(wallet, eq, region, _selectedSlot, _selectedRare, out _);
         string statusLine;
         Color statusLineColor;
@@ -354,7 +410,7 @@ public partial class CraftScreen : Control
         }
         else if (selectedOwned)
         {
-            statusLine = eq.IsEquipped(_selectedSlot, _selectedRare) ? "Нажмите на строку, чтобы снять вещь." : "Нажмите на строку, чтобы надеть вещь.";
+            statusLine = eq.IsEquipped(_selectedTier, _selectedSlot, _selectedRare) ? "Нажмите на строку, чтобы снять вещь." : "Нажмите на строку, чтобы надеть вещь.";
             statusLineColor = Palette.Hex("#9aa6bb");
         }
         else if (!canCraft)
@@ -381,18 +437,6 @@ public partial class CraftScreen : Control
         Txt(font, new Vector2(_craftRect.Position.X + 12f, _craftRect.Position.Y + 27f), Fit(font, btnText, _craftRect.Size.X - 24f, 14), 14, craftText, HorizontalAlignment.Center, _craftRect.Size.X - 24f);
 
         Txt(font, new Vector2(ListX, view.Y - 16f), "K / Esc — закрыть   ·   клик по строке — выбрать, надеть или снять", 11, Palette.Hex("#6f7a8d"));
-    }
-
-    private string BaseBonusText(EquipmentSlot slot)
-    {
-        RecipeDef r = CraftingDefs.Recipe(slot);
-        return r != null ? r.BaseBonusRu : "";
-    }
-
-    private string EffectText(CaptainArchetype arch)
-    {
-        EquipmentEffect eff = CraftingDefs.Effect(_selectedSlot, arch);
-        return eff != null ? eff.TextRu : "";
     }
 
     /// <summary>Блок сетовых бонусов: прогресс по архетипам и пороги 2/4/6 выбранного архетипа.</summary>

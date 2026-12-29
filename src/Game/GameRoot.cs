@@ -29,7 +29,6 @@ public partial class GameRoot : Node
     public PlayerProgress Progress { get; private set; } = new();
     public PassiveTreeState Tree { get; private set; } = new();
     public TreeBuild Build { get; private set; }
-    public NemesisWorld Nemesis { get; private set; }
     public List<Enemy> Enemies { get; private set; } = new();
     /// <summary>Ресурсы лагерей и редкие ресурсы капитанов.</summary>
     public ResourceWallet Wallet { get; private set; } = new();
@@ -54,8 +53,29 @@ public partial class GameRoot : Node
     public bool IsJournalOpen => JournalScreen != null && JournalScreen.Visible;
     public bool IsCraftOpen => CraftScreen != null && CraftScreen.Visible;
     public bool IsMapOpen => MapScreen != null && MapScreen.Visible;
+    /// <summary>Активный регион (выбирается в пещере; у каждого региона свой замороженный Nemesis-мир).</summary>
+    public string CurrentRegionId => _regionId;
+    public NemesisWorld Nemesis => _regions.TryGetValue(_regionId, out RegionRuntime rt) ? rt.World : null;
+    public RegionLayoutBase Layout => RegionLayouts.Current;
+    private sealed class RegionRuntime
+    {
+        public string RegionId = "forest";
+        public NemesisWorld World;
+        public readonly HashSet<int> DeadSpawnKeys = new();
+        public readonly HashSet<int> TalkedCaptains = new();
+        public int SpawnDay;
+        public bool Visited;
+        public bool CommanderDefeated;
+        public bool TrialDone;
+        public bool AltarDone;
+        public bool CacheDone;
+    }
+    private string _regionId = "forest";
+    private readonly Dictionary<string, RegionRuntime> _regions = new();
+    private readonly List<Enemy> _trialEnemies = new();
+
     /// <summary>Определения текущего региона (ресурсы, рецепты, редкие материалы).</summary>
-    public NemesisRegionDef CurrentRegion => NemesisDefs.Region(Nemesis != null ? Nemesis.RegionId : "forest");
+    public NemesisRegionDef CurrentRegion => NemesisDefs.Region(_regionId);
     public bool IsDialogueOpen => _dialogueScene != null;
     public DialogueScene ActiveDialogue => _dialogueScene;
     public int DialogueHover { get; set; } = -1;
@@ -72,6 +92,10 @@ public partial class GameRoot : Node
     private bool _craftSmokeDone;
     private bool _craftSmokeOk = true;
     private string _craftSmokeFail = "";
+    private bool _smokeRegions;
+    private bool _regionsSmokeDone;
+    private bool _regionsSmokeOk = true;
+    private string _regionsSmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -79,13 +103,10 @@ public partial class GameRoot : Node
     private int _smokeExpectedAlive;
     private CanvasLayer _uiLayer;
     private CaveScene _caveScene;
-    private ForestWorld _forestWorld;
+    private Node3D _regionWorld;
     private bool _prevEsc, _prevF, _prevM, _prevK;
     private float _deathTimer = -1f;
     private int _nextEnemySeed = 1;
-    private readonly HashSet<int> _deadSpawnKeys = new();
-    private readonly HashSet<int> _talkedCaptains = new();
-    private int _spawnDay;
 
     // Диалог.
     private DialogueScene _dialogueScene;
@@ -105,8 +126,9 @@ public partial class GameRoot : Node
             if (a == "--smoke-forest") _smokeForest = true;
             if (a == "--smoke-nemesis") _smokeNemesis = true;
             if (a == "--smoke-craft") _smokeCraft = true;
+            if (a == "--smoke-regions") _smokeRegions = true;
         }
-        if (_smokeForest || _smokeNemesis || _smokeCraft) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -135,9 +157,10 @@ public partial class GameRoot : Node
         CraftScreen.Setup(this);
         _uiLayer.AddChild(CraftScreen);
 
-        Nemesis = NemesisWorld.CreateNew(FixedSeed);
+        InitializeRegions(FixedSeed);
         RecomputeBuild();
-        if (!ScreenshotMode) LoadProgress();
+        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions;
+        if (!ScreenshotMode && !isSmoke) LoadProgress();
         RecomputeBuild();
         EnterCave("", true);
 
@@ -150,7 +173,7 @@ public partial class GameRoot : Node
         }
         if (_smokeForest)
         {
-            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            InitializeRegions(FixedSeed);
             GameRoot.ScreenshotInvulnerable = true;
             EnterForest();
             _smokeExpectedAlive = Enemies.Count;
@@ -167,6 +190,10 @@ public partial class GameRoot : Node
         if (_smokeCraft)
         {
             CallDeferred(nameof(RunCraftSmoke));
+        }
+        if (_smokeRegions)
+        {
+            CallDeferred(nameof(RunRegionsSmoke));
         }
     }
 
@@ -228,20 +255,19 @@ public partial class GameRoot : Node
             // 2d. Диалоги и регионы.
             DialogueScene scene = NemesisDialogue.FirstMeeting(victim, rematch: true, atCamp: false);
             Check(scene.Lines.Count >= 5 && scene.Options.Count == 3, "dialogue scene");
-            Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented == false, "region framework");
+            Check(NemesisDefs.Regions.Length >= 4 && NemesisDefs.Region("swamp").IsImplemented && NemesisDefs.Region("highlands").IsImplemented
+                && NemesisDefs.Region("underground").IsImplemented, "region framework");
+            Check(RegionUnlock.RequiredLevel("swamp") == 20 && RegionUnlock.RequiredLevel("highlands") == 30 && RegionUnlock.RequiredLevel("underground") == 40, "region unlock levels");
 
             // 3. Живой прогон в одном лесу: мир доводится до дня с активной битвой события (распря/схватка/вызов),
             //    затем один EnterForest: спящие участники, убийство Пожиранием, побег, активная битва по приближении.
-            Nemesis = NemesisWorld.CreateNew(FixedSeed);
+            InitializeRegions(FixedSeed);
             for (int guard = 0; guard < 16 && !Nemesis.GetActiveEvents().Any(e => Nemesis.IsBattleEvent(e.Type) && e.Participants.Count >= 2); guard++)
             {
                 Nemesis.AdvanceDay();
             }
             NemesisEventState battle = Nemesis.GetActiveEvents().FirstOrDefault(e => Nemesis.IsBattleEvent(e.Type) && e.Participants.Count >= 2);
             Check(battle != null, "battle event exists in showcase day");
-            _deadSpawnKeys.Clear();
-            _talkedCaptains.Clear();
-            _spawnDay = 0;
             ScreenshotInvulnerable = true;
             EnterForest();
             List<Enemy> captains = Enemies.Where(e => e != null && e.IsCaptain).ToList();
@@ -262,7 +288,7 @@ public partial class GameRoot : Node
             Check(battle != null && !_activeBattles.Contains(battle.Id), "battle not active while player far");
 
             // 3b. Убийство держателя Пожиранием (не участника битвы).
-            Enemy capEnemy = captains.FirstOrDefault(e => e.IsAlive && e.Captain.IsHolder && !InBattle(e, battle));
+            Enemy capEnemy = captains.FirstOrDefault(e => e.IsAlive && !e.IsWarlord && e.Captain.IsHolder && !InBattle(e, battle));
             Check(capEnemy != null, "free holder enemy exists");
             if (capEnemy != null)
             {
@@ -281,7 +307,7 @@ public partial class GameRoot : Node
             }
 
             // 3c. Побег капитана: летальный удар → отступление → побег → изменения → сцена прощания.
-            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder && !InBattle(e, battle));
+            Enemy fleeEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && !e.IsWarlord && e.Captain.IsHolder && !InBattle(e, battle));
             Check(fleeEnemy != null, "second free holder for flee test");
             if (fleeEnemy != null)
             {
@@ -505,12 +531,9 @@ public partial class GameRoot : Node
             Wallet.Clear();
             Equipment.Clear();
             RecomputeBuild();
-            Nemesis = NemesisWorld.CreateNew(FixedSeed);
-            _deadSpawnKeys.Clear();
-            _talkedCaptains.Clear();
-            _spawnDay = 0;
+            InitializeRegions(FixedSeed);
             EnterForest();
-            Enemy holderEnemy = Enemies.FirstOrDefault(e => e != null && e.IsCaptain && e.Captain.IsHolder && !e.Dormant);
+            Enemy holderEnemy = Enemies.FirstOrDefault(e => e != null && e.IsCaptain && !e.IsWarlord && e.Captain.IsHolder && !e.Dormant);
             Check(holderEnemy != null, "holder spawned");
             if (holderEnemy != null)
             {
@@ -527,7 +550,7 @@ public partial class GameRoot : Node
                 Check(campRes != null && Wallet.Get(campRes.Id) == 3, "rank-1 holder gives 3 camp resource");
                 Check(RareDropName(rare), "rare resource has name");
             }
-            Enemy rivalEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && e.Captain.IsHolder && !e.Dormant);
+            Enemy rivalEnemy = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsCaptain && !e.IsWarlord && e.Captain.IsHolder && !e.Dormant);
             Check(rivalEnemy != null, "second holder spawned");
             if (rivalEnemy != null)
             {
@@ -552,6 +575,126 @@ public partial class GameRoot : Node
 
     private static bool RareDropName(RareResourceDef rare) => rare != null && !string.IsNullOrEmpty(rare.NameRu);
 
+    // ===== Smoke-прогон регионов, полководцев и вторичных точек =====
+
+    private void RunRegionsSmoke()
+    {
+        bool ok = true;
+        string fail = "";
+        void Check(bool cond, string what)
+        {
+            if (!cond) { ok = false; fail += what + "; "; }
+        }
+        try
+        {
+            Progress.Restore(1, 0);
+            Wallet.Clear();
+            Equipment.Clear();
+            InitializeRegions(FixedSeed);
+            Check(NemesisDefs.Regions.Length == 4, "4 regions");
+            Check(RegionLayouts.All.Length == 4, "4 layouts");
+            Check(!IsRegionUnlocked("swamp") && !IsRegionUnlocked("highlands") && !IsRegionUnlocked("underground"), "locked at level 1");
+            Check(!TravelFromCave("swamp"), "cannot travel to locked swamp");
+            Check(CurrentRegionId == "forest", "stays in forest when locked");
+
+            Progress.Restore(20, Progression.TotalXpForLevel(20));
+            Check(IsRegionUnlocked("swamp") && !IsRegionUnlocked("highlands"), "swamp unlocked at 20, highlands locked");
+            Progress.Restore(30, Progression.TotalXpForLevel(30));
+            Check(IsRegionUnlocked("highlands") && !IsRegionUnlocked("underground"), "highlands unlocked at 30");
+            Progress.Restore(50, Progression.TotalXpForLevel(50));
+            Check(IsRegionUnlocked("underground"), "underground unlocked at 50");
+            Check(Progress.Level == 50 && Progress.TotalPoints == 49, "level 50 gives 49 points");
+
+            // Время: у каждого региона свой день; переход = отдых в целевом регионе; старый регион заморожен.
+            int forestDay0 = _regions["forest"].World.Day;
+            Check(_regions["swamp"].World.Day == 1 && _regions["highlands"].World.Day == 1 && _regions["underground"].World.Day == 1, "fresh regions day 1");
+            Check(TravelFromCave("swamp"), "travel to swamp");
+            Check(CurrentRegionId == "swamp" && RegionLayouts.Current.RegionId == "swamp", "current region swamp");
+            Check(_regions["swamp"].World.Day == 2, "travel rests destination (day 2)");
+            Check(_regions["forest"].World.Day == forestDay0, "left region frozen (forest unchanged)");
+            Check(_regions["highlands"].World.Day == 1, "untouched region frozen");
+            Check(TravelFromCave("highlands"), "travel to highlands");
+            Check(_regions["highlands"].World.Day == 2 && _regions["swamp"].World.Day == 2, "only destination advances");
+            Check(TravelFromCave("underground"), "travel to underground");
+            Check(_regions["underground"].World.Day == 2 && _regions["highlands"].World.Day == 2, "only destination advances 2");
+
+            // Вход в регион: враги, цитадель, полководец, масштаб врагов.
+            Check(TravelFromCave("highlands"), "back to highlands");
+            int highDay = _regions["highlands"].World.Day;
+            EnterRegion("highlands");
+            Check(Screen == GameScreen.Forest && Player != null, "entered highlands world");
+            Check(RegionLayouts.Current.RegionId == "highlands", "current layout highlands");
+            Enemy warlord = Enemies.FirstOrDefault(e => e != null && e.IsWarlord);
+            Check(warlord != null && warlord.Captain != null && warlord.Captain.IsWarlord, "warlord spawned in citadel");
+            Check(Enemies.Count(e => e != null && e.IsCaptain && e.IsWarlord) == 1, "single warlord");
+            Check(Enemies.Count(e => e != null && !e.IsCaptain && e.SpawnKey >= 0 && e.SpawnKey < 100) == 21, "21 camp enemies spawned");
+            Check(Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey == 100) && Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey == 101), "citadel guards spawned");
+            Enemy reg = Enemies.FirstOrDefault(e => e != null && !e.IsCaptain && e.SpawnKey >= 0 && e.SpawnKey < 100);
+            Check(reg != null && Math.Abs(reg.MaxHealth - reg.Def.MaxHealth * CraftingDefs.EnemyHealthMult(2)) < 0.01, "highlands enemy HP scaled (T3 x1.75)");
+            Check(reg != null && Math.Abs(reg.RegionDamageMult - CraftingDefs.EnemyDamageMult(2)) < 0.001, "highlands enemy damage scaled (T3 x1.5)");
+
+            // Полководец: не бежит и погибает со 100% шансом; награда и флаг.
+            if (warlord != null)
+            {
+                int xpBefore = Progress.Xp;
+                int walletBefore = Wallet.Counts.Values.Sum();
+                warlord.DebugSetHealth(1);
+                warlord.ReceiveUnblockableDamage(999999, 0f, false, "melee");
+                Check(!IsInstanceValid(warlord) || !warlord.IsAlive, "warlord died");
+                Check(!warlord.IsRetreating, "warlord never retreats");
+                Check(CurrentRuntime.CommanderDefeated, "commander defeated flag set");
+                Check(DefeatedCommanderCount == 1, "one commander defeated");
+                Check(Progress.Xp > xpBefore, "warlord grants xp");
+                Check(Wallet.Counts.Values.Sum() > walletBefore, "warlord grants rare resources");
+            }
+
+            // Вторичные точки: испытание, алтарь (+1 к стату навсегда), тайник (+ресурсы).
+            RegionRuntime rt = CurrentRuntime;
+            SecondaryPointDef trial = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == SecondaryKind.Trial);
+            SecondaryPointDef altar = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == SecondaryKind.Altar);
+            SecondaryPointDef cache = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == SecondaryKind.Cache);
+            int strBefore = Build.Stats[StatType.Strength];
+            RareResourceDef highRare = CurrentRegion.RareResources[(int)WarlordDefs.ForRegion("highlands").Archetype];
+            int trialRareBefore = highRare != null ? Wallet.Get(highRare.Id) : 0;
+            InteractSecondaryPoint(trial);
+            Check(_trialEnemies.Count == 3, "trial spawns 3 enemies");
+            foreach (Enemy te in _trialEnemies.ToList()) te.ReceiveUnblockableDamage(999999, 0f, false, "melee");
+            Check(rt.TrialDone, "trial done after clearing");
+            Check(highRare != null && Wallet.Get(highRare.Id) >= trialRareBefore + 2, "trial rare reward");
+            InteractSecondaryPoint(altar);
+            Check(rt.AltarDone, "altar done");
+            Check(Build.Stats[StatType.Strength] == strBefore + 1, "altar grants permanent +1 Strength in highlands");
+            int walletBeforeCache = Wallet.Counts.Values.Sum();
+            InteractSecondaryPoint(cache);
+            Check(rt.CacheDone && Wallet.Counts.Values.Sum() >= walletBeforeCache + 8, "cache gives resources");
+            int afterCache = Wallet.Counts.Values.Sum();
+            InteractSecondaryPoint(cache);
+            Check(Wallet.Counts.Values.Sum() == afterCache, "cache is one-time");
+
+            // Возврат в лес: день леса сдвигается только при переходе, хайлендс заморожен.
+            EnterCave("smoke");
+            Check(TravelFromCave("forest"), "back to forest");
+            Check(_regions["forest"].World.Day == forestDay0 + 1, "return travel rests forest");
+            Check(_regions["highlands"].World.Day == highDay, "left highlands frozen");
+            EnterRegion("forest");
+            Check(Screen == GameScreen.Forest && RegionLayouts.Current.RegionId == "forest", "entered forest");
+            Check(Enemies.Any(e => e != null && e.IsWarlord), "forest citadel warlord exists");
+            Check(Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey >= 100 && e.SpawnKey < 110), "forest citadel guards exist");
+            GD.Print($"[smoke] regions: days forest={_regions["forest"].World.Day} swamp={_regions["swamp"].World.Day} highlands={_regions["highlands"].World.Day} underground={_regions["underground"].World.Day}, commanders={DefeatedCommanderCount}/4");
+            CloseDialogue();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        catch (Exception ex)
+        {
+            ok = false;
+            fail += "exception: " + ex.Message + " @ " + ex.StackTrace?.Split('\n').FirstOrDefault();
+        }
+        _regionsSmokeOk = ok;
+        _regionsSmokeFail = fail;
+        _regionsSmokeDone = true;
+    }
+
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
@@ -572,6 +715,16 @@ public partial class GameRoot : Node
                 _craftSmokeDone = false;
                 GD.Print($"[smoke] craft ok={_craftSmokeOk}{(_craftSmokeOk ? "" : " fail=" + _craftSmokeFail)}");
                 GetTree().Quit(_craftSmokeOk ? 0 : 1);
+            }
+            return;
+        }
+        if (_smokeRegions)
+        {
+            if (_regionsSmokeDone)
+            {
+                _regionsSmokeDone = false;
+                GD.Print($"[smoke] regions ok={_regionsSmokeOk}{(_regionsSmokeOk ? "" : " fail=" + _regionsSmokeFail)}");
+                GetTree().Quit(_regionsSmokeOk ? 0 : 1);
             }
             return;
         }
@@ -651,10 +804,10 @@ public partial class GameRoot : Node
             _deathTimer -= (float)delta;
             if (_deathTimer < 0f)
             {
-                // Авто-отдых после гибели тролля: день сменяется, лес меняется.
+                // Авто-отдых после гибели тролля: день сменяется в текущем регионе, враги возрождаются.
                 NemesisWorld world = Nemesis;
                 DayReport report = world.AdvanceDay();
-                ResetForestAfterRest();
+                ResetCurrentRegionAfterRest();
                 string note = _pendingDeathNote.Length > 0 ? _pendingDeathNote : "Тролль отступил в пещеру.";
                 _pendingDeathNote = "";
                 EnterCave(note);
@@ -677,10 +830,17 @@ public partial class GameRoot : Node
             }
             if (fPressed && Player.State != PlayerState.Dead)
             {
-                float d = new Vector2(Player.GlobalPosition.X - ForestLayout.ExitX, Player.GlobalPosition.Z - ForestLayout.ExitZ).Length();
-                if (d <= ForestLayout.ExitInteractRadius + 1.5f)
+                RegionLayoutBase layout = RegionLayouts.Current;
+                float d = new Vector2(Player.GlobalPosition.X - layout.ExitX, Player.GlobalPosition.Z - layout.ExitZ).Length();
+                if (d <= layout.ExitInteractRadius + 1.5f)
                 {
-                    RetreatFromForest("Вы вернулись в логово.");
+                    RetreatFromForest($"Вы вернулись в логово из «{layout.NameRu}».");
+                    return;
+                }
+                SecondaryPointDef near = FindNearbySecondaryPoint();
+                if (near != null)
+                {
+                    InteractSecondaryPoint(near);
                     return;
                 }
             }
@@ -709,25 +869,114 @@ public partial class GameRoot : Node
     private string _pendingDeathNote = "";
     private bool _prevN;
 
-    // ===== Nemesis: отдых, новая игра, лес =====
+    // ===== Nemesis: регионы, отдых, новая игра =====
 
-    /// <summary>Отдых в пещере: день сменяется, капитаны действуют, обычные враги леса возрождаются.</summary>
+    private RegionRuntime CurrentRuntime => _regions[_regionId];
+
+    private static int SeedForRegion(int baseSeed, int tier) => baseSeed + tier * 1009;
+
+    /// <summary>Создаёт независимые Nemesis-миры всех четырёх регионов (у каждого свой день и события).</summary>
+    public void InitializeRegions(int baseSeed)
+    {
+        _regions.Clear();
+        for (int i = 0; i < NemesisDefs.Regions.Length; i++)
+        {
+            NemesisRegionDef def = NemesisDefs.Regions[i];
+            var rt = new RegionRuntime
+            {
+                RegionId = def.Id,
+                World = NemesisWorld.CreateNew(SeedForRegion(baseSeed, i), def.Id),
+                SpawnDay = 0,
+            };
+            _regions[def.Id] = rt;
+        }
+        _regionId = "forest";
+        _regions["forest"].Visited = true;
+        RegionLayouts.SetRegion(_regionId);
+        _trialEnemies.Clear();
+    }
+
+    public bool IsRegionUnlocked(string regionId) => Progress.Level >= RegionUnlock.RequiredLevel(regionId);
+
+    public int DefeatedCommanderCount
+    {
+        get
+        {
+            int n = 0;
+            foreach (RegionRuntime rt in _regions.Values) if (rt.CommanderDefeated) n++;
+            return n;
+        }
+    }
+
+    /// <summary>Переход в другой регион из пещеры: время старого региона замораживается, в новом начинается отдых (новый день).</summary>
+    public bool TravelFromCave(string regionId)
+    {
+        if (!_regions.ContainsKey(regionId)) return false;
+        NemesisRegionDef def = NemesisDefs.Region(regionId);
+        int need = RegionUnlock.RequiredLevel(regionId);
+        if (Progress.Level < need)
+        {
+            CaveMenu.Note = $"«{def.NameRu}» откроется на {need} уровне (сейчас {Progress.Level}).";
+            CaveMenu.QueueRedraw();
+            return false;
+        }
+        if (regionId == _regionId)
+        {
+            return true;
+        }
+        _regionId = regionId;
+        RegionLayouts.SetRegion(regionId);
+        RegionRuntime rt = _regions[regionId];
+        rt.Visited = true;
+        DayReport report = rt.World.AdvanceDay();
+        ResetCurrentRegionAfterRest();
+        RecomputeBuild();
+        CaveMenu.Note = $"Переход: «{def.NameRu}». День {rt.World.Day} — тролль отдохнул у костра.";
+        Hud.PushMessage($"Новый край: {def.NameRu}. День {rt.World.Day}.", Palette.Hex("#ffd98a"), 2.6f);
+        SaveProgress();
+        CaveMenu.QueueRedraw();
+        return true;
+    }
+
+    private void ResetCurrentRegionAfterRest()
+    {
+        RegionRuntime rt = CurrentRuntime;
+        rt.DeadSpawnKeys.Clear();
+        rt.TalkedCaptains.Clear();
+        rt.SpawnDay = Nemesis.Day;
+    }
+
+    /// <summary>Начисление опыта с уведомлениями об уровнях и открытии новых регионов по уровню.</summary>
+    private int GrantXp(int xp)
+    {
+        int oldLevel = Progress.Level;
+        int gained = Progress.AddXp(xp);
+        if (gained > 0)
+        {
+            Tree.SetTotalPoints(Progress.TotalPoints);
+            Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
+            if (Player != null) Player.AddFocus(10 * gained);
+            foreach (NemesisRegionDef def in NemesisDefs.Regions)
+            {
+                if (oldLevel < def.UnlockLevel && Progress.Level >= def.UnlockLevel)
+                {
+                    Hud.PushMessage($"Открыт новый край: {def.NameRu}! Переход — в пещере.", Palette.Hex("#8fd88f"), 4.0f);
+                }
+            }
+        }
+        return gained;
+    }
+
+    /// <summary>Отдых в пещере: день сменяется в текущем регионе, капитаны действуют, враги возрождаются.</summary>
     public DayReport RestInCave()
     {
         DayReport report = Nemesis.AdvanceDay();
-        ResetForestAfterRest();
-        CaveMenu.Note = $"День {Nemesis.Day}. Тролль отдохнул у костра.";
+        ResetCurrentRegionAfterRest();
+        CaveMenu.Note = $"День {Nemesis.Day}. Тролль отдохнул у костра ({CurrentRegion.NameRu}).";
         SaveProgress();
         CaveMenu.QueueRedraw();
         Hud.PushMessage($"Наступил день {Nemesis.Day}", Palette.Hex("#c8b680"), 1.2f);
         return report;
-    }
-
-    private void ResetForestAfterRest()
-    {
-        _deadSpawnKeys.Clear();
-        _talkedCaptains.Clear();
-        _spawnDay = Nemesis.Day;
     }
 
     public void StartNewGame()
@@ -736,8 +985,7 @@ public partial class GameRoot : Node
         Tree.Respec();
         Wallet.Clear();
         Equipment.Clear();
-        Nemesis = NemesisWorld.CreateNew(NextSeed());
-        ResetForestAfterRest();
+        InitializeRegions(NextSeed());
         RecomputeBuild();
         SaveProgress();
         EnterCave("Новая игра. Лес людей снова ждёт своего хозяина.");
@@ -755,7 +1003,7 @@ public partial class GameRoot : Node
         if (Player == null) return ids;
         foreach (Enemy e in Enemies)
         {
-            if (e == null || !e.IsAlive || !e.IsCaptain) continue;
+            if (e == null || !e.IsAlive || !e.IsCaptain || e.IsWarlord) continue;
             if (e.GlobalPosition.DistanceTo(Player.GlobalPosition) <= radius) ids.Add(e.Captain.Id);
         }
         return ids;
@@ -882,16 +1130,17 @@ public partial class GameRoot : Node
     {
         if (ScreenshotMode || Player == null || Player.State == PlayerState.Dead) return;
         if (IsMapOpen || IsDialogueOpen) return;
+        RegionRuntime rt = CurrentRuntime;
         foreach (Enemy e in Enemies)
         {
-            if (e == null || !e.IsAlive || !e.IsCaptain || e.IsRetreating) continue;
+            if (e == null || !e.IsAlive || !e.IsCaptain || e.IsRetreating || e.IsWarlord) continue;
             CaptainState cap = e.Captain;
-            if (_talkedCaptains.Contains(cap.Id)) continue;
+            if (rt.TalkedCaptains.Contains(cap.Id)) continue;
             Vector3 d = e.GlobalPosition - Player.GlobalPosition;
             float dy = Mathf.Abs(d.Y);
             d.Y = 0;
             if (d.Length() > 8.5f || dy > 3.0f) continue;
-            _talkedCaptains.Add(cap.Id);
+            rt.TalkedCaptains.Add(cap.Id);
             bool rematch = cap.Known && (cap.HasMemory("defeated_by_player") || cap.DefeatsSurvived > 0 || cap.HasMemory("troll_retreated") || cap.HasMemory("troll_left") || cap.DefeatsSurvived > 0);
             DialogueScene scene = NemesisDialogue.FirstMeeting(cap, rematch, atCamp: cap.IsHolder);
             OpenDialogue(scene, e);
@@ -912,23 +1161,73 @@ public partial class GameRoot : Node
     {
         Tree.SetTotalPoints(Progress.TotalPoints);
         TreeBuild treeBuild = PassiveTreeRules.Build(Tree);
-        Build = CraftingRules.ApplyToBuild(treeBuild, Equipment, CurrentRegion);
+        TreeBuild equipped = CraftingRules.ApplyToBuild(treeBuild, Equipment, CurrentRegion);
+        int extraEnd = 0, extraStr = 0, extraInt = 0, extraWis = 0;
+        foreach (RegionRuntime rt in _regions.Values)
+        {
+            if (!rt.AltarDone) continue;
+            StatType st = RegionLayouts.Get(rt.RegionId).AltarStat;
+            switch (st)
+            {
+                case StatType.Endurance: extraEnd++; break;
+                case StatType.Strength: extraStr++; break;
+                case StatType.Intellect: extraInt++; break;
+                case StatType.Wisdom: extraWis++; break;
+            }
+        }
+        if (extraEnd + extraStr + extraInt + extraWis == 0)
+        {
+            Build = equipped;
+            return;
+        }
+        StatBlock stats = equipped.Stats.Clone();
+        stats[StatType.Endurance] += extraEnd;
+        stats[StatType.Strength] += extraStr;
+        stats[StatType.Intellect] += extraInt;
+        stats[StatType.Wisdom] += extraWis;
+        Build = new TreeBuild
+        {
+            Stats = stats,
+            Mods = equipped.Mods,
+            Effects = equipped.Effects,
+            Abilities = equipped.Abilities,
+            Derived = DerivedStats.Compute(stats, equipped.Mods),
+        };
     }
 
     // ===== Кузня и экипировка =====
 
-    public bool TryCraftItem(EquipmentSlot slot, CaptainArchetype arch)
+    /// <summary>Крафт в текущем регионе (совместимость).</summary>
+    public bool TryCraftItem(EquipmentSlot slot, CaptainArchetype arch) => TryCraftItem(CraftingDefs.TierOfRegion(_regionId), slot, arch);
+
+    /// <summary>Крафт вещи по тиру региона (вкладки регионов в кузне).</summary>
+    public bool TryCraftItem(int tier, EquipmentSlot slot, CaptainArchetype arch)
     {
-        if (!CraftingRules.Craft(Wallet, Equipment, CurrentRegion, slot, arch)) return false;
+        NemesisRegionDef region = NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier));
+        if (!CraftingRules.Craft(Wallet, Equipment, region, slot, arch)) return false;
         RecomputeBuild();
         SaveProgress();
         if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
         return true;
     }
 
+    /// <summary>Надеть вещь: ищет владение по всем тирам (старший тир приоритетнее) — совместимость.</summary>
     public bool TryEquipItem(EquipmentSlot slot, CaptainArchetype arch)
     {
-        if (!Equipment.Equip(slot, arch)) return false;
+        for (int t = CraftingDefs.RegionCount - 1; t >= 0; t--)
+        {
+            if (Equipment.IsEquipped(t, slot, arch)) return true;
+        }
+        for (int t = CraftingDefs.RegionCount - 1; t >= 0; t--)
+        {
+            if (Equipment.Owns(t, slot, arch)) return TryEquipItem(t, slot, arch);
+        }
+        return false;
+    }
+
+    public bool TryEquipItem(int tier, EquipmentSlot slot, CaptainArchetype arch)
+    {
+        if (!Equipment.Equip(tier, slot, arch)) return false;
         RecomputeBuild();
         SaveProgress();
         if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
@@ -996,6 +1295,24 @@ public partial class GameRoot : Node
             {
                 cfg.SetValue("nemesis", "json", JsonSerializer.Serialize(Nemesis.ToSnapshot()));
             }
+            var regionsSnap = new RegionWorldsSnapshot { CurrentRegionId = _regionId };
+            foreach (RegionRuntime rt in _regions.Values)
+            {
+                regionsSnap.Regions.Add(new RegionSaveEntry
+                {
+                    RegionId = rt.RegionId,
+                    Visited = rt.Visited,
+                    CommanderDefeated = rt.CommanderDefeated,
+                    TrialDone = rt.TrialDone,
+                    AltarDone = rt.AltarDone,
+                    CacheDone = rt.CacheDone,
+                    SpawnDay = rt.SpawnDay,
+                    DeadSpawnKeys = rt.DeadSpawnKeys.ToList(),
+                    TalkedCaptains = rt.TalkedCaptains.ToList(),
+                    Nemesis = rt.World != null ? rt.World.ToSnapshot() : null,
+                });
+            }
+            cfg.SetValue("regions", "json", JsonSerializer.Serialize(regionsSnap));
             cfg.SetValue("resources", "json", JsonSerializer.Serialize(Wallet.ToSnapshot()));
             cfg.SetValue("equipment", "json", JsonSerializer.Serialize(Equipment.ToSnapshot()));
             cfg.Save(SavePath);
@@ -1027,12 +1344,53 @@ public partial class GameRoot : Node
                 foreach (Variant v in nodes.AsGodotArray()) list.Add(v.AsString());
             }
             Tree.LoadAllocated(list);
-            string json = (string)cfg.GetValue("nemesis", "json", "");
-            if (!string.IsNullOrEmpty(json))
+            // Регионы: новый формат (regions/json) или старый сейв M5 с одним лесом (nemesis/json).
+            string regionsJson = (string)cfg.GetValue("regions", "json", "");
+            InitializeRegions(FixedSeed);
+            if (!string.IsNullOrEmpty(regionsJson))
             {
-                NemesisSnapshot snap = JsonSerializer.Deserialize<NemesisSnapshot>(json);
-                if (snap != null) Nemesis = NemesisWorld.FromSnapshot(snap);
+                RegionWorldsSnapshot regionsSnap = JsonSerializer.Deserialize<RegionWorldsSnapshot>(regionsJson);
+                if (regionsSnap != null)
+                {
+                    if (!string.IsNullOrEmpty(regionsSnap.CurrentRegionId) && _regions.ContainsKey(regionsSnap.CurrentRegionId))
+                    {
+                        _regionId = regionsSnap.CurrentRegionId;
+                    }
+                    foreach (RegionSaveEntry entry in regionsSnap.Regions ?? new List<RegionSaveEntry>())
+                    {
+                        if (entry == null || string.IsNullOrEmpty(entry.RegionId) || !_regions.TryGetValue(entry.RegionId, out RegionRuntime rt)) continue;
+                        rt.Visited = entry.Visited;
+                        rt.CommanderDefeated = entry.CommanderDefeated;
+                        rt.TrialDone = entry.TrialDone;
+                        rt.AltarDone = entry.AltarDone;
+                        rt.CacheDone = entry.CacheDone;
+                        rt.SpawnDay = entry.SpawnDay;
+                        rt.DeadSpawnKeys.Clear();
+                        if (entry.DeadSpawnKeys != null) foreach (int k in entry.DeadSpawnKeys) rt.DeadSpawnKeys.Add(k);
+                        rt.TalkedCaptains.Clear();
+                        if (entry.TalkedCaptains != null) foreach (int k in entry.TalkedCaptains) rt.TalkedCaptains.Add(k);
+                        if (entry.Nemesis != null)
+                        {
+                            NemesisWorld restored = NemesisWorld.FromSnapshot(entry.Nemesis);
+                            if (restored != null) rt.World = restored;
+                        }
+                    }
+                }
             }
+            else
+            {
+                string json = (string)cfg.GetValue("nemesis", "json", "");
+                if (!string.IsNullOrEmpty(json))
+                {
+                    NemesisSnapshot snap = JsonSerializer.Deserialize<NemesisSnapshot>(json);
+                    if (snap != null) _regions["forest"].World = NemesisWorld.FromSnapshot(snap);
+                }
+            }
+            if (!_regions.ContainsKey(_regionId) || Progress.Level < RegionUnlock.RequiredLevel(_regionId))
+            {
+                _regionId = "forest";
+            }
+            RegionLayouts.SetRegion(_regionId);
             string resJson = (string)cfg.GetValue("resources", "json", "");
             if (!string.IsNullOrEmpty(resJson))
             {
@@ -1080,8 +1438,9 @@ public partial class GameRoot : Node
         ActiveCamera = null;
         Enemies.Clear();
         _caveScene = null;
-        _forestWorld = null;
+        _regionWorld = null;
         _activeBattles.Clear();
+        _trialEnemies.Clear();
         CloseDialogue();
     }
 
@@ -1110,28 +1469,37 @@ public partial class GameRoot : Node
         SaveProgress();
     }
 
-    public void EnterForest()
+    /// <summary>Выход в текущий выбранный регион (совместимость для F/Enter и smoke-прогонов).</summary>
+    public void EnterForest() => EnterRegion(_regionId);
+
+    public void EnterRegion(string regionId)
     {
         if (Screen == GameScreen.Forest) return;
+        if (!_regions.ContainsKey(regionId) || !IsRegionUnlocked(regionId)) return;
+        _regionId = regionId;
+        RegionLayouts.SetRegion(regionId);
         ClearWorld();
         Screen = GameScreen.Forest;
         RecomputeBuild();
+        RegionLayoutBase layout = RegionLayouts.Current;
 
-        _forestWorld = new ForestWorld();
-        WorldRoot.AddChild(_forestWorld);
+        _regionWorld = regionId == "forest" ? (Node3D)new ForestWorld() : new RegionWorld(layout);
+        WorldRoot.AddChild(_regionWorld);
 
         Player = new PlayerController();
-        Player.Setup(this, Build.Derived, Build.Abilities, new Vector3(ForestLayout.SpawnX, 0.15f, ForestLayout.SpawnZ));
+        float spawnY = layout.Height(layout.SpawnX, layout.SpawnZ) + 0.15f;
+        Player.Setup(this, Build.Derived, Build.Abilities, new Vector3(layout.SpawnX, spawnY, layout.SpawnZ));
         WorldRoot.AddChild(Player);
         Player.ApplyEquipmentVisuals(Equipment, CurrentRegion);
         ActiveCamera = Player.Camera;
-        // Егерь 6 «Свора»: постоянный дух-волк сопровождает тролля в лесу.
+        // Егерь 6 «Свора»: постоянный дух-волк сопровождает тролля.
         if (Build.Mods.SetRanger6)
         {
-            SpawnSpiritWolf(Player, 2, 10.0, 99999f);
+            SpawnSpiritWolf(Player, 2, 10.0 * Build.Mods.SetRangerScale, 99999f);
         }
 
-        SpawnForestEnemies();
+        SpawnRegionEnemies();
+        SpawnCitadelGuards();
         SpawnNemesisInForest();
 
         Hud.Visible = true;
@@ -1141,22 +1509,65 @@ public partial class GameRoot : Node
         CraftScreen.Close();
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
-        Hud.PushMessage("Лес людей. Изгоните их!", Palette.Hex("#ffd98a"), 3.0f);
+        Hud.PushMessage(RegionIntro(regionId), Palette.Hex("#ffd98a"), 3.0f);
         SaveProgress();
     }
 
-    private void SpawnForestEnemies()
+    private static string RegionIntro(string regionId) => regionId switch
+    {
+        "swamp" => "Гнилые болота. Топь кишит людьми — изгоните их!",
+        "highlands" => "Крутые нагорья. Горные форты ждут своего часа!",
+        "underground" => "Глубокие штольни. Под корнями леса — последний рубеж!",
+        _ => "Лес людей. Изгоните их!",
+    };
+
+    private void SpawnRegionEnemies()
     {
         _nextEnemySeed = 1;
+        RegionRuntime rt = CurrentRuntime;
         int index = 0;
-        foreach (var (campId, x, y, z, spawn) in ForestLayout.EnumerateSpawns3D())
+        foreach (var (campId, x, y, z, spawn) in RegionLayouts.Current.EnumerateSpawns3D())
         {
-            if (!_deadSpawnKeys.Contains(index))
+            if (!rt.DeadSpawnKeys.Contains(index))
             {
                 Enemy e = AddEnemy(campId, spawn.ArchetypeId, new Vector3(x, y + 0.05f, z));
                 e.SetSpawnKey(index);
             }
             index++;
+        }
+    }
+
+    /// <summary>Стражи и полководец в цитадели региона (полководец не бежит и всегда погибает).</summary>
+    private void SpawnCitadelGuards()
+    {
+        RegionRuntime rt = CurrentRuntime;
+        if (rt.CommanderDefeated) return;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        CampDef citadel = layout.Citadel;
+        if (citadel == null) return;
+        WarlordDef def = WarlordDefs.ForRegion(layout.RegionId);
+        int seed = 7000 + layout.Tier * 131 + (rt.World != null ? rt.World.Day * 17 : 0);
+        Vector3 wpos = layout.CampLocalToWorld(citadel, new Vector3(0.6f, 2.68f, -4.1f));
+        CaptainState state = WarlordDefs.CreateState(layout.RegionId, rt.World != null ? rt.World.Day : 1);
+        var warlord = new Enemy();
+        warlord.SetupCaptain(this, state, citadel.Id, wpos, seed);
+        WorldRoot.AddChild(warlord);
+        Enemies.Add(warlord);
+
+        string retinueId = NemesisDefs.Captain(def.Archetype).RetinueArchetypeId;
+        int[] guardKeys = { 100, 101 };
+        Vector3[] offsets =
+        {
+            new Vector3(-3.4f, 2.68f, -4.6f),
+            new Vector3(3.6f, 2.68f, -4.6f),
+        };
+        for (int i = 0; i < guardKeys.Length; i++)
+        {
+            if (rt.DeadSpawnKeys.Contains(guardKeys[i])) continue;
+            Vector3 pos = layout.CampLocalToWorld(citadel, offsets[i]);
+            Enemy guard = AddEnemy(citadel.Id, retinueId, pos);
+            guard.SetSpawnKey(guardKeys[i]);
+            guard.SetLeader(warlord);
         }
     }
 
@@ -1200,7 +1611,8 @@ public partial class GameRoot : Node
             float offX = Mathf.Cos(ang) * 1.9f;
             float offZ = Mathf.Sin(ang) * 1.9f + 0.6f;
             Vector3 pos = position + right * offX + fwd * offZ;
-            pos = SnapEnemyToGround(pos, position.Y > 1.3f || Mathf.Abs(position.Y - Terrain.Height(position.X, position.Z)) > 0.8f ? position.Y : float.NaN);
+            float groundAtSrc = RegionLayouts.Current.Height(position.X, position.Z);
+            pos = SnapEnemyToGround(pos, position.Y - groundAtSrc > 1.3f ? position.Y : float.NaN);
             var bodyguard = AddEnemy(campId, retinueId, pos);
             bodyguard.SetLeader(enemy);
             if (eventId >= 0) bodyguard.SetupBattle(eventId, faction, dormant);
@@ -1222,21 +1634,23 @@ public partial class GameRoot : Node
     /// <summary>Ставит врага на поверхность: либо на заданную высоту (помост), либо на рельеф.</summary>
     private Vector3 SnapEnemyToGround(Vector3 pos, float fixedY)
     {
-        var (cx, cz) = ForestLayout.ClampPlayable(pos.X, pos.Z, 1.0f);
-        float y = float.IsNaN(fixedY) ? Terrain.Height(cx, cz) + 0.08f : fixedY;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        var (cx, cz) = layout.ClampPlayable(pos.X, pos.Z, 1.0f);
+        float y = float.IsNaN(fixedY) ? layout.Height(cx, cz) + 0.08f : fixedY;
         // Внутри лагеря на земле с фиксированной высотой помоста оставляем помост только если точка в пятне помоста/площадок.
         bool onDeckRegion = Mathf.Abs(cx - pos.X) < 0.01f && Mathf.Abs(cz - pos.Z) < 0.01f && !float.IsNaN(fixedY);
-        if (onDeckRegion && fixedY > 1.3f)
+        if (onDeckRegion)
         {
-            foreach (CampDef camp in ForestLayout.Camps)
+            foreach (CampDef camp in layout.Forts)
             {
-                Vector3 l = ForestLayout.WorldToCampLocal(camp, new Vector3(cx, y, cz));
+                if (layout.GroundY(camp) + 1.3f > fixedY) continue;
+                Vector3 l = layout.WorldToCampLocal(camp, new Vector3(cx, y, cz));
                 bool deck = Mathf.Abs(l.X) <= ForestLayout.DeckHalfWidth + 0.6f && l.Z >= ForestLayout.DeckMinZ - 0.4f && l.Z <= ForestLayout.DeckMaxZ + 0.6f;
                 bool side = ((l.X >= ForestLayout.SidePlatformInnerX - 0.5f && l.X <= ForestLayout.SidePlatformOuterX + 0.5f) || (l.X <= -ForestLayout.SidePlatformInnerX + 0.5f && l.X >= -ForestLayout.SidePlatformOuterX - 0.5f))
                             && l.Z >= ForestLayout.SidePlatformMinZ - 0.5f && l.Z <= ForestLayout.SidePlatformMaxZ + 0.5f;
                 if (!deck && !side)
                 {
-                    y = Terrain.Height(cx, cz) + 0.08f;
+                    y = layout.Height(cx, cz) + 0.08f;
                     break;
                 }
             }
@@ -1247,21 +1661,23 @@ public partial class GameRoot : Node
     private void SpawnNemesisInForest()
     {
         if (Nemesis == null) return;
-        if (_spawnDay != Nemesis.Day)
+        RegionRuntime rt = CurrentRuntime;
+        if (rt.SpawnDay != Nemesis.Day)
         {
-            _spawnDay = Nemesis.Day;
-            _deadSpawnKeys.Clear();
+            rt.SpawnDay = Nemesis.Day;
+            rt.DeadSpawnKeys.Clear();
         }
-        int seed = 5000 + Nemesis.Day * 37;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        int seed = 5000 + Nemesis.Day * 37 + layout.Tier * 97;
         _activeBattles.Clear();
         var spawned = new Dictionary<int, Enemy>();
 
         // 1. Держатели лагерей — на помостах своих крепостей.
-        foreach (CampDef camp in ForestLayout.Camps)
+        foreach (CampDef camp in layout.Camps)
         {
             CaptainState holder = Nemesis.HolderOf(camp.Id);
             if (holder == null) continue;
-            Vector3 pos = ForestLayout.CampLocalToWorld(camp, new Vector3(0.6f, 2.68f, -4.1f));
+            Vector3 pos = layout.CampLocalToWorld(camp, new Vector3(0.6f, 2.68f, -4.1f));
             Enemy ce = SpawnCaptainEnemy(holder, camp.Id, pos, seed + holder.Id * 13);
             spawned[holder.Id] = ce;
         }
@@ -1275,13 +1691,14 @@ public partial class GameRoot : Node
             string campId = "";
             if (atCamp)
             {
-                CampDef camp = ForestLayout.GetCamp(ev.CampId);
+                CampDef camp = layout.GetCamp(ev.CampId);
+                if (camp == null) continue;
                 campId = camp.Id;
-                basePos = ForestLayout.CampLocalToWorld(camp, new Vector3(0f, 0.1f, 8.6f));
+                basePos = layout.CampLocalToWorld(camp, new Vector3(0f, 0.1f, 8.6f));
             }
             else if (Nemesis.TryEventPoint(ev, out float ex, out float ez))
             {
-                basePos = new Vector3(ex, Terrain.Height(ex, ez) + 0.12f, ez);
+                basePos = new Vector3(ex, layout.Height(ex, ez) + 0.12f, ez);
             }
             else
             {
@@ -1494,6 +1911,139 @@ public partial class GameRoot : Node
         Input.MouseMode = Input.MouseModeEnum.Captured;
     }
 
+    // ===== Вторичные точки регионов =====
+
+    /// <summary>Подсказка взаимодействия рядом с игроком (для HUD).</summary>
+    public string CurrentInteractHint()
+    {
+        if (Screen != GameScreen.Forest || Player == null) return "";
+        RegionLayoutBase layout = RegionLayouts.Current;
+        float dExit = new Vector2(Player.GlobalPosition.X - layout.ExitX, Player.GlobalPosition.Z - layout.ExitZ).Length();
+        if (dExit <= layout.ExitInteractRadius + 1.5f) return "F — вернуться в пещеру";
+        SecondaryPointDef p = FindNearbySecondaryPoint();
+        if (p != null)
+        {
+            RegionRuntime rt = CurrentRuntime;
+            bool done = p.Kind switch
+            {
+                SecondaryKind.Trial => rt.TrialDone,
+                SecondaryKind.Altar => rt.AltarDone,
+                _ => rt.CacheDone,
+            };
+            if (done) return $"{p.NameRu} — уже пройдено";
+            if (p.Kind == SecondaryKind.Trial && _trialEnemies.Count > 0) return "Стражи испытания ещё живы";
+            return p.Kind switch
+            {
+                SecondaryKind.Trial => $"F — испытание: {p.NameRu}",
+                SecondaryKind.Altar => $"F — алтарь: {p.NameRu}",
+                _ => $"F — обыскать: {p.NameRu}",
+            };
+        }
+        return "";
+    }
+
+    private SecondaryPointDef FindNearbySecondaryPoint()
+    {
+        if (Player == null) return null;
+        foreach (SecondaryPointDef p in RegionLayouts.Current.SecondaryPoints)
+        {
+            float d = new Vector2(Player.GlobalPosition.X - p.X, Player.GlobalPosition.Z - p.Z).Length();
+            if (d <= p.Radius + 1.8f) return p;
+        }
+        return null;
+    }
+
+    private void InteractSecondaryPoint(SecondaryPointDef p)
+    {
+        RegionRuntime rt = CurrentRuntime;
+        switch (p.Kind)
+        {
+            case SecondaryKind.Trial:
+                if (rt.TrialDone)
+                {
+                    Hud.PushMessage($"{p.NameRu}: испытание уже пройдено.", Palette.Hex("#9aa6bb"), 1.8f);
+                    return;
+                }
+                if (_trialEnemies.Count > 0)
+                {
+                    Hud.PushMessage("Стражи испытания ещё живы!", Palette.Hex("#ff9a5c"), 1.8f);
+                    return;
+                }
+                TriggerTrial(p);
+                break;
+            case SecondaryKind.Altar:
+                if (rt.AltarDone)
+                {
+                    Hud.PushMessage($"{p.NameRu}: алтарь уже молчит.", Palette.Hex("#9aa6bb"), 1.8f);
+                    return;
+                }
+                rt.AltarDone = true;
+                RecomputeBuild();
+                if (Player != null) Player.RefreshDerived(Build.Derived);
+                SaveProgress();
+                {
+                    StatType st = RegionLayouts.Current.AltarStat;
+                    Hud.PushMessage($"{p.NameRu}: +1 {StatInfo.RuName(st)} навсегда!", Palette.Hex("#f0e0a8"), 3.0f);
+                }
+                break;
+            case SecondaryKind.Cache:
+                if (rt.CacheDone)
+                {
+                    Hud.PushMessage($"{p.NameRu}: тайник уже пуст.", Palette.Hex("#9aa6bb"), 1.8f);
+                    return;
+                }
+                rt.CacheDone = true;
+                {
+                    NemesisRegionDef region = CurrentRegion;
+                    for (int i = 0; i < 2 && i < region.CampResources.Length; i++)
+                    {
+                        ResourceDef res = region.CampResources[i];
+                        if (res == null) continue;
+                        Wallet.Add(res.Id, 4);
+                        Hud.PushMessage($"+4 {res.NameRu} ({p.NameRu})", Palette.Hex(res.ColorHex), 2.8f);
+                    }
+                }
+                SaveProgress();
+                break;
+        }
+    }
+
+    private void TriggerTrial(SecondaryPointDef p)
+    {
+        _trialEnemies.Clear();
+        RegionLayoutBase layout = RegionLayouts.Current;
+        string[] ids = { "shieldman", "spearman", "archer" };
+        Vector3 center = new Vector3(p.X, layout.Height(p.X, p.Z), p.Z);
+        for (int i = 0; i < ids.Length; i++)
+        {
+            float ang = i * 2.1f + 0.4f;
+            float x = center.X + Mathf.Cos(ang) * 3.4f;
+            float z = center.Z + Mathf.Sin(ang) * 3.4f;
+            var (cx, cz) = layout.ClampPlayable(x, z, 1.5f);
+            Vector3 pos = new Vector3(cx, layout.Height(cx, cz) + 0.08f, cz);
+            Enemy e = AddEnemy(p.Id, ids[i], pos);
+            e.Alert();
+            _trialEnemies.Add(e);
+        }
+        Hud.PushMessage($"{p.NameRu}: стражи пробудились!", Palette.Hex("#ff9a5c"), 2.4f);
+    }
+
+    private void CompleteTrial()
+    {
+        RegionRuntime rt = CurrentRuntime;
+        if (rt.TrialDone) return;
+        rt.TrialDone = true;
+        WarlordDef def = WarlordDefs.ForRegion(_regionId);
+        RareResourceDef rare = CraftingDefs.RareForArchetype(CurrentRegion, def.Archetype);
+        if (rare != null)
+        {
+            Wallet.Add(rare.Id, 2);
+            Hud.PushMessage($"+2 {rare.NameRu} (испытание пройдено!)", Palette.Hex(rare.ColorHex), 3.2f);
+        }
+        GrantXp(150);
+        SaveProgress();
+    }
+
     // ===== События боя =====
 
     public void OnEnemyKilled(Enemy enemy)
@@ -1504,25 +2054,20 @@ public partial class GameRoot : Node
             HandleCaptainKilled(enemy);
             return;
         }
-        if (enemy.SpawnKey >= 0) _deadSpawnKeys.Add(enemy.SpawnKey);
-        int xp = enemy.Def.XpReward;
-        int levelsGained = Progress.AddXp(xp);
-        Tree.SetTotalPoints(Progress.TotalPoints);
+        bool wasTrialEnemy = _trialEnemies.Contains(enemy);
+        if (enemy.SpawnKey >= 0) CurrentRuntime.DeadSpawnKeys.Add(enemy.SpawnKey);
+        GrantXp(enemy.Def.XpReward);
         if (Player != null) Player.OnEnemyKilledByPlayer();
-
-        if (levelsGained > 0)
+        if (wasTrialEnemy)
         {
-            Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
-            if (Player != null)
-            {
-                Player.AddFocus(10 * levelsGained);
-            }
+            _trialEnemies.Remove(enemy);
+            if (_trialEnemies.Count == 0) CompleteTrial();
         }
 
         bool campHasAlive = Enemies.Any(e => e != null && e.IsAlive && e.CampId == enemy.CampId);
         if (!campHasAlive && !string.IsNullOrEmpty(enemy.CampId))
         {
-            CampDef camp = ForestLayout.Camps.FirstOrDefault(c => c.Id == enemy.CampId);
+            CampDef camp = RegionLayouts.Current.Camps.FirstOrDefault(c => c.Id == enemy.CampId);
             if (camp != null)
             {
                 Hud.PushMessage($"Лагерь зачищен: {camp.Name}!", Palette.Hex("#8fd88f"), 2.6f);
@@ -1531,7 +2076,35 @@ public partial class GameRoot : Node
         bool anyAlive = Enemies.Any(e => e != null && e.IsAlive);
         if (!anyAlive)
         {
-            Hud.PushMessage("Лес зачищен! Возвращайтесь в пещеру через арку (F).", Palette.Hex("#ffd98a"), 4.0f);
+            Hud.PushMessage($"{RegionLayouts.Current.NameRu}: всё зачищено! Возвращайтесь в пещеру через арку (F).", Palette.Hex("#ffd98a"), 4.0f);
+        }
+        SaveProgress();
+    }
+
+    /// <summary>Победа над полководцем региона: не бежит, погибает всегда; награда и флаг для будущего сюжета.</summary>
+    private void HandleWarlordKilled(Enemy enemy)
+    {
+        CaptainState cap = enemy.Captain;
+        if (cap == null) return;
+        RegionRuntime rt = CurrentRuntime;
+        bool byPlayer = enemy.KilledByPlayer;
+        rt.CommanderDefeated = true;
+        WarlordDef def = WarlordDefs.ForRegion(_regionId);
+        if (byPlayer)
+        {
+            RareResourceDef rare = CraftingDefs.RareForArchetype(CurrentRegion, cap.Archetype);
+            if (rare != null)
+            {
+                Wallet.Add(rare.Id, def.RareDrop);
+                Hud.PushMessage($"+{def.RareDrop} {rare.NameRu}", Palette.Hex(rare.ColorHex), 2.6f);
+            }
+            GrantXp(def.XpReward);
+            if (Player != null) Player.OnEnemyKilledByPlayer();
+            Hud.PushMessage($"Полководец повержен: {cap.Name} ({def.TitleRu})! +{def.XpReward} опыта.", Palette.Hex(def.ColorHex), 4.0f);
+        }
+        else
+        {
+            Hud.PushMessage($"Полководец пал: {cap.Name} ({def.TitleRu}).", Palette.Hex("#ff9a5c"), 2.8f);
         }
         SaveProgress();
     }
@@ -1540,6 +2113,11 @@ public partial class GameRoot : Node
     {
         CaptainState cap = enemy.Captain;
         if (cap == null) return;
+        if (enemy.IsWarlord)
+        {
+            HandleWarlordKilled(enemy);
+            return;
+        }
         bool byPlayer = enemy.KilledByPlayer;
         int eventId = enemy.EventId;
         // Фиксируем титул держателя лагеря до того, как мир обработает смерть.
@@ -1560,15 +2138,9 @@ public partial class GameRoot : Node
             }
             // Ресурс лагеря за победу над его держателем (n = 3/4/5 по рангу держателя).
             if (wasHolder) AwardCampResource(holderCamp, holderRank);
-            int levelsGained = Progress.AddXp(xp);
-            Tree.SetTotalPoints(Progress.TotalPoints);
+            GrantXp(xp);
             if (Player != null) Player.OnEnemyKilledByPlayer();
             Hud.PushMessage($"Капитан повержен: {cap.Name} ({cap.ArchetypeNameRu}). +{xp} опыта.", Palette.Hex("#ffd98a"), 3.2f);
-            if (levelsGained > 0)
-            {
-                Hud.PushMessage($"Уровень {Progress.Level}! Очки прокачки — в пещере.", Palette.Hex("#ffd98a"), 2.6f);
-                if (Player != null) Player.AddFocus(10 * levelsGained);
-            }
             foreach (string line in NemesisDialogue.VictoryLines(cap))
             {
                 Hud.PushMessage(line, Palette.Hex("#c8d2e0"), 3.4f);
@@ -1590,7 +2162,7 @@ public partial class GameRoot : Node
     /// <summary>Капитан выжил после поражения и сбежал: разительные изменения, потеря лагеря, сцена прощания.</summary>
     public void OnCaptainEscaped(Enemy enemy)
     {
-        if (enemy == null || enemy.Captain == null) return;
+        if (enemy == null || enemy.Captain == null || enemy.IsWarlord) return;
         CaptainState cap = enemy.Captain;
         int eventId = enemy.EventId;
         bool byPlayer = enemy.EscapedByPlayer;

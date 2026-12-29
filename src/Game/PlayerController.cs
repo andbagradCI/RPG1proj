@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Godot;
 using Rpg1.Core;
@@ -132,6 +132,16 @@ public partial class PlayerController : CharacterBody3D
 
     public IReadOnlyCollection<string> UnlockedFinals => _unlockedFinals;
 
+    /// <summary>Обновить производные характеристики на лету (например, после алтаря в регионе).</summary>
+    public void RefreshDerived(DerivedStats derived)
+    {
+        if (derived == null) return;
+        Derived = derived;
+        Health = Math.Min(Health, MaxHealth);
+        Stamina = Math.Min(Stamina, MaxStamina);
+        Focus = Math.Min(Focus, MaxFocus);
+    }
+
     public void Setup(GameRoot game, DerivedStats derived, List<string> finals, Vector3 spawn)
     {
         _game = game;
@@ -145,8 +155,8 @@ public partial class PlayerController : CharacterBody3D
             foreach (string id in finals) _unlockedFinals.Add(id);
         }
         Position = spawn;
-        _yaw = ForestLayout.SpawnYaw;
-        _bodyYaw = ForestLayout.SpawnYaw;
+        _yaw = RegionLayouts.Current.SpawnYaw;
+        _bodyYaw = RegionLayouts.Current.SpawnYaw;
     }
 
     public override void _Ready()
@@ -172,8 +182,8 @@ public partial class PlayerController : CharacterBody3D
         _game.WorldRoot.AddChild(_rig);
         Camera = new Camera3D { Fov = 70f, Position = new Vector3(0.95f, 0.55f, 4.7f), Current = true, Near = 0.1f, Far = 200f };
         _rig.AddChild(Camera);
-        _yaw = ForestLayout.SpawnYaw;
-        _bodyYaw = ForestLayout.SpawnYaw;
+        _yaw = RegionLayouts.Current.SpawnYaw;
+        _bodyYaw = RegionLayouts.Current.SpawnYaw;
         UpdateCamera();
         UpdateModelPose();
     }
@@ -222,11 +232,13 @@ public partial class PlayerController : CharacterBody3D
         for (int s = 0; s < EquipmentSlots.Count; s++)
         {
             EquipmentSlot slot = (EquipmentSlot)s;
-            int a = s < equipment.Equipped.Length ? equipment.Equipped[s] : -1;
-            if (a < 0 || a >= CraftingDefs.RareCount) continue;
+            int tier = equipment.EquippedTierOf(slot);
+            int a = equipment.EquippedArchOf(slot);
+            if (tier < 0 || tier >= CraftingDefs.RegionCount || a < 0 || a >= CraftingDefs.RareCount) continue;
             CaptainArchetype arch = (CaptainArchetype)a;
-            if (!equipment.Owns(slot, arch)) continue;
-            RareResourceDef rare = CraftingDefs.RareForArchetype(region, arch);
+            if (!equipment.Owns(tier, slot, arch)) continue;
+            NemesisRegionDef itemRegion = NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier));
+            RareResourceDef rare = CraftingDefs.RareForArchetype(itemRegion, arch);
             if (rare == null) continue;
             Color col = Palette.Hex(rare.ColorHex);
             Color accent = col.Lightened(0.15f);
@@ -469,7 +481,8 @@ public partial class PlayerController : CharacterBody3D
         // Жрец 6 «Святая земля»: стоя на месте, тролль исцеляется и светится.
         if (Derived.Mods.SetPriest6 && _stationaryTimer >= 1.5f)
         {
-            Health = Math.Min(MaxHealth, Health + MaxHealth * 0.02 * dt);
+            double p6Regen = Math.Min(0.05, 0.02 * Derived.Mods.SetPriestScale);
+            Health = Math.Min(MaxHealth, Health + MaxHealth * p6Regen * dt);
             _stationaryFxTimer -= dt;
             if (_stationaryFxTimer <= 0f)
             {
@@ -530,7 +543,7 @@ public partial class PlayerController : CharacterBody3D
         }
 
         Vector3 moveDir = CameraForwardFlat() * (-input.Y) + CameraRightFlat() * input.X;
-        float speed = (float)Derived.MoveSpeed * speedMult * (_huntBuffTimer > 0f ? 1.25f : 1f);
+        float speed = (float)Derived.MoveSpeed * speedMult * (_huntBuffTimer > 0f ? (float)(1.0 + 0.25 * Derived.Mods.SetRangerScale) : 1f);
         velocity.X = moveDir.X * speed;
         velocity.Z = moveDir.Z * speed;
         Velocity = velocity;
@@ -542,7 +555,7 @@ public partial class PlayerController : CharacterBody3D
     private void ClampToZone()
     {
         Vector3 p = GlobalPosition;
-        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 0.6f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 0.6f);
         if (cx != p.X || cz != p.Z)
         {
             p.X = cx;
@@ -561,7 +574,7 @@ public partial class PlayerController : CharacterBody3D
             return;
         }
         if (!freeRiposte) SpendStamina(staminaCost);
-        double asm = Math.Max(0.3, Derived.AttackSpeedMult) * (_huntBuffTimer > 0f ? 1.2 : 1.0);
+        double asm = Math.Max(0.3, Derived.AttackSpeedMult) * (_huntBuffTimer > 0f ? 1.0 + 0.20 * Derived.Mods.SetRangerScale : 1.0);
         _attackWindup = (float)(Balance.AttackWindup / asm);
         _attackActive = (float)(Balance.AttackActive / asm);
         _attackRecovery = (float)(Balance.AttackRecovery / asm);
@@ -605,8 +618,8 @@ public partial class PlayerController : CharacterBody3D
         if (ratio < Balance.LowHpThreshold) dmg *= 1.0 + Derived.Mods.LowHpDamageBonus;
         if (ratio < Balance.IntersectionLowHpThreshold) dmg *= 1.0 + Derived.Mods.IntersectionLowHpDamageBonus;
         if (_postDodgeTimer > 0f) dmg *= 1.0 + Derived.Mods.PostDodgeDamageBonus;
-        if (Derived.Mods.SetKnight2 && _blockCounterTimer > 0f) dmg *= 1.6;   // «Ответный удар»
-        if (Derived.Mods.SetDuelist4 && _riposteTimer > 0f) dmg *= 2.0;       // «Рипост»
+        if (Derived.Mods.SetKnight2 && _blockCounterTimer > 0f) dmg *= 1.0 + 0.60 * Derived.Mods.SetKnightScale;   // «Ответный удар»
+        if (Derived.Mods.SetDuelist4 && _riposteTimer > 0f) dmg *= 1.0 + 1.0 * Derived.Mods.SetDuelistScale;       // «Рипост»
         return dmg;
     }
 
@@ -627,7 +640,8 @@ public partial class PlayerController : CharacterBody3D
         bool landedAny = false;
         // Дуэлянт 6 «Вихрь»: после рывка атака бьёт по кругу.
         bool whirl = Derived.Mods.SetDuelist6 && _postDodgeTimer > 0f;
-        float reach = whirl ? 3.45f : (float)Balance.PlayerMeleeRange + 0.45f;
+        float whirlRadius = (float)(3.0 + 0.8 * (Derived.Mods.SetDuelistScale - 1.0));
+        float reach = whirl ? whirlRadius + 0.45f : (float)Balance.PlayerMeleeRange + 0.45f;
         // Дуэлянт 2 «Серия»: каждый третий подряд удар усилен.
         bool comboHit = false;
         if (Derived.Mods.SetDuelist2)
@@ -636,7 +650,7 @@ public partial class PlayerController : CharacterBody3D
             if (_meleeComboCount >= 3)
             {
                 comboHit = true;
-                damage *= 1.6;
+                damage *= 1.0 + 0.60 * Derived.Mods.SetDuelistScale;
             }
         }
         foreach (Enemy e in _game.Enemies)
@@ -662,7 +676,7 @@ public partial class PlayerController : CharacterBody3D
             }
             if (landed && Derived.Mods.SetRanger2)
             {
-                e.ApplyBleed(4f, 6f); // «Кровопускание»
+                e.ApplyBleed(4f, (float)(6.0 * Derived.Mods.SetRangerScale)); // «Кровопускание»
             }
             if ((res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && Derived.Mods.UnlockSpellMark)
             {
@@ -684,7 +698,7 @@ public partial class PlayerController : CharacterBody3D
                 _meleeComboCount = 0;
                 if (landedAny)
                 {
-                    Stamina = Math.Min(MaxStamina, Stamina + 8);
+                    Stamina = Math.Min(MaxStamina, Stamina + Math.Round(8 * Derived.Mods.SetDuelistScale));
                     _game.Hud.PushMessage("Серия!", Palette.Hex("#e3b341"), 0.9f);
                 }
             }
@@ -697,8 +711,9 @@ public partial class PlayerController : CharacterBody3D
         if (Derived.Mods.SetMage2 && _spellChargeTimer > 0f && any)
         {
             _spellChargeTimer = 0f;
+            float chargeRadius = (float)(2.5 + 0.5 * (Derived.Mods.SetMageScale - 1.0));
             Vector3 center = GlobalPosition + forward * 1.6f;
-            FxRing.Spawn(_game.WorldRoot, center, 2.5f, Palette.Hex("#9a7ad9"), 0.35f);
+            FxRing.Spawn(_game.WorldRoot, center, chargeRadius, Palette.Hex("#9a7ad9"), 0.35f);
             _game.Hud.PushMessage("Рунный заряд!", Palette.Hex("#9a7ad9"), 0.9f);
             foreach (Enemy e in new List<Enemy>(_game.Enemies))
             {
@@ -706,7 +721,7 @@ public partial class PlayerController : CharacterBody3D
                 if (Mathf.Abs(e.GlobalPosition.Y - GlobalPosition.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - center;
                 d.Y = 0;
-                if (d.Length() <= 2.5f + 0.3f) _game.DealSpellDamage(e, damage * 0.6, false, 0.15f, "rune_charge");
+                if (d.Length() <= chargeRadius + 0.3f) _game.DealSpellDamage(e, damage * 0.6 * Derived.Mods.SetMageScale, false, 0.15f, "rune_charge");
             }
         }
         if (any && _leapTimer <= 0f)
@@ -772,7 +787,7 @@ public partial class PlayerController : CharacterBody3D
                 d.Y = 0;
                 if (d.Length() > 2.1f) continue;
                 _dodgeChargeHits.Add(e);
-                double dmg = ComputeMeleeDamage();
+                double dmg = ComputeMeleeDamage() * Derived.Mods.SetKnightScale;
                 FxRing.Spawn(_game.WorldRoot, e.GlobalPosition, 1.3f, Palette.Hex("#8fa2bf"), 0.25f);
                 e.ReceiveUnblockableDamage(dmg, 0.8f, false, "dodge_charge");
             }
@@ -1123,7 +1138,7 @@ public partial class PlayerController : CharacterBody3D
 
     private static void ClampPointToZone(ref Vector3 p)
     {
-        var (cx, cz) = ForestLayout.ClampPlayable(p.X, p.Z, 1.2f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 1.2f);
         p.X = cx;
         p.Z = cz;
     }
@@ -1386,17 +1401,19 @@ public partial class PlayerController : CharacterBody3D
         if (Derived.Mods.SetPriest4 && _holyKillDepth < 3)
         {
             _holyKillDepth++;
-            Heal(15);
+            double priestScale = Derived.Mods.SetPriestScale;
+            Heal(15.0 * priestScale);
             Vector3 center = GlobalPosition;
-            FxRing.Spawn(_game.WorldRoot, center, 4.0f, Palette.Hex("#f0e0a8"), 0.4f);
-            double flashDmg = 25.0 * Derived.SpellPower * Derived.Mods.SpellDamageMult * (1.0 + Derived.Mods.SpellDamageBonusAll);
+            float flashRadius = (float)(4.0 + 0.5 * (priestScale - 1.0));
+            FxRing.Spawn(_game.WorldRoot, center, flashRadius, Palette.Hex("#f0e0a8"), 0.4f);
+            double flashDmg = 25.0 * Derived.SpellPower * Derived.Mods.SpellDamageMult * (1.0 + Derived.Mods.SpellDamageBonusAll) * priestScale;
             foreach (Enemy e in new List<Enemy>(_game.Enemies))
             {
                 if (e == null || !e.IsAlive) continue;
                 if (Mathf.Abs(e.GlobalPosition.Y - center.Y) > 2.4f) continue;
                 Vector3 d = e.GlobalPosition - center;
                 d.Y = 0;
-                if (d.Length() <= 4.0f + 0.3f)
+                if (d.Length() <= flashRadius + 0.3f)
                 {
                     _game.DealSpellDamage(e, flashDmg, false, 0.2f, "holy_flash");
                 }
@@ -1411,11 +1428,11 @@ public partial class PlayerController : CharacterBody3D
         if (_cheatDeathInvuln > 0f) return;
         double dmg = amount * Derived.Mods.DamageTakenMult;
         // Жрец 6 «Святая земля»: стоя на месте, тролль получает на 10% меньше урона.
-        if (Derived.Mods.SetPriest6 && _stationaryTimer >= 1.5f) dmg *= 0.9;
-        // Магистр 6 «Рунный щит»: половина урона списывается из Фокуса (1 Фокус за 1 урон).
+        if (Derived.Mods.SetPriest6 && _stationaryTimer >= 1.5f) dmg *= 1.0 - Math.Min(0.20, 0.10 * Derived.Mods.SetPriestScale);
+        // Магистр 6 «Рунный щит»: часть урона списывается из Фокуса (1 Фокус за 1 урон).
         if (Derived.Mods.SetMage6 && Focus > 0 && dmg > 0)
         {
-            double absorb = Math.Min(dmg * 0.5, Focus);
+            double absorb = Math.Min(dmg * Math.Min(0.75, 0.5 * Derived.Mods.SetMageScale), Focus);
             Focus -= absorb;
             dmg -= absorb;
         }
@@ -1425,7 +1442,7 @@ public partial class PlayerController : CharacterBody3D
         {
             _cheatDeathCooldown = 45f;
             _cheatDeathInvuln = 2f;
-            Health = Math.Max(1, MaxHealth * 0.25);
+            Health = Math.Max(1, MaxHealth * Math.Min(0.60, 0.25 * Derived.Mods.SetKnightScale));
             _state = PlayerState.Idle;
             _staggerTimer = 0f;
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, Palette.Hex("#8fa2bf"), 0.45f);
@@ -1445,7 +1462,7 @@ public partial class PlayerController : CharacterBody3D
         if (_state != PlayerState.Dead && Health > 0 && Derived.Mods.SetPriest2 && _hopeHealCooldown <= 0f && Health < MaxHealth * 0.40)
         {
             _hopeHealCooldown = 25f;
-            Heal(MaxHealth * 0.20);
+            Heal(MaxHealth * Math.Min(0.50, 0.20 * Derived.Mods.SetPriestScale));
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.8f, Palette.Hex("#f0e0a8"), 0.4f);
             _game.Hud.PushMessage("Свет надежды!", Palette.Hex("#f0e0a8"), 1.2f);
         }

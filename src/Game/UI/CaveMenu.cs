@@ -9,6 +9,7 @@ public partial class CaveMenu : Control
 {
     private GameRoot _game;
     private Rect2 _forestRect;
+    private readonly Rect2[] _landRects = new Rect2[CraftingDefs.RegionCount];
     private Rect2 _treeRect;
     private Rect2 _journalRect;
     private Rect2 _craftRect;
@@ -83,7 +84,18 @@ public partial class CaveMenu : Control
             }
             else
             {
-                _confirmNew = false;
+                bool hitLand = false;
+                for (int i = 0; i < _landRects.Length; i++)
+                {
+                    if (_landRects[i].HasPoint(mb.Position))
+                    {
+                        _confirmNew = false;
+                        _game.TravelFromCave(CraftingDefs.RegionIdOfTier(i));
+                        hitLand = true;
+                        break;
+                    }
+                }
+                if (!hitLand) _confirmNew = false;
             }
         }
         else if (@event is InputEventKey key && key.Pressed && !key.Echo)
@@ -154,7 +166,7 @@ public partial class CaveMenu : Control
         }
         DrawRect(new Rect2(px, py, pw, h), new Color(0.03f, 0.04f, 0.06f, 0.62f));
         DrawRect(new Rect2(px, py, pw, h), new Color(0.45f, 0.5f, 0.6f, 0.28f), false, 1f);
-        Txt(font, new Vector2(px + 16f, lineY), $"ЧТО НОВОГО В ЛЕСУ · ДЕНЬ {world.Day}", 15, Palette.Hex("#e9dfc8"));
+        Txt(font, new Vector2(px + 16f, lineY), $"ЧТО НОВОГО: {_game.CurrentRegion.NameRu.ToUpperInvariant()} · ДЕНЬ {world.Day}", 15, Palette.Hex("#e9dfc8"));
         DrawLine(new Vector2(px + 16f, lineY + 8f), new Vector2(px + 16f + 180f, lineY + 8f), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.2f);
         lineY += 26f;
         foreach (var (text, col) in lines)
@@ -229,7 +241,8 @@ public partial class CaveMenu : Control
         NemesisWorld world = _game.Nemesis;
         if (world != null)
         {
-            Txt(font, new Vector2(x + 200f, y), $"День {world.Day}", 12, Palette.Hex("#c8b680"), HorizontalAlignment.Right, panelW - 200f);
+            string headerInfo = $"День {world.Day} · полководцы {_game.DefeatedCommanderCount}/{CraftingDefs.RegionCount}";
+            Txt(font, new Vector2(x + 170f, y), headerInfo, 11, Palette.Hex("#c8b680"), HorizontalAlignment.Right, panelW - 170f);
         }
         DrawLine(new Vector2(x, y + 22), new Vector2(x + 200, y + 22), new Color(0.6f, 0.52f, 0.36f, 0.55f), 1.5f);
 
@@ -297,10 +310,32 @@ public partial class CaveMenu : Control
         // Ресурсы: обычные (по лагерям) и редкие (с капитанов).
         DrawResources(font, x, panelW, cy + 34f);
 
-        // Кнопки.
+        // Вкладки регионов (переход через пещеру; открытие пока по уровню).
         float by = size.Y - 228f;
+        float tabW = (panelW - 3f * 8f) / 4f;
+        for (int i = 0; i < CraftingDefs.RegionCount; i++)
+        {
+            string rid = CraftingDefs.RegionIdOfTier(i);
+            NemesisRegionDef rdef = NemesisDefs.Region(rid);
+            bool unlocked = _game.IsRegionUnlocked(rid);
+            bool active = _game.CurrentRegionId == rid;
+            Rect2 r = new(x + i * (tabW + 8f), by - 46f, tabW, 36f);
+            _landRects[i] = r;
+            bool hov = r.HasPoint(_mouse);
+            string label = CraftingDefs.RegionNamesRu[i].ToUpperInvariant();
+            if (!unlocked) label += $" · {RegionUnlock.RequiredLevel(rid)}";
+            Color fill = active ? Palette.Hex("#3a2f1c") : (unlocked ? (hov ? Palette.Hex("#222b38") : Palette.Hex("#161c26")) : Palette.Hex("#12151b"));
+            Color border = active ? Palette.Hex("#e2be7a") : (unlocked ? Palette.Hex("#5b6b82") : Palette.Hex("#2c313b"));
+            Color textCol = active ? Palette.Hex("#fff3d6") : (unlocked ? Palette.Hex("#cfd6e2") : Palette.Hex("#566070"));
+            DrawRect(r, fill);
+            DrawRect(r, border, false, active ? 1.6f : 1f);
+            Txt(font, new Vector2(r.Position.X, r.Position.Y + 23f), label, unlocked ? 12 : 10, textCol, HorizontalAlignment.Center, tabW);
+        }
+
+        // Кнопки.
         _forestRect = new Rect2(x, by, panelW, 44f);
-        Button(font, _forestRect, "ВЫЙТИ В ЛЕС", Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 19);
+        string enterLabel = "ВЫЙТИ В " + CraftingDefs.RegionNamesRu[CraftingDefs.TierOfRegion(_game.CurrentRegionId)].ToUpperInvariant();
+        Button(font, _forestRect, FitText(font, enterLabel, panelW - 24f, 19), Palette.Hex("#5c431f"), Palette.Hex("#7a5a2a"), Palette.Hex("#e2be7a"), Palette.Hex("#fff3d6"), 19);
 
         float halfW = (panelW - 10f) * 0.5f;
         float thirdW = (panelW - 20f) / 3f;

@@ -236,7 +236,7 @@ public partial class Enemy
 
     private double GetAttackDamage(double mult)
     {
-        double dmg = Def.Damage * mult;
+        double dmg = Def.Damage * mult * RegionDamageMult;
         if (_damageBuffTimer > 0f) dmg *= 1.2;
         if (_windupTargetsFoe) dmg *= 1.1 * (1.0 + 0.25 * PressureBonus);
         return dmg;
@@ -726,7 +726,7 @@ public partial class Enemy
     private bool OnUpperDeckPoint(Vector3 world, bool avoidTent = false)
     {
         if (_camp == null) return true;
-        Vector3 l = ForestLayout.WorldToCampLocal(_camp, world);
+        Vector3 l = RegionLayouts.Current.WorldToCampLocal(_camp, world);
         const float m = 0.35f;
         bool deck = Mathf.Abs(l.X) <= ForestLayout.DeckHalfWidth - m && l.Z >= ForestLayout.DeckMinZ + m && l.Z <= ForestLayout.DeckMaxZ - m;
         bool side = ((l.X >= ForestLayout.SidePlatformInnerX - m && l.X <= ForestLayout.SidePlatformOuterX + m)
@@ -765,8 +765,8 @@ public partial class Enemy
         Vector3 n = move.Normalized();
         Vector3 probe = GlobalPosition + n * 0.8f;
         const float margin = 2.2f;
-        if (probe.X > ForestLayout.MinX + margin && probe.X < ForestLayout.MaxX - margin
-            && probe.Z > ForestLayout.MinZ + margin && probe.Z < ForestLayout.MaxZ - margin)
+        if (probe.X > RegionLayouts.Current.MinX + margin && probe.X < RegionLayouts.Current.MaxX - margin
+            && probe.Z > RegionLayouts.Current.MinZ + margin && probe.Z < RegionLayouts.Current.MaxZ - margin)
         {
             return move;
         }
@@ -878,7 +878,7 @@ public partial class Enemy
         dir = dir.Normalized();
         Vector3 old = GlobalPosition;
         if (IsInsideTree()) MoveAndCollide(dir * distance);
-        var (cx, cz) = ForestLayout.ClampPlayable(GlobalPosition.X, GlobalPosition.Z, 0.8f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(GlobalPosition.X, GlobalPosition.Z, 0.8f);
         Vector3 p = GlobalPosition;
         p.X = cx;
         p.Z = cz;
@@ -894,14 +894,14 @@ public partial class Enemy
         dir = dir.Normalized();
         Vector3 old = GlobalPosition;
         if (IsInsideTree()) MoveAndCollide(dir * distance);
-        var (cx, cz) = ForestLayout.ClampPlayable(GlobalPosition.X, GlobalPosition.Z, 0.8f);
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(GlobalPosition.X, GlobalPosition.Z, 0.8f);
         Vector3 p = GlobalPosition;
         p.X = cx;
         p.Z = cz;
         GlobalPosition = p;
         if (InFort(old) && old.Y > 1.3f && _camp != null && !OnUpperDeckPoint(GlobalPosition))
         {
-            var (ox, oz) = ForestLayout.ClampPlayable(old.X, old.Z, 0.8f);
+            var (ox, oz) = RegionLayouts.Current.ClampPlayable(old.X, old.Z, 0.8f);
             GlobalPosition = new Vector3(ox, old.Y, oz);
         }
     }
@@ -937,9 +937,9 @@ public partial class Enemy
                 found = true;
                 break;
             }
-            var (cx, cz) = ForestLayout.ClampPlayable(cand.X, cand.Z, 1.8f);
-            if (Terrain.Height(cx, cz) < Terrain.WaterY + 0.3f) continue;
-            Vector3 candGround = new Vector3(cx, Terrain.Height(cx, cz) + 0.08f, cz);
+            var (cx, cz) = RegionLayouts.Current.ClampPlayable(cand.X, cand.Z, 1.8f);
+            if (RegionLayouts.Current.Height(cx, cz) < RegionLayouts.Current.WaterY + 0.3f) continue;
+            Vector3 candGround = new Vector3(cx, RegionLayouts.Current.Height(cx, cz) + 0.08f, cz);
             if (candGround.DistanceTo(from) < 0.8f) continue;
             best = candGround;
             found = true;
@@ -948,7 +948,7 @@ public partial class Enemy
         if (!found)
         {
             Vector3 fallback = GlobalPosition + away * Mathf.Min(dist, 1.5f);
-            var (cx, cz) = ForestLayout.ClampPlayable(fallback.X, fallback.Z, 1.5f);
+            var (cx, cz) = RegionLayouts.Current.ClampPlayable(fallback.X, fallback.Z, 1.5f);
             if (upper)
             {
                 Vector3 candUpper = new Vector3(cx, GlobalPosition.Y, cz);
@@ -957,8 +957,8 @@ public partial class Enemy
             }
             else
             {
-                if (Terrain.Height(cx, cz) < Terrain.WaterY + 0.3f) return false;
-                best = new Vector3(cx, Terrain.Height(cx, cz) + 0.08f, cz);
+                if (RegionLayouts.Current.Height(cx, cz) < RegionLayouts.Current.WaterY + 0.3f) return false;
+                best = new Vector3(cx, RegionLayouts.Current.Height(cx, cz) + 0.08f, cz);
             }
             if (best.DistanceTo(from) < 0.2f) return false;
         }

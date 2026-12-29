@@ -5,11 +5,11 @@ namespace Rpg1.Core;
 /// <summary>Опыт, уровни и очки пассивок.</summary>
 public static class Progression
 {
-    /// <summary>Потолок уровня: полное ×2 к прежнему капу (20 → 40, 39 очков пассивок).</summary>
-    public const int MaxLevel = 40;
+    /// <summary>Потолок уровня: 50 (49 очков пассивок).</summary>
+    public const int MaxLevel = 50;
 
-    /// <summary>Сколько опыта нужно для перехода с уровня level на level+1.</summary>
-    public static int XpToNext(int level) => 9 + 3 * (level - 1);
+    /// <summary>Сколько опыта нужно для перехода с уровня level на level+1 (прирост снижен: +2 за уровень).</summary>
+    public static int XpToNext(int level) => 8 + 2 * (level - 1);
 
     /// <summary>Суммарный опыт, необходимый для достижения уровня level (с 1-го).</summary>
     public static int TotalXpForLevel(int level)
@@ -20,7 +20,7 @@ public static class Progression
         return sum;
     }
 
-    /// <summary>Сколько очков пассивок даётся на уровне (на 20 уровне — 19).</summary>
+    /// <summary>Сколько очков пассивок даётся на уровне (на 50 уровне — 49).</summary>
     public static int PointsForLevel(int level) => Math.Clamp(level - 1, 0, MaxLevel - 1);
 }
 

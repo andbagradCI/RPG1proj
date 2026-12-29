@@ -437,6 +437,84 @@ public partial class ScreenshotDirector : Node
             await Frames(6);
             await Shot("13_journal.png");
             _game.CloseJournal();
+            await Frames(3);
+
+            // ===== M6: новые регионы, цитадель полководца и вторичные точки =====
+            GameRoot.ScreenshotInvulnerable = true;
+            GameRoot.ScreenshotFreezePlayer = true;
+            GameRoot.ScreenshotFreezeEnemies = true;
+            Engine.TimeScale = 0.4;
+
+            // 16. Цитадель лесного воеводы и сам полководец.
+            _game.EnterCave("Тролль вернулся в логово.");
+            await Frames(4);
+            _game.EnterRegion("forest");
+            await Frames(10);
+            {
+                RegionLayoutBase layout = RegionLayouts.Get("forest");
+                PlayerController p2 = _game.Player;
+                CampDef citadel = layout.GetCamp("forest_citadel");
+                Vector3 look = layout.CampLocalToWorld(citadel, new Vector3(0f, 1.6f, -3.5f));
+                Vector3 pos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0.15f, 12.5f));
+                pos.Y = layout.Height(pos.X, pos.Z) + 0.15f;
+                p2.DebugTeleport(pos, FaceYaw(pos, look), -0.14f);
+                p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                Enemy warlord = _game.Enemies.FirstOrDefault(e => e != null && e.IsWarlord);
+                if (warlord != null)
+                {
+                    p2.DebugSetLock(warlord);
+                    p2.DebugSnapCameraToLock();
+                }
+                _game.Hud.ClearMessages();
+                await Frames(8);
+                await Shot("16_citadel_forest.png");
+                p2.DebugSetLock(null);
+                await Frames(2);
+            }
+
+            // 17-20. Болото, нагорье, тоннели и алтарь болот.
+            (string id, string file, string campId, string extra)[] regionShots =
+            {
+                ("swamp", "17_swamp.png", "swamp_crossing", "altar"),
+                ("highlands", "18_highlands.png", "high_pass", ""),
+                ("underground", "19_tunnels.png", "under_bridge", ""),
+            };
+            foreach (var (rid, file, campId, extra) in regionShots)
+            {
+                _game.EnterCave("Тролль вернулся в логово.");
+                await Frames(3);
+                _game.TravelFromCave(rid);
+                _game.EnterRegion(rid);
+                await Frames(10);
+                RegionLayoutBase layout = RegionLayouts.Get(rid);
+                PlayerController p2 = _game.Player;
+                CampDef camp = layout.GetCamp(campId);
+                Vector3 look = layout.CampLocalToWorld(camp, new Vector3(0f, 1.8f, 0f));
+                Vector3 pos = layout.CampLocalToWorld(camp, new Vector3(0f, 0.15f, 24f));
+                pos.Y = layout.Height(pos.X, pos.Z) + 0.15f;
+                p2.DebugTeleport(pos, FaceYaw(pos, look), -0.14f);
+                p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                p2.DebugRefill();
+                _game.Hud.ClearMessages();
+                await Frames(8);
+                await Shot(file);
+
+                if (extra == "altar")
+                {
+                    SecondaryPointDef altar = layout.SecondaryPoints.FirstOrDefault(s => s.Kind == SecondaryKind.Altar);
+                    if (altar != null)
+                    {
+                        Vector3 aLook = new(altar.X, layout.Height(altar.X, altar.Z) + 1.2f, altar.Z);
+                        Vector3 aPos = new(altar.X, 0f, altar.Z + 8.5f);
+                        aPos.Y = layout.Height(aPos.X, aPos.Z) + 0.15f;
+                        p2.DebugTeleport(aPos, FaceYaw(aPos, aLook), -0.14f);
+                        p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                        _game.Hud.ClearMessages();
+                        await Frames(8);
+                        await Shot("20_swamp_altar.png");
+                    }
+                }
+            }
 
             await Frames(3);
             GD.Print("ScreenshotDirector: done");
