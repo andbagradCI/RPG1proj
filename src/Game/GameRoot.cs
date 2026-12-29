@@ -80,6 +80,8 @@ public partial class GameRoot : Node
     public DialogueScene ActiveDialogue => _dialogueScene;
     public int DialogueHover { get; set; } = -1;
     public float DeltaF { get; private set; }
+    /// <summary>Время игры в секундах (для ветра/опасностей регионов).</summary>
+    public float PlayTime { get; private set; }
     public bool ScreenshotMode { get; private set; }
     public bool SuppressSave { get; set; }
 
@@ -593,6 +595,10 @@ public partial class GameRoot : Node
             InitializeRegions(FixedSeed);
             Check(NemesisDefs.Regions.Length == 4, "4 regions");
             Check(RegionLayouts.All.Length == 4, "4 layouts");
+            Check(SwampRegionLayout.Instance.Hazards.Length == 5 && SwampRegionLayout.Instance.EnemyAggroMult < 0.8f, "swamp hazards + fog");
+            Check(HighlandsRegionLayout.Instance.HighGroundDamageBonus > 0.1f && HighlandsRegionLayout.Instance.HasWindGusts, "highlands height bonus + wind");
+            Check(UndergroundRegionLayout.Instance.Rooms.Count >= 20 && UndergroundRegionLayout.Instance.Corridors.Any(c => c.IsRamp)
+                && UndergroundRegionLayout.Instance.Hazards.Length == 3, "underground tunnel network + rockfalls");
             Check(!IsRegionUnlocked("swamp") && !IsRegionUnlocked("highlands") && !IsRegionUnlocked("underground"), "locked at level 1");
             Check(!TravelFromCave("swamp"), "cannot travel to locked swamp");
             Check(CurrentRegionId == "forest", "stays in forest when locked");
@@ -680,6 +686,16 @@ public partial class GameRoot : Node
             Check(Screen == GameScreen.Forest && RegionLayouts.Current.RegionId == "forest", "entered forest");
             Check(Enemies.Any(e => e != null && e.IsWarlord), "forest citadel warlord exists");
             Check(Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey >= 100 && e.SpawnKey < 110), "forest citadel guards exist");
+
+            // Тоннели: сеть на трёх горизонтах, полководец на среднем, глубинный масштаб врагов.
+            EnterCave("smoke");
+            Check(TravelFromCave("underground"), "travel to underground");
+            EnterRegion("underground");
+            Check(Screen == GameScreen.Forest && RegionLayouts.Current.RegionId == "underground", "entered underground tunnel network");
+            Check(Enemies.Any(e => e != null && e.IsWarlord && Math.Abs(e.GlobalPosition.Y - (-3.2f + 2.68f)) < 0.6f), "underground warlord on middle level");
+            Enemy deepEnemy = Enemies.FirstOrDefault(e => e != null && !e.IsCaptain && e.CampId == "under_crypt" && e.GlobalPosition.Y < -5f);
+            Check(deepEnemy != null && deepEnemy.RegionHealthMult > CraftingDefs.EnemyHealthMult(3) * 1.25f, "underground deep enemy scaled ×1.3");
+            Check(RegionLayouts.Current.Height(0f, -44f) > RegionLayouts.Current.Height(-40f, 36f) + 5f, "tunnel depth levels differ");
             GD.Print($"[smoke] regions: days forest={_regions["forest"].World.Day} swamp={_regions["swamp"].World.Day} highlands={_regions["highlands"].World.Day} underground={_regions["underground"].World.Day}, commanders={DefeatedCommanderCount}/4");
             CloseDialogue();
             GC.Collect();
@@ -698,6 +714,7 @@ public partial class GameRoot : Node
     public override void _Process(double delta)
     {
         DeltaF = (float)delta;
+        PlayTime += (float)delta;
         if (_smokeNemesis)
         {
             if (_nemesisSmokeDone)
@@ -828,6 +845,10 @@ public partial class GameRoot : Node
                 OpenMap();
                 return;
             }
+            if (!IsDialogueOpen && Player.State != PlayerState.Dead && !ScreenshotMode && !ScreenshotInvulnerable)
+            {
+                UpdateRegionHazards(DeltaF);
+            }
             if (fPressed && Player.State != PlayerState.Dead)
             {
                 RegionLayoutBase layout = RegionLayouts.Current;
@@ -868,6 +889,12 @@ public partial class GameRoot : Node
 
     private string _pendingDeathNote = "";
     private bool _prevN;
+    private float[] _hazardTimers = Array.Empty<float>();
+    private bool[] _hazardWarned = Array.Empty<bool>();
+    private bool[] _hazardHit = Array.Empty<bool>();
+    private float _hazardDamageAccum;
+    private float _bogMsgCd;
+    private bool _wasWindActive;
 
     // ===== Nemesis: регионы, отдых, новая игра =====
 
@@ -1498,6 +1525,7 @@ public partial class GameRoot : Node
             SpawnSpiritWolf(Player, 2, 10.0 * Build.Mods.SetRangerScale, 99999f);
         }
 
+        ResetRegionHazards();
         SpawnRegionEnemies();
         SpawnCitadelGuards();
         SpawnNemesisInForest();
@@ -1909,6 +1937,146 @@ public partial class GameRoot : Node
     {
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
+    }
+
+    // ===== Природные опасности регионов (M6+) =====
+
+    private void ResetRegionHazards()
+    {
+        RegionLayoutBase layout = RegionLayouts.Current;
+        int n = layout.Hazards != null ? layout.Hazards.Length : 0;
+        _hazardTimers = new float[n];
+        _hazardWarned = new bool[n];
+        _hazardHit = new bool[n];
+        _hazardDamageAccum = 0f;
+        _bogMsgCd = 0f;
+        _wasWindActive = false;
+        if (Player != null) Player.SetBogSlow(false);
+    }
+
+    /// <summary>Тик опасностей региона: ядовитые топи болота, обвалы тоннелей, порывы ветра нагорий.</summary>
+    private void UpdateRegionHazards(float dt)
+    {
+        if (Player == null || Player.State == PlayerState.Dead) return;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        if (layout.HasWindGusts)
+        {
+            bool active = layout.WindActiveAt(PlayTime);
+            if (active && !_wasWindActive) Hud.PushMessage("Порыв горного ветра!", Palette.Hex("#cfe0f5"), 1.8f);
+            _wasWindActive = active;
+        }
+        RegionHazardDef[] hazards = layout.Hazards;
+        if (hazards == null || hazards.Length == 0)
+        {
+            Player.SetBogSlow(false);
+            return;
+        }
+        if (_hazardTimers == null || _hazardTimers.Length != hazards.Length) ResetRegionHazards();
+        Vector3 pp = Player.GlobalPosition;
+        bool hasBog = false, hasRockfall = false;
+        foreach (RegionHazardDef h in hazards)
+        {
+            if (h.Kind == RegionHazardKind.PoisonBog) hasBog = true;
+            else if (h.Kind == RegionHazardKind.Rockfall) hasRockfall = true;
+        }
+
+        bool inBog = false;
+        if (hasBog)
+        {
+            foreach (RegionHazardDef h in hazards)
+            {
+                if (h.Kind != RegionHazardKind.PoisonBog) continue;
+                float dx = pp.X - h.X, dz = pp.Z - h.Z;
+                if (dx * dx + dz * dz <= h.Radius * h.Radius)
+                {
+                    inBog = true;
+                    break;
+                }
+            }
+            Player.SetBogSlow(inBog);
+            _bogMsgCd = Mathf.Max(0f, _bogMsgCd - dt);
+            if (inBog && _bogMsgCd <= 0f)
+            {
+                _bogMsgCd = 3.5f;
+                Hud.PushMessage("Ядовитая топь! Трога замедлен и отравлен.", Palette.Hex("#8fbf6f"), 1.3f);
+            }
+            _hazardDamageAccum += dt;
+            if (_hazardDamageAccum >= 0.25f)
+            {
+                float tickDt = _hazardDamageAccum;
+                _hazardDamageAccum = 0f;
+                double dps = 2.5;
+                if (inBog) Player.ApplyDamage(dps * tickDt);
+                foreach (Enemy e in new List<Enemy>(Enemies))
+                {
+                    if (e == null || !e.IsAlive || e.Dormant) continue;
+                    Vector3 ep = e.GlobalPosition;
+                    bool eBog = false;
+                    foreach (RegionHazardDef h in hazards)
+                    {
+                        if (h.Kind != RegionHazardKind.PoisonBog) continue;
+                        float dx = ep.X - h.X, dz = ep.Z - h.Z;
+                        if (dx * dx + dz * dz <= h.Radius * h.Radius) { eBog = true; break; }
+                    }
+                    if (eBog)
+                    {
+                        e.ApplySlow(0.7f, 0.45f);
+                        e.ReceiveHazardDamage(dps * tickDt, 0f, "poison_bog");
+                    }
+                }
+            }
+        }
+        else
+        {
+            Player.SetBogSlow(false);
+            _hazardDamageAccum = 0f;
+        }
+
+        if (hasRockfall)
+        {
+            for (int i = 0; i < hazards.Length; i++)
+            {
+                RegionHazardDef h = hazards[i];
+                if (h.Kind != RegionHazardKind.Rockfall) continue;
+                _hazardTimers[i] += dt;
+                float gy = layout.Height(h.X, h.Z);
+                Vector3 center = new(h.X, gy + 0.08f, h.Z);
+                if (!_hazardWarned[i] && _hazardTimers[i] >= 4.4f)
+                {
+                    _hazardWarned[i] = true;
+                    FxRing.Spawn(WorldRoot, center, h.Radius, Palette.Hex("#ffb347"), 1.15f);
+                    float pd = new Vector2(pp.X - h.X, pp.Z - h.Z).Length();
+                    if (pd <= h.Radius + 7f) Hud.PushMessage($"Обвал: {h.NameRu}!", Palette.Hex("#ffb347"), 1.3f);
+                }
+                if (!_hazardHit[i] && _hazardTimers[i] >= 5.5f)
+                {
+                    _hazardHit[i] = true;
+                    FxRing.Spawn(WorldRoot, new Vector3(h.X, gy + 0.12f, h.Z), h.Radius, Palette.Hex("#ff7a3d"), 0.35f);
+                    float pd = new Vector2(pp.X - h.X, pp.Z - h.Z).Length();
+                    if (pd <= h.Radius + 0.4f && Mathf.Abs(pp.Y - gy) < 3.2f)
+                    {
+                        Player.ReceiveHazardDamage(24.0, 1.0f);
+                    }
+                    foreach (Enemy e in new List<Enemy>(Enemies))
+                    {
+                        if (e == null || !e.IsAlive || e.Dormant) continue;
+                        Vector3 ep = e.GlobalPosition;
+                        float ed = new Vector2(ep.X - h.X, ep.Z - h.Z).Length();
+                        if (ed <= h.Radius + 0.4f && Mathf.Abs(ep.Y - gy) < 3.2f)
+                        {
+                            double dmg = 30.0 * layout.EnemyDepthMultAt(ep.Y);
+                            e.ReceiveHazardDamage(dmg, 1.1f, "rockfall");
+                        }
+                    }
+                }
+                if (_hazardTimers[i] >= 8.5f)
+                {
+                    _hazardTimers[i] = 0f;
+                    _hazardWarned[i] = false;
+                    _hazardHit[i] = false;
+                }
+            }
+        }
     }
 
     // ===== Вторичные точки регионов =====

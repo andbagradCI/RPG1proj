@@ -120,8 +120,9 @@ public partial class Enemy : CharacterBody3D
         _camp = string.IsNullOrEmpty(CampId) ? null : RegionLayouts.Current.GetCamp(CampId);
         _ramps = _camp != null ? RegionLayouts.Current.GetCampRamps(_camp) : Array.Empty<CampRamp>();
         _home = home;
-        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult;
-        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult;
+        float depthMult = RegionLayouts.Current.EnemyDepthMultAt(home.Y);
+        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult * depthMult;
+        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult * depthMult;
         Health = def.MaxHealth * RegionHealthMult;
         Stamina = 100;
         _rng.Seed = (ulong)(seed * 7919 + 17);
@@ -237,10 +238,12 @@ public partial class Enemy : CharacterBody3D
     /// </summary>
     private Vector3 NavigateDirection(Vector3 targetPos, Vector3 directDir)
     {
-        if (_camp == null || _ramps.Length == 0) return directDir;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        Vector3 netDir = layout.GuideDirection(GlobalPosition, targetPos, directDir);
+        if (_camp == null || _ramps.Length == 0) return netDir;
         // «Верх» — только помост/площадки/пандус внутри крепости; холмы и овраги снаружи — обычный рельеф.
         bool targetHigh = InFort(targetPos) && targetPos.Y > 1.3f;
-        Vector3 local = RegionLayouts.Current.WorldToCampLocal(_camp, GlobalPosition);
+        Vector3 local = layout.WorldToCampLocal(_camp, GlobalPosition);
         Vector3 localForward = new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw)); // локальная +Z (вниз с помоста)
         Vector3 localRight = new Vector3(Mathf.Cos(_camp.Yaw), 0f, -Mathf.Sin(_camp.Yaw)); // локальная +X
 
@@ -249,8 +252,8 @@ public partial class Enemy : CharacterBody3D
         if (Mathf.Abs(local.X - rampCenterX) < ForestLayout.RampHalfWidth + 0.35f
             && local.Z > ForestLayout.RampTopZ - 0.9f && local.Z < ForestLayout.RampBottomZ + 0.9f)
         {
-            if (targetHigh && local.Z <= ForestLayout.RampTopZ - 0.45f) return directDir; // уже на помосте
-            if (!targetHigh && local.Z >= ForestLayout.RampBottomZ - 0.1f) return directDir; // уже на земле
+            if (targetHigh && local.Z <= ForestLayout.RampTopZ - 0.45f) return netDir; // уже на помосте
+            if (!targetHigh && local.Z >= ForestLayout.RampBottomZ - 0.1f) return netDir; // уже на земле
             float lean = Mathf.Clamp((rampCenterX - local.X) * 1.6f, -0.9f, 0.9f);
             Vector3 along = targetHigh ? -localForward : localForward;
             Vector3 dir = along + localRight * lean;
@@ -258,7 +261,7 @@ public partial class Enemy : CharacterBody3D
         }
 
         bool selfHigh = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
-        if (selfHigh == targetHigh) return directDir;
+        if (selfHigh == targetHigh) return netDir;
         bool goingUp = targetHigh;
 
         // 2. Выбираем ближайший удобный пандус.
@@ -556,7 +559,7 @@ public partial class Enemy : CharacterBody3D
                 Health = MaxHealth;
                 Stamina = 100;
             }
-            if (dist <= (float)Def.AggroRange && player != null && player.State != PlayerState.Dead)
+            if (dist <= (float)Def.AggroRange * RegionLayouts.Current.EnemyAggroMult && player != null && player.State != PlayerState.Dead)
             {
                 _aggro = true;
                 _state = EnemyState.Chase;
@@ -564,7 +567,7 @@ public partial class Enemy : CharacterBody3D
             return;
         }
 
-        if (dist <= (float)Def.AggroRange && player != null && player.State != PlayerState.Dead)
+        if (dist <= (float)Def.AggroRange * RegionLayouts.Current.EnemyAggroMult && player != null && player.State != PlayerState.Dead)
         {
             _aggro = true;
             _state = EnemyState.Chase;
@@ -619,8 +622,9 @@ public partial class Enemy : CharacterBody3D
             if (!IsOnFloor()) v.Y -= 22f * dt;
             else v.Y = -0.5f;
         }
-        v.X = flatVelocity.X;
-        v.Z = flatVelocity.Z;
+        Vector3 wind = _game != null ? RegionLayouts.Current.WindVectorAt(GlobalPosition, _game.PlayTime) : Vector3.Zero;
+        v.X = flatVelocity.X + wind.X;
+        v.Z = flatVelocity.Z + wind.Z;
         Velocity = v;
         MoveAndSlide();
 
@@ -789,6 +793,14 @@ public partial class Enemy : CharacterBody3D
 
     /// <summary>Попадание снаряда/руны игрока (учитывает адаптации, щит и будит участника события).</summary>
     public void ReceivePlayerProjectileHit(double raw, bool magic, string source) => ApplyIncomingDamage(raw, magic, source, true);
+
+    /// <summary>Урон от опасности региона (топь, обвал): не засчитывается игроку как убийство и не даёт наград.</summary>
+    public void ReceiveHazardDamage(double amount, float stagger, string source)
+    {
+        if (_state == EnemyState.Dead || amount <= 0) return;
+        ApplyIncomingDamage(amount, false, string.IsNullOrEmpty(source) ? "hazard" : source, false);
+        if (stagger > 0f && _state != EnemyState.Dead && !_retreating) EnterStagger(stagger);
+    }
 
     public void ApplyMark(float seconds)
     {

@@ -46,6 +46,7 @@ public partial class RegionWorld : Node3D
         BuildExitArch();
         BuildCamps();
         SecondaryPointBuilder.BuildAll(this, _layout, _styleKind);
+        BuildHazards();
         BuildBackdrop();
         BuildDecor();
     }
@@ -104,17 +105,17 @@ public partial class RegionWorld : Node3D
                     BackgroundMode = Godot.Environment.BGMode.Color,
                     BackgroundColor = Palette.Hex("#05070a"),
                     AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                    AmbientLightColor = Palette.Hex("#59647c"),
-                    AmbientLightEnergy = 0.45f,
+                    AmbientLightColor = Palette.Hex("#6f7c96"),
+                    AmbientLightEnergy = 0.70f,
                     FogEnabled = true,
-                    FogLightColor = Palette.Hex("#0b1018"),
-                    FogDensity = 0.010f,
+                    FogLightColor = Palette.Hex("#10151f"),
+                    FogDensity = 0.006f,
                 };
                 sun = new DirectionalLight3D
                 {
-                    RotationDegrees = new Vector3(-65f, -20f, 0f),
-                    LightColor = Palette.Hex("#8fa4c8"),
-                    LightEnergy = 0.12f,
+                    RotationDegrees = new Vector3(-58f, -24f, 0f),
+                    LightColor = Palette.Hex("#a8bcd8"),
+                    LightEnergy = 0.30f,
                     ShadowEnabled = false,
                 };
                 break;
@@ -271,24 +272,30 @@ public partial class RegionWorld : Node3D
             }
             case CampStyleKind.Underground:
             {
-                Color low = Palette.Hex("#232832");
-                Color mid = Palette.Hex("#2e3440");
-                Color high = Palette.Hex("#3b4252");
-                Color c = h < 0.14f
-                    ? low.Lerp(mid, Mathf.Clamp(h / 0.14f, 0f, 1f))
-                    : mid.Lerp(high, Mathf.Clamp((h - 0.14f) / 0.3f, 0f, 1f));
-                float variation = 0.92f + 0.08f * Mathf.Sin(x * 0.27f + 0.8f) * Mathf.Cos(z * 0.23f - 0.4f);
-                c = new Color(c.R * variation, c.G * variation, c.B * variation);
-                if (slope > 0.07f)
+                UndergroundRegionLayout ug = UndergroundRegionLayout.Instance;
+                if (ug.TryGetTunnelFloor(x, z, out float fy))
                 {
-                    float k = Mathf.Clamp((slope - 0.07f) / 0.22f, 0f, 0.6f);
-                    c = c.Lerp(Palette.Hex("#465066"), k);
+                    // Пол тоннеля: цвет по горизонту (верх / средний / нижний), на пандусах — плавный переход.
+                    Color level0 = Palette.Hex("#5d5a52");
+                    Color level1 = Palette.Hex("#4a5563");
+                    Color level2 = Palette.Hex("#3b3a55");
+                    float depth = Mathf.Clamp(-fy / 3.2f, 0f, 2f);
+                    Color c = depth <= 1f ? level0.Lerp(level1, depth) : level1.Lerp(level2, depth - 1f);
+                    // Лёгкая вариация и затемнение у стен (граница с породой).
+                    float variation = 0.94f + 0.06f * Mathf.Sin(x * 0.27f + 0.8f) * Mathf.Cos(z * 0.23f - 0.4f);
+                    c = new Color(c.R * variation, c.G * variation, c.B * variation);
+                    bool nearRock = !ug.IsTunnelFloor(x + 1.25f, z) || !ug.IsTunnelFloor(x - 1.25f, z)
+                        || !ug.IsTunnelFloor(x, z + 1.25f) || !ug.IsTunnelFloor(x, z - 1.25f);
+                    if (nearRock) c = c.Darkened(0.16f);
+                    return c;
                 }
-                if (!_layout.IsInsidePlayable(x, z, 1.5f))
-                {
-                    c = c.Lerp(Palette.Hex("#151a22"), 0.65f);
-                }
-                return c;
+                // Монолитная порода вне сети тоннелей.
+                Color rockA = Palette.Hex("#232730");
+                Color rockB = Palette.Hex("#2b303b");
+                float mix = 0.5f + 0.5f * Mathf.Sin(x * 0.13f + z * 0.11f + 0.7f) * Mathf.Cos(z * 0.09f - x * 0.07f);
+                Color r = rockA.Lerp(rockB, Mathf.Clamp(mix, 0f, 1f));
+                float rv = 0.90f + 0.10f * Mathf.Sin(x * 0.41f + 0.3f) * Mathf.Cos(z * 0.37f - 0.5f);
+                return new Color(r.R * rv, r.G * rv, r.B * rv);
             }
             default:
                 return Palette.Hex("#556b4a");
@@ -360,6 +367,17 @@ public partial class RegionWorld : Node3D
     private void BuildPaths()
     {
         _paths.Clear();
+        if (_layout is UndergroundRegionLayout ug)
+        {
+            // В тоннелях тропы-рельсы идут строго по коридорам сети (по полу, включая наклонные пандусы).
+            foreach (TunnelCorridorDef c in ug.Corridors)
+            {
+                float width = Mathf.Clamp(c.HalfWidth * 0.9f, 2.6f, 3.8f);
+                _paths.Add((V(c.Ax, 0, c.Az), V(c.Bx, 0, c.Bz), width));
+            }
+            BuildTrailRibbons();
+            return;
+        }
         Vector3 mouth = V(_layout.SpawnX, 0, _layout.SpawnZ - 2.0f);
         Vector3 hub = V(_layout.HubX, 0, _layout.HubZ);
         CampDef[] camps = _layout.Camps;
@@ -413,18 +431,11 @@ public partial class RegionWorld : Node3D
                 rough = 0.95f;
                 break;
         }
+        bool requireFloor = _styleKind == CampStyleKind.Underground;
         var trails = new List<(List<Vector2> pts, float halfWidth)>();
         foreach (var (a, b, width) in _paths)
         {
-            var pts = new List<Vector2>();
-            float len = new Vector2(b.X - a.X, b.Z - a.Z).Length();
-            int n = Mathf.Max(1, Mathf.CeilToInt(len / 2.5f));
-            for (int i = 0; i <= n; i++)
-            {
-                float t = i / (float)n;
-                pts.Add(new Vector2(a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t));
-            }
-            trails.Add((pts, width * 0.5f));
+            CollectStrips(trails, new Vector2(a.X, a.Z), new Vector2(b.X, b.Z), width * 0.5f, requireFloor);
         }
         AddRibbonMesh(trails, 0.055f, color, rough);
 
@@ -434,25 +445,44 @@ public partial class RegionWorld : Node3D
             var railStrips = new List<(List<Vector2> pts, float halfWidth)>();
             foreach (var (a, b, _) in _paths)
             {
-                float len = new Vector2(b.X - a.X, b.Z - a.Z).Length();
-                int n = Mathf.Max(1, Mathf.CeilToInt(len / 2.5f));
-                Vector2 dir = new Vector2(b.X - a.X, b.Z - a.Z);
+                Vector2 pa = new(a.X, a.Z);
+                Vector2 pb = new(b.X, b.Z);
+                Vector2 dir = pb - pa;
                 if (dir.LengthSquared() < 1e-6f) continue;
                 dir = dir.Normalized();
-                Vector2 perp = new Vector2(-dir.Y, dir.X);
+                Vector2 perp = new(-dir.Y, dir.X);
                 foreach (float side in new[] { -0.42f, 0.42f })
                 {
-                    var pts = new List<Vector2>();
-                    for (int i = 0; i <= n; i++)
-                    {
-                        float t = i / (float)n;
-                        pts.Add(new Vector2(a.X + (b.X - a.X) * t, a.Z + (b.Z - a.Z) * t) + perp * side);
-                    }
-                    railStrips.Add((pts, 0.09f));
+                    CollectStrips(railStrips, pa + perp * side, pb + perp * side, 0.09f, requireFloor);
                 }
             }
             AddRibbonMesh(railStrips, 0.075f, railColor, 0.35f);
         }
+    }
+
+    /// <summary>Разбивает отрезок на полосы ленты, отбрасывая участки вне пола тоннеля (чтобы ленты не летали над породой).</summary>
+    private void CollectStrips(List<(List<Vector2> pts, float halfWidth)> dest, Vector2 a, Vector2 b, float halfWidth, bool requireFloor)
+    {
+        float len = a.DistanceTo(b);
+        int n = Mathf.Max(1, Mathf.CeilToInt(len / 2.5f));
+        List<Vector2> run = null;
+        for (int i = 0; i <= n; i++)
+        {
+            float t = i / (float)n;
+            Vector2 p = a + (b - a) * t;
+            bool ok = !requireFloor || UndergroundRegionLayout.Instance.IsTunnelFloor(p.X, p.Y);
+            if (ok)
+            {
+                run ??= new List<Vector2>();
+                run.Add(p);
+            }
+            else if (run != null)
+            {
+                if (run.Count >= 2) dest.Add((run, halfWidth));
+                run = null;
+            }
+        }
+        if (run != null && run.Count >= 2) dest.Add((run, halfWidth));
     }
 
     private void AddRibbonMesh(List<(List<Vector2> pts, float halfWidth)> strips, float yOffset, Color color, float roughness)
@@ -624,6 +654,189 @@ public partial class RegionWorld : Node3D
         }
     }
 
+    // ===== Визуал опасных зон (ядовитые топи болота, обвалы тоннелей) =====
+
+    private static int SeedOf(string id)
+    {
+        int sum = 17;
+        if (string.IsNullOrEmpty(id)) return sum;
+        unchecked
+        {
+            foreach (char ch in id) sum = sum * 31 + ch;
+        }
+        return sum & 0x7fffffff;
+    }
+
+    private void BuildHazards()
+    {
+        RegionHazardDef[] hazards = _layout.Hazards;
+        if (hazards == null) return;
+        foreach (RegionHazardDef h in hazards)
+        {
+            if (h == null) continue;
+            if (h.Kind == RegionHazardKind.PoisonBog) BuildBogHazard(h);
+            else if (h.Kind == RegionHazardKind.Rockfall) BuildRockfallHazard(h);
+        }
+    }
+
+    /// <summary>Ядовитая топь: маслянистое тёмно-зелёное пятно с лопастями, пузырями, костями и тусклым зелёным светом.</summary>
+    private void BuildBogHazard(RegionHazardDef h)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)(SeedOf(h.Id) + 900) };
+        float cy = _layout.Height(h.X, h.Z);
+        var root = new Node3D { Name = h.Id, Position = V(h.X, cy, h.Z) };
+        AddChild(root);
+        Color deep = Palette.Hex("#1c2a20");
+        Color mid = Palette.Hex("#243425");
+        Color slime = Palette.Hex("#31452c");
+
+        // Основное пятно и лопасти, повторяющие рельеф.
+        var main = Palette.Cylinder(h.Radius, h.Radius * 0.96f, 0.05f, deep, V(0, 0.08f, 0), 24, false, root);
+        main.Scale = new Vector3(1f, 1f, 0.92f);
+        Palette.Cylinder(h.Radius * 0.64f, h.Radius * 0.6f, 0.035f, mid, V(0.2f, 0.105f, -0.15f), 20, false, root).Rotation = V(0, 0.6f, 0);
+        for (int i = 0; i < 5; i++)
+        {
+            float a = i * Mathf.Tau / 5f + rng.Randf() * 0.5f;
+            float d = h.Radius * (0.44f + rng.Randf() * 0.22f);
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            float ly = _layout.Height(h.X + lx, h.Z + lz) - cy;
+            float r = h.Radius * (0.32f + rng.Randf() * 0.16f);
+            Palette.Cylinder(r, r * 0.92f, 0.04f, i % 2 == 0 ? mid : slime, V(lx, ly + 0.075f, lz), 16, false, root);
+        }
+        // Маслянистые разводы.
+        for (int i = 0; i < 4; i++)
+        {
+            float a = rng.Randf() * Mathf.Tau;
+            float d = h.Radius * rng.RandfRange(0.15f, 0.55f);
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            float ly = _layout.Height(h.X + lx, h.Z + lz) - cy;
+            float r = h.Radius * rng.RandfRange(0.12f, 0.22f);
+            var slick = Palette.Cylinder(r, r, 0.02f, Palette.Hex("#3d5a3a"), V(lx, ly + 0.105f, lz), 12, true, root);
+            slick.Rotation = V(0, rng.Randf() * 3f, 0);
+        }
+        // Пузыри.
+        int bubbles = 6 + rng.RandiRange(0, 3);
+        for (int i = 0; i < bubbles; i++)
+        {
+            float a = rng.Randf() * Mathf.Tau;
+            float d = h.Radius * Mathf.Sqrt(rng.Randf()) * 0.68f;
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            float ly = _layout.Height(h.X + lx, h.Z + lz) - cy;
+            float r = rng.RandfRange(0.08f, 0.18f);
+            var bub = Palette.Sphere(r, i % 3 == 0 ? Palette.Hex("#7fae6a") : Palette.Hex("#4f7a55"), V(lx, ly + 0.13f, lz), i % 3 == 0, root);
+            bub.Scale = new Vector3(1f, 0.55f, 1f);
+        }
+        // Кости по краю топи.
+        for (int i = 0; i < 3; i++)
+        {
+            float a = rng.Randf() * Mathf.Tau;
+            float d = h.Radius * rng.RandfRange(0.55f, 0.85f);
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            float gy = _layout.Height(h.X + lx, h.Z + lz);
+            var bone = Palette.Cylinder(0.045f, 0.05f, rng.RandfRange(0.34f, 0.55f), Palette.Hex("#cfc9b0"), V(lx, gy - cy + 0.1f, lz), 5, false, root);
+            bone.Rotation = V(Mathf.Pi / 2f, rng.Randf() * 3f, 0);
+        }
+        // Редкий камыш у кромки.
+        for (int i = 0; i < 2; i++)
+        {
+            float a = rng.Randf() * Mathf.Tau;
+            float d = h.Radius * 0.92f;
+            float wx = h.X + Mathf.Cos(a) * d;
+            float wz = h.Z + Mathf.Sin(a) * d;
+            if (!_layout.IsInsidePlayable(wx, wz, 1.5f)) continue;
+            RegionDecor.AddReedCluster(this, V(wx, _layout.Height(wx, wz), wz), 0.75f + rng.Randf() * 0.4f, rng);
+        }
+        // Тусклый болотный свет.
+        AddChild(new OmniLight3D
+        {
+            Position = V(h.X, cy + 1.3f, h.Z),
+            LightColor = Palette.Hex("#8fd86a"),
+            LightEnergy = 0.7f,
+            OmniRange = h.Radius + 2f,
+        });
+    }
+
+    /// <summary>Зона обвала: растрескавшаяся земля, обломки, сломанные крепления и слабый пыльный свет.</summary>
+    private void BuildRockfallHazard(RegionHazardDef h)
+    {
+        var rng = new RandomNumberGenerator { Seed = (ulong)(SeedOf(h.Id) + 1300) };
+        float cy = _layout.Height(h.X, h.Z);
+        var root = new Node3D { Name = h.Id, Position = V(h.X, cy, h.Z) };
+        AddChild(root);
+        UndergroundRegionLayout ug = UndergroundRegionLayout.Instance;
+        Color dirt = Palette.Hex("#2a2622");
+        Color dirtLight = Palette.Hex("#3a332b");
+        Color crack = Palette.Hex("#15141a");
+        Color[] rockCols = { Palette.Hex("#4a443c"), Palette.Hex("#5b554c"), Palette.Hex("#38342f") };
+
+        // Подложка из плоских пятен, повторяющих пол/пандус.
+        (float x, float z, float r, Color c)[] patches =
+        {
+            (0f, 0f, h.Radius * 0.95f, dirt),
+            (0.35f, 0.15f, h.Radius * 0.68f, dirtLight),
+            (-0.5f, 0.3f, h.Radius * 0.55f, dirt),
+            (0.2f, -0.45f, h.Radius * 0.5f, dirtLight),
+            (-0.25f, -0.25f, h.Radius * 0.42f, dirt),
+        };
+        foreach (var p in patches)
+        {
+            float lx = p.x * h.Radius, lz = p.z * h.Radius;
+            if (!ug.TryGetTunnelFloor(h.X + lx, h.Z + lz, out float fy)) continue;
+            var disc = Palette.Cylinder(p.r, p.r * 0.94f, 0.045f, p.c, V(lx, fy - cy + 0.06f, lz), 20, false, root);
+            disc.Rotation = V(0, rng.Randf() * 3f, 0);
+        }
+        // Трещины.
+        for (int i = 0; i < 5; i++)
+        {
+            float a = i * Mathf.Pi / 5f + rng.RandfRange(-0.2f, 0.2f);
+            float d = h.Radius * rng.RandfRange(0.2f, 0.4f);
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            if (!ug.TryGetTunnelFloor(h.X + lx, h.Z + lz, out float fy)) continue;
+            float len = h.Radius * rng.RandfRange(0.9f, 1.4f);
+            var cr = Palette.Box(V(0.1f, 0.025f, len), crack, V(lx, fy - cy + 0.09f, lz), true, root);
+            cr.Rotation = V(0, a + Mathf.Pi / 2f + rng.RandfRange(-0.35f, 0.35f), 0);
+        }
+        // Обломки камней.
+        int stones = 9 + rng.RandiRange(0, 3);
+        for (int i = 0; i < stones; i++)
+        {
+            float a = rng.Randf() * Mathf.Tau;
+            float d = h.Radius * Mathf.Sqrt(rng.Randf()) * 0.76f;
+            float lx = Mathf.Cos(a) * d, lz = Mathf.Sin(a) * d;
+            if (!ug.TryGetTunnelFloor(h.X + lx, h.Z + lz, out float fy)) continue;
+            float s = rng.RandfRange(0.28f, 0.62f);
+            Color rc = rockCols[i % rockCols.Length];
+            var stone = Palette.Box(V(s * 1.15f, s * 0.75f, s), rc, V(lx, fy - cy + s * 0.32f, lz), false, root);
+            stone.Rotation = V(rng.RandfRange(-0.35f, 0.35f), rng.Randf() * 3f, rng.RandfRange(-0.35f, 0.35f));
+        }
+        // Сломанные деревянные крепления.
+        (float x, float z, float h, float rx, float rz, float yaw)[] posts =
+        {
+            (1.75f, 1.15f, 1.9f, 0.22f, 0.35f, 0.5f),
+            (-1.65f, -1.3f, 1.5f, -0.28f, -0.3f, 1.4f),
+            (-1.9f, 1.2f, 0.9f, 0.5f, 0.1f, 2.2f),
+        };
+        foreach (var p in posts)
+        {
+            if (!ug.TryGetTunnelFloor(h.X + p.x, h.Z + p.z, out float fy)) continue;
+            var post = Palette.Box(V(0.2f, p.h, 0.2f), Palette.Hex("#4a3a2a"), V(p.x, fy - cy + p.h * 0.42f, p.z), false, root);
+            post.Rotation = V(p.rx, p.yaw, p.rz);
+        }
+        if (ug.TryGetTunnelFloor(h.X + 0.5f, h.Z - 0.9f, out float by))
+        {
+            var beam = Palette.Box(V(0.24f, 0.2f, 2.4f), Palette.Hex("#3d3024"), V(0.5f, by - cy + 0.2f, -0.9f), false, root);
+            beam.Rotation = V(0.05f, 0.8f, 0.12f);
+        }
+        // Слабый пыльно-оранжевый свет-маркер.
+        AddChild(new OmniLight3D
+        {
+            Position = V(h.X, cy + 1.7f, h.Z),
+            LightColor = Palette.Hex("#ffb27a"),
+            LightEnergy = 0.6f,
+            OmniRange = h.Radius + 1.5f,
+        });
+    }
+
     // ===== Фон за границами игровой зоны =====
 
     private void BuildBackdrop()
@@ -714,27 +927,6 @@ public partial class RegionWorld : Node3D
         foreach (Vector2 q in placed)
         {
             if (q.DistanceTo(p) < margin + 0.9f) return false;
-        }
-        return true;
-    }
-
-    private bool IsFreeLandmark(float x, float z, List<Vector2> placed)
-    {
-        if (!_layout.IsInsidePlayable(x, z, 1.5f)) return false;
-        Vector2 p = new(x, z);
-        float pathDist = DistanceToPath(x, z, out float halfWidth);
-        if (pathDist < halfWidth + 1.8f) return false;
-        foreach (CampDef camp in _layout.Forts)
-        {
-            if (new Vector2(x - camp.X, z - camp.Z).Length() < RegionLayoutBase.PalisadeRadius + 2.5f) return false;
-        }
-        foreach (SecondaryPointDef sp in _layout.SecondaryPoints)
-        {
-            if (new Vector2(x - sp.X, z - sp.Z).Length() < 6f) return false;
-        }
-        foreach (Vector2 q in placed)
-        {
-            if (q.DistanceTo(p) < 2.2f) return false;
         }
         return true;
     }
@@ -936,46 +1128,95 @@ public partial class RegionWorld : Node3D
 
     // ----- Подземелье -----
 
+    private static bool FindRoom(UndergroundRegionLayout ug, string id, out TunnelRoomDef room)
+    {
+        foreach (TunnelRoomDef r in ug.Rooms)
+        {
+            if (r.Id == id)
+            {
+                room = r;
+                return true;
+            }
+        }
+        room = null;
+        return false;
+    }
+
     private void BuildUndergroundDecor()
     {
+        UndergroundRegionLayout ug = UndergroundRegionLayout.Instance;
         var rng = new RandomNumberGenerator { Seed = 5501 };
         var placed = new List<Vector2>();
         float ceil = UndergroundRegionLayout.CeilingY;
         Color[] rockCols = { Palette.Hex("#2f3540"), Palette.Hex("#38404c"), Palette.Hex("#2a2f39") };
+        Color[] crystalCols = { Palette.Hex("#6fa8ff"), Palette.Hex("#8f7bff"), Palette.Hex("#5fd0c8") };
 
-        // Колонны до потолка.
+        // Свет в узлах сети: тёплый верх, холодный средний, фиолетовый нижний.
+        BuildNodeLamp(ug, "hub0", 2.0f, 2.0f, Palette.Hex("#ffd08a"), 1.35f, 15f, true, 2.6f);
+        BuildNodeLamp(ug, "hub1", 2.0f, 2.0f, Palette.Hex("#9fc8ff"), 1.35f, 15f, true, 2.6f);
+        BuildNodeLamp(ug, "hub2", 2.0f, 2.0f, Palette.Hex("#b9a0ff"), 1.4f, 15f, true, 2.6f);
+        BuildNodeLamp(ug, "e1", 1.8f, 1.8f, Palette.Hex("#ffcf90"), 1.15f, 11f, true, 2.4f);
+        // rampw — тесная площадка на пандусе: без столба, только парящий светящийся кристалл.
+        if (FindRoom(ug, "rampw", out TunnelRoomDef rampRoom))
+        {
+            AddTunnelOrb(V(rampRoom.X, rampRoom.Y + 1.5f, rampRoom.Z), Palette.Hex("#ffe0a8"), 1.1f, 10f);
+        }
+
+        // Свет и кристаллы в тупиках-урочищах.
+        foreach (TunnelRoomDef room in ug.Rooms)
+        {
+            if (room == null || !room.Id.StartsWith("remote")) continue;
+            Color glow = room.Y > -1.6f ? Palette.Hex("#9fc8ff") : (room.Y > -4.8f ? Palette.Hex("#ffcf90") : Palette.Hex("#c0a8ff"));
+            RegionDecor.AddCrystalCluster(this, V(room.X, room.Y - 0.04f, room.Z), 0.95f, crystalCols, rng);
+            AddChild(new OmniLight3D
+            {
+                Position = V(room.X, room.Y + 2.0f, room.Z),
+                LightColor = glow,
+                LightEnergy = 1.0f,
+                OmniRange = 9.5f,
+            });
+        }
+
+        // Свет на входах в лагеря (снаружи частокола, сбоку от ворот).
+        foreach (CampDef camp in _layout.Forts)
+        {
+            Vector3 lp = _layout.CampLocalToWorld(camp, new Vector3(3.0f, 0f, 18.0f));
+            if (!ug.TryGetTunnelFloor(lp.X, lp.Z, out float fy)) continue;
+            if (!_layout.IsInsidePlayable(lp.X, lp.Z, 0.5f)) continue;
+            BuildTunnelLamp(V(lp.X, fy, lp.Z), Palette.Hex("#ffcf90"), 0.95f, 11f, 2.6f);
+        }
+
+        // --- Декор только вне проходимой сети (на монолитной породе) и под потолком ---
+        // Колонны от породы до потолка.
         int added = 0, attempts = 0;
-        while (added < 13 && attempts < 2600)
+        while (added < 24 && attempts < 3600)
         {
             attempts++;
-            float x = rng.RandfRange(_layout.MinX + 4f, _layout.MaxX - 4f);
-            float z = rng.RandfRange(_layout.MinZ + 4f, _layout.MaxZ - 4f);
-            if (!IsFreeSpot(x, z, 4.4f, placed)) continue;
-            float baseY = _layout.Height(x, z) - 0.25f;
+            float x = rng.RandfRange(_layout.MinX + 3f, _layout.MaxX - 3f);
+            float z = rng.RandfRange(_layout.MinZ + 3f, _layout.MaxZ - 3f);
+            if (!IsRockSpot(x, z, 3.2f, placed)) continue;
+            float baseY = UndergroundRegionLayout.RockY - 0.25f;
             float height = ceil - baseY;
             RegionDecor.AddColumn(this, V(x, baseY, z), 0.75f + rng.Randf() * 0.6f, height, rockCols[added % rockCols.Length], rng);
             placed.Add(new Vector2(x, z));
             added++;
         }
-
-        // Сталагмиты.
+        // Сталагмиты на породе.
         added = 0; attempts = 0;
-        while (added < 46 && attempts < 2400)
+        while (added < 54 && attempts < 3600)
         {
             attempts++;
             float x = rng.RandfRange(_layout.MinX + 2f, _layout.MaxX - 2f);
             float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
-            if (!IsFreeSpot(x, z, 1.6f, placed)) continue;
-            float h = _layout.Height(x, z);
+            if (!IsRockSpot(x, z, 2.2f, placed)) continue;
             float radius = 0.32f + rng.Randf() * 0.5f;
             float height = 0.9f + rng.Randf() * 2.2f;
-            RegionDecor.AddStalagmite(this, V(x, h - 0.04f, z), radius, height, rockCols[added % rockCols.Length], rng);
+            RegionDecor.AddStalagmite(this, V(x, UndergroundRegionLayout.RockY - 0.04f, z), radius, height, rockCols[added % rockCols.Length], rng);
             placed.Add(new Vector2(x, z));
             added++;
         }
-
-        // Сталактиты под потолком.
-        for (int i = 0; i < 38; i++)
+        // Сталактиты под потолком (свисают сверху, ходьбе не мешают).
+        for (int i = 0; i < 46; i++)
         {
             float x = rng.RandfRange(_layout.MinX + 2f, _layout.MaxX - 2f);
             float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
@@ -983,56 +1224,109 @@ public partial class RegionWorld : Node3D
             float height = 1.0f + rng.Randf() * 2.4f;
             RegionDecor.AddStalactite(this, V(x, ceil, z), radius, height, Palette.Hex("#242a34"), rng);
         }
-
-        // Светящиеся грибы.
+        // Светящиеся грибы на породе.
         added = 0; attempts = 0;
-        while (added < 22 && attempts < 1600)
+        while (added < 22 && attempts < 2200)
         {
             attempts++;
             float x = rng.RandfRange(_layout.MinX + 2f, _layout.MaxX - 2f);
             float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
-            if (!IsFreeSpot(x, z, 1.8f, placed)) continue;
-            RegionDecor.AddMushroomCluster(this, V(x, _layout.Height(x, z), z), 0.85f + rng.Randf() * 0.5f, rng);
+            if (!IsRockSpot(x, z, 2.2f, placed)) continue;
+            RegionDecor.AddMushroomCluster(this, V(x, UndergroundRegionLayout.RockY, z), 0.85f + rng.Randf() * 0.5f, rng);
             placed.Add(new Vector2(x, z));
             added++;
         }
-
-        // Кристаллы у выхода, цитадели и в свободных местах.
-        Color[] crystalCols = { Palette.Hex("#6fa8ff"), Palette.Hex("#8f7bff"), Palette.Hex("#5fd0c8") };
-        AddLandmarkCrystal(_layout.SpawnX + 5.6f, _layout.SpawnZ - 1.2f, 1.0f, crystalCols, rng, placed, true);
-        AddLandmarkCrystal(_layout.SpawnX - 5.6f, _layout.SpawnZ - 1.2f, 0.9f, crystalCols, rng, placed, false);
-        if (_layout.Citadel != null)
-        {
-            AddLandmarkCrystal(_layout.Citadel.X - 25f, _layout.Citadel.Z + 6f, 1.1f, crystalCols, rng, placed, true);
-        }
+        // Кристаллы на породе.
         added = 0; attempts = 0;
-        while (added < 12 && attempts < 1400)
+        while (added < 16 && attempts < 2200)
         {
             attempts++;
             float x = rng.RandfRange(_layout.MinX + 3f, _layout.MaxX - 3f);
             float z = rng.RandfRange(_layout.MinZ + 3f, _layout.MaxZ - 3f);
-            if (!IsFreeSpot(x, z, 2.6f, placed)) continue;
-            RegionDecor.AddCrystalCluster(this, V(x, _layout.Height(x, z) - 0.05f, z), 0.85f + rng.Randf() * 0.5f, crystalCols, rng);
+            if (!IsRockSpot(x, z, 2.4f, placed)) continue;
+            RegionDecor.AddCrystalCluster(this, V(x, UndergroundRegionLayout.RockY - 0.04f, z), 0.85f + rng.Randf() * 0.5f, crystalCols, rng);
+            placed.Add(new Vector2(x, z));
+            added++;
+        }
+        // Каменные глыбы на породе.
+        added = 0; attempts = 0;
+        while (added < 26 && attempts < 1800)
+        {
+            attempts++;
+            float x = rng.RandfRange(_layout.MinX + 2f, _layout.MaxX - 2f);
+            float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
+            if (!IsRockSpot(x, z, 2.2f, placed)) continue;
+            float s = 0.45f + rng.Randf() * 0.7f;
+            var rock = Palette.Sphere(s, rockCols[added % rockCols.Length], V(x, UndergroundRegionLayout.RockY + s * 0.25f, z), false, this);
+            rock.Scale = new Vector3(1.2f, 0.68f, 1.05f);
+            rock.Rotation = V(0, rng.Randf() * 3f, 0.1f);
             placed.Add(new Vector2(x, z));
             added++;
         }
     }
 
-    private void AddLandmarkCrystal(float x, float z, float scale, Color[] cols, RandomNumberGenerator rng, List<Vector2> placed, bool withLight)
+    /// <summary>Свободное место на монолитной породе (вне пола тоннелей) с запасом от границ проходимой сети.</summary>
+    private bool IsRockSpot(float x, float z, float margin, List<Vector2> placed)
     {
-        if (!IsFreeLandmark(x, z, placed)) return;
-        float y = _layout.Height(x, z);
-        RegionDecor.AddCrystalCluster(this, V(x, y - 0.05f, z), scale, cols, rng);
-        if (withLight)
+        if (!_layout.IsInsidePlayable(x, z, 1.5f)) return false;
+        UndergroundRegionLayout ug = UndergroundRegionLayout.Instance;
+        if (ug.IsTunnelFloor(x, z)) return false;
+        if (new Vector2(x - _layout.SpawnX, z - (_layout.SpawnZ - 3f)).Length() < 14f) return false;
+        if (new Vector2(x - _layout.ExitX, z - _layout.ExitZ).Length() < 12f) return false;
+        for (int i = 0; i < 8; i++)
         {
-            AddChild(new OmniLight3D
-            {
-                Position = V(x, y + 1.4f, z),
-                LightColor = cols[0],
-                LightEnergy = 1.0f,
-                OmniRange = 8f,
-            });
+            float a = i * Mathf.Tau / 8f;
+            if (ug.IsTunnelFloor(x + Mathf.Cos(a) * margin, z + Mathf.Sin(a) * margin)) return false;
+            if (ug.IsTunnelFloor(x + Mathf.Cos(a + 0.4f) * margin * 0.62f, z + Mathf.Sin(a + 0.4f) * margin * 0.62f)) return false;
         }
-        placed.Add(new Vector2(x, z));
+        foreach (Vector2 q in placed)
+        {
+            if (q.DistanceTo(new Vector2(x, z)) < margin + 0.8f) return false;
+        }
+        return true;
+    }
+
+    private void BuildNodeLamp(UndergroundRegionLayout ug, string roomId, float ox, float oz, Color glow, float energy, float range, bool withPost, float postHeight)
+    {
+        if (!FindRoom(ug, roomId, out TunnelRoomDef room)) return;
+        float x = room.X + ox, z = room.Z + oz;
+        float y = room.Y;
+        if (ug.TryGetTunnelFloor(x, z, out float floorY)) y = floorY;
+        if (withPost) BuildTunnelLamp(V(x, y, z), glow, energy, range, postHeight);
+        else AddTunnelOrb(V(x, y + 1.5f, z), glow, energy, range);
+    }
+
+    /// <summary>Фонарный столб с тёплым/холодным светильником (без коллизий).</summary>
+    private void BuildTunnelLamp(Vector3 basePos, Color glow, float energy, float range, float postHeight)
+    {
+        var post = new Node3D { Position = basePos };
+        AddChild(post);
+        Palette.Cylinder(0.08f, 0.12f, postHeight, Palette.Hex("#2a2d36"), V(0, postHeight * 0.5f, 0), 6, false, post);
+        Palette.Box(V(0.44f, 0.08f, 0.44f), Palette.Hex("#3a3e48"), V(0, postHeight + 0.02f, 0), false, post);
+        var cage = Palette.Box(V(0.3f, 0.36f, 0.3f), glow, V(0, postHeight + 0.26f, 0), true, post);
+        cage.MaterialOverride = Palette.Emissive(glow, 1f);
+        Palette.Box(V(0.4f, 0.08f, 0.4f), Palette.Hex("#23262d"), V(0, postHeight + 0.48f, 0), false, post);
+        post.AddChild(new OmniLight3D
+        {
+            Position = V(0, postHeight + 0.35f, 0),
+            LightColor = glow,
+            LightEnergy = energy,
+            OmniRange = range,
+        });
+    }
+
+    /// <summary>Парящий светящийся кристалл-фонарь для тесных площадок (без столба).</summary>
+    private void AddTunnelOrb(Vector3 pos, Color glow, float energy, float range)
+    {
+        var orb = Palette.Sphere(0.22f, glow, pos, false, this);
+        orb.MaterialOverride = Palette.Emissive(glow, 1f);
+        Palette.Cylinder(0.28f, 0.28f, 0.06f, Palette.Hex("#3a3e48"), V(pos.X, pos.Y - 0.26f, pos.Z), 10, false, this);
+        AddChild(new OmniLight3D
+        {
+            Position = pos,
+            LightColor = glow,
+            LightEnergy = energy,
+            OmniRange = range,
+        });
     }
 }

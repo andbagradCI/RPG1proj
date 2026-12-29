@@ -108,6 +108,20 @@ public partial class PlayerController : CharacterBody3D
     private Vector3 _leapTarget;
     private float _flurryTimer;
     private float _flurryTickTimer;
+    private bool _bogSlow;
+    private float _highGroundMsgCd;
+
+    /// <summary>Тролль в ядовитой топи (болото): замедление и урон по времени.</summary>
+    public void SetBogSlow(bool inBog) => _bogSlow = inBog;
+    public bool IsInBog => _bogSlow;
+
+    /// <summary>Урон от опасности региона (обвал): не блокируется, может оглушить.</summary>
+    public void ReceiveHazardDamage(double amount, float stagger)
+    {
+        if (_state == PlayerState.Dead || GameRoot.ScreenshotInvulnerable) return;
+        ApplyDamage(amount);
+        if (_state != PlayerState.Dead && stagger > 0f) ReceiveStagger(stagger, false);
+    }
 
     // Сетовые бонусы экипировки (2/4/6 частей одного архетипа-редкости).
     private float _blockCounterTimer;     // Рыцарь 2 «Ответный удар»
@@ -456,6 +470,7 @@ public partial class PlayerController : CharacterBody3D
         _riposteTimer = Mathf.Max(0f, _riposteTimer - dt);
         _cheatDeathCooldown = Mathf.Max(0f, _cheatDeathCooldown - dt);
         _cheatDeathInvuln = Mathf.Max(0f, _cheatDeathInvuln - dt);
+        _highGroundMsgCd = Mathf.Max(0f, _highGroundMsgCd - dt);
         _huntBuffTimer = Mathf.Max(0f, _huntBuffTimer - dt);
         _spellChargeTimer = Mathf.Max(0f, _spellChargeTimer - dt);
         _hopeHealCooldown = Mathf.Max(0f, _hopeHealCooldown - dt);
@@ -544,8 +559,10 @@ public partial class PlayerController : CharacterBody3D
 
         Vector3 moveDir = CameraForwardFlat() * (-input.Y) + CameraRightFlat() * input.X;
         float speed = (float)Derived.MoveSpeed * speedMult * (_huntBuffTimer > 0f ? (float)(1.0 + 0.25 * Derived.Mods.SetRangerScale) : 1f);
-        velocity.X = moveDir.X * speed;
-        velocity.Z = moveDir.Z * speed;
+        if (_bogSlow) speed *= 0.6f;
+        Vector3 wind = _game != null ? RegionLayouts.Current.WindVectorAt(GlobalPosition, _game.PlayTime) : Vector3.Zero;
+        velocity.X = moveDir.X * speed + wind.X;
+        velocity.Z = moveDir.Z * speed + wind.Z;
         Velocity = velocity;
         MoveAndSlide();
 
@@ -636,6 +653,8 @@ public partial class PlayerController : CharacterBody3D
         double damage = ComputeMeleeDamage();
         double staggerMult = Derived.Mods.StaggerPowerMult;
         double guardBreakMult = 1.0 + Derived.Mods.GuardBreakBonus;
+        float highGroundBonus = RegionLayouts.Current.HighGroundDamageBonus;
+        bool highGroundHit = false;
         bool any = false;
         bool landedAny = false;
         // Дуэлянт 6 «Вихрь»: после рывка атака бьёт по кругу.
@@ -666,7 +685,13 @@ public partial class PlayerController : CharacterBody3D
                 float angle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(forward.Dot(to.Normalized()), -1f, 1f)));
                 if (angle > Balance.PlayerMeleeHalfAngleDeg) continue;
             }
-            MeleeResolution res = e.ReceiveMeleeAttack(_attackDir, damage, staggerMult, guardBreakMult);
+            double hitDamage = damage;
+            if (highGroundBonus > 0f && GlobalPosition.Y > e.GlobalPosition.Y + 1.2f)
+            {
+                hitDamage *= 1.0 + highGroundBonus;
+                highGroundHit = true;
+            }
+            MeleeResolution res = e.ReceiveMeleeAttack(_attackDir, hitDamage, staggerMult, guardBreakMult);
             any = true;
             bool landed = (res.Outcome == MeleeOutcome.Hit || res.Outcome == MeleeOutcome.GuardBroken) && res.Damage > 0;
             if (landed) landedAny = true;
@@ -727,6 +752,11 @@ public partial class PlayerController : CharacterBody3D
         if (any && _leapTimer <= 0f)
         {
             FxRing.Spawn(_game.WorldRoot, GlobalPosition + forward * 1.4f + new Vector3(0, 0.02f, 0), whirl ? 2.4f : 0.9f, new Color(1, 1, 1, 0.35f), 0.18f);
+        }
+        if (highGroundHit && landedAny && _highGroundMsgCd <= 0f)
+        {
+            _highGroundMsgCd = 2.5f;
+            _game.Hud.PushMessage("Удар с возвышенности! +20% урона", Palette.Hex("#ffd98a"), 0.9f);
         }
         // «Ответный удар» / «Рипост» / «Вихрь» расходуются этой атакой.
         _blockCounterTimer = 0f;

@@ -18,6 +18,7 @@ public partial class MapScreen : Control
     private readonly List<(Vector2 pos, CaptainState cap)> _captainMarkers = new();
     private readonly List<(Vector2 pos, NemesisEventState ev)> _eventMarkers = new();
     private readonly List<(Vector2 pos, SecondaryPointDef pt)> _pointMarkers = new();
+    private readonly List<(Vector2 pos, float r, RegionHazardDef def)> _hazardMarkers = new();
     private readonly Dictionary<string, ImageTexture> _reliefCache = new();
     private GameRoot _game;
     private ImageTexture _relief;
@@ -92,6 +93,15 @@ public partial class MapScreen : Control
         _trails.Clear();
         RegionLayoutBase layout = _layout;
         if (layout == null) return;
+        if (layout is UndergroundRegionLayout ug)
+        {
+            // В тоннелях тропы повторяют коридоры сети (включая наклонные пандусы между горизонтами).
+            foreach (TunnelCorridorDef c in ug.Corridors)
+            {
+                _trails.Add((new Vector3(c.Ax, 0f, c.Az), new Vector3(c.Bx, 0f, c.Bz)));
+            }
+            return;
+        }
         Vector3 mouth = new(layout.SpawnX, 0f, layout.SpawnZ - 2f);
         Vector3 hub = new(layout.HubX, 0f, layout.HubZ);
         CampDef[] camps = layout.Camps;
@@ -135,13 +145,6 @@ public partial class MapScreen : Control
     }
 
     // ===== Растровая подложка рельефа =====
-
-    private static float OutsideDistance(RegionLayoutBase layout, float x, float z)
-    {
-        float dx = Mathf.Max(Mathf.Max(layout.MinX - x, 0f), x - layout.MaxX);
-        float dz = Mathf.Max(Mathf.Max(layout.MinZ - z, 0f), z - layout.MaxZ);
-        return Mathf.Sqrt(dx * dx + dz * dz);
-    }
 
     private ImageTexture BuildReliefTexture(RegionLayoutBase layout)
     {
@@ -332,53 +335,50 @@ public partial class MapScreen : Control
         }
     }
 
-    /// <summary>Подземелье: тёмный сине-серый камень с подсветкой у лагерей, цитадели, точек и развилки.</summary>
+    /// <summary>
+    /// Подземелье: связная сеть тоннелей на трёх горизонтах (0 / −3.2 / −6.4) на фоне тёмной породы.
+    /// Пол комнат и коридоров окрашен по горизонту, на пандусах — плавный переход; у стен — тёмная кромка.
+    /// </summary>
     private void BuildUndergroundRelief(Image img, RegionLayoutBase layout, int w, int h)
     {
-        Color low = Palette.Hex("#20252f");
-        Color mid = Palette.Hex("#2a313d");
-        Color high = Palette.Hex("#374050");
-        Color lit = Palette.Hex("#55647e");
-        Color outerDark = Palette.Hex("#12161f");
-        Color outerRock = Palette.Hex("#1e2531");
+        UndergroundRegionLayout ug = layout as UndergroundRegionLayout ?? UndergroundRegionLayout.Instance;
+        Color level0 = Palette.Hex("#6f8494");
+        Color level1 = Palette.Hex("#4f6f86");
+        Color level2 = Palette.Hex("#5a4f86");
+        Color rockA = Palette.Hex("#101318");
+        Color rockB = Palette.Hex("#171b22");
         for (int py = 0; py < h; py++)
         {
             float z = Mathf.Lerp(_worldZMin, _worldZMax, (py + 0.5f) / h);
             for (int px = 0; px < w; px++)
             {
                 float x = Mathf.Lerp(_worldXMin, _worldXMax, (px + 0.5f) / w);
-                float height = layout.Height(x, z);
-                float nw = layout.Height(x - 1.5f, z - 1.5f);
-                float shade = Mathf.Clamp(0.96f + (height - nw) * 0.5f, 0.8f, 1.2f);
                 Color c;
-                if (!layout.IsInsidePlayable(x, z, 0f))
+                if (ug.TryGetTunnelFloor(x, z, out float fy))
                 {
-                    float d = OutsideDistance(layout, x, z);
-                    c = outerDark.Lerp(outerRock, Mathf.Clamp(d / 12f, 0f, 1f));
+                    float depth = Mathf.Clamp(-fy / 3.2f, 0f, 2f);
+                    c = depth <= 1f ? level0.Lerp(level1, depth) : level1.Lerp(level2, depth - 1f);
+                    // Мягкая отмывка по соседям, если оба соседа тоже пол.
+                    float shade = 1f;
+                    if (ug.TryGetTunnelFloor(x - 1.5f, z - 1.5f, out float nwy) && ug.TryGetTunnelFloor(x + 1.5f, z + 1.5f, out float sey))
+                    {
+                        shade = Mathf.Clamp(0.98f + (fy - (nwy + sey) * 0.5f) * 0.14f, 0.82f, 1.18f);
+                    }
+                    bool nearRock = !ug.IsTunnelFloor(x - 1.6f, z) || !ug.IsTunnelFloor(x + 1.6f, z)
+                        || !ug.IsTunnelFloor(x, z - 1.6f) || !ug.IsTunnelFloor(x, z + 1.6f);
+                    if (nearRock) shade *= 0.78f;
+                    float variation = 0.96f + 0.04f * Mathf.Sin(x * 0.31f + 0.6f) * Mathf.Cos(z * 0.27f - 0.4f);
+                    float k = shade * variation;
+                    c = new Color(Mathf.Clamp(c.R * k, 0f, 1f), Mathf.Clamp(c.G * k, 0f, 1f), Mathf.Clamp(c.B * k, 0f, 1f));
                 }
                 else
                 {
-                    float t = Mathf.Clamp((height - 0.05f) / 0.4f, 0f, 1f);
-                    c = t < 0.5f ? low.Lerp(mid, Mathf.Clamp(t * 2f, 0f, 1f)) : mid.Lerp(high, Mathf.Clamp((t - 0.5f) * 2f, 0f, 1f));
-                    Vector2 p = new(x, z);
-                    float glow = 1f - Mathf.Clamp(p.DistanceTo(new Vector2(layout.HubX, layout.HubZ)) / 12f, 0f, 1f);
-                    foreach (CampDef camp in layout.Forts)
-                    {
-                        if (camp == null) continue;
-                        float g = 1f - Mathf.Clamp(new Vector2(x - camp.X, z - camp.Z).Length() / (RegionLayoutBase.PalisadeRadius + 6f), 0f, 1f);
-                        if (g > glow) glow = g;
-                    }
-                    foreach (SecondaryPointDef sp in layout.SecondaryPoints)
-                    {
-                        float g = 1f - Mathf.Clamp(new Vector2(x - sp.X, z - sp.Z).Length() / 10f, 0f, 1f);
-                        if (g > glow) glow = g;
-                    }
-                    c = c.Lerp(lit, Mathf.Clamp(glow * 0.55f, 0f, 0.55f));
+                    // Монолитная порода: тёмный фон с лёгкой вариацией.
+                    float mix = 0.5f + 0.5f * Mathf.Sin(x * 0.17f + z * 0.13f + 0.4f) * Mathf.Cos(z * 0.11f - x * 0.09f);
+                    c = rockA.Lerp(rockB, Mathf.Clamp(mix, 0f, 1f));
+                    float rv = 0.94f + 0.06f * Mathf.Sin(x * 0.43f + 0.2f) * Mathf.Cos(z * 0.39f - 0.5f);
+                    c = new Color(Mathf.Clamp(c.R * rv, 0f, 1f), Mathf.Clamp(c.G * rv, 0f, 1f), Mathf.Clamp(c.B * rv, 0f, 1f));
                 }
-                c = new Color(
-                    Mathf.Clamp(c.R * shade, 0f, 1f),
-                    Mathf.Clamp(c.G * shade, 0f, 1f),
-                    Mathf.Clamp(c.B * shade, 0f, 1f));
                 img.SetPixel(px, py, c);
             }
         }
@@ -510,6 +510,9 @@ public partial class MapScreen : Control
         {
             DrawLine(ToMap(a.X, a.Z), ToMap(b.X, b.Z), trailCol, 1.7f, true);
         }
+
+        // Опасные зоны (топи болота, обвалы тоннелей) — под маркерами лагерей и событий.
+        DrawHazardMarkers();
 
         // Лагеря-крепости.
         foreach (CampDef camp in _layout.Camps)
@@ -655,6 +658,45 @@ public partial class MapScreen : Control
         else if (_layout.RegionId == "underground")
         {
             Label(font, new Vector2(MapX0, MapY0 + MapH - 9f), "Г Л У Б И Н Ы", 10, new Color(0.6f, 0.72f, 0.9f, 0.55f), HorizontalAlignment.Center, MapW);
+        }
+    }
+
+    /// <summary>Маркеры опасных зон: зелёные круги-топи с пузырями и оранжевые значки обвалов.</summary>
+    private void DrawHazardMarkers()
+    {
+        _hazardMarkers.Clear();
+        RegionHazardDef[] hazards = _layout.Hazards;
+        if (hazards == null) return;
+        float pxPerMeter = MapW / (_worldXMax - _worldXMin);
+        foreach (RegionHazardDef h in hazards)
+        {
+            if (h == null) continue;
+            Vector2 p = ToMap(h.X, h.Z);
+            float r = Mathf.Clamp(h.Radius * pxPerMeter, 7f, 18f);
+            if (h.Kind == RegionHazardKind.PoisonBog)
+            {
+                Color fill = new(0.24f, 0.40f, 0.22f, 0.30f);
+                Color edge = new(0.50f, 0.74f, 0.38f, 0.70f);
+                DrawCircle(p, r, fill);
+                DrawArc(p, r, 0f, Mathf.Tau, 22, edge, 1.2f, true);
+                DrawCircle(p + new Vector2(-r * 0.28f, r * 0.12f), 1.6f, edge);
+                DrawCircle(p + new Vector2(r * 0.22f, -r * 0.24f), 1.3f, edge);
+                DrawCircle(p + new Vector2(r * 0.05f, r * 0.34f), 1.1f, edge);
+                _hazardMarkers.Add((p, r, h));
+            }
+            else if (h.Kind == RegionHazardKind.Rockfall)
+            {
+                Color fill = new(0.72f, 0.42f, 0.20f, 0.14f);
+                Color edge = new(0.95f, 0.62f, 0.36f, 0.80f);
+                DrawCircle(p, r, fill);
+                DrawArc(p, r, 0f, Mathf.Tau, 20, new Color(edge.R, edge.G, edge.B, 0.48f), 1.1f, true);
+                Vector2[] tri = { p + new Vector2(0f, -6.2f), p + new Vector2(5.6f, 4.2f), p + new Vector2(-5.6f, 4.2f) };
+                DrawColoredPolygon(tri, edge);
+                DrawPolyline(new[] { tri[0], tri[1], tri[2], tri[0] }, Palette.Hex("#2a1a10"), 1.2f, true);
+                DrawLine(p + new Vector2(0f, -2.2f), p + new Vector2(0f, 1.3f), Palette.Hex("#2a1a10"), 1.5f, true);
+                DrawCircle(p + new Vector2(0f, 2.7f), 0.9f, Palette.Hex("#2a1a10"));
+                _hazardMarkers.Add((p, r, h));
+            }
         }
     }
 
@@ -881,6 +923,7 @@ public partial class MapScreen : Control
         CaptainState cap = null;
         NemesisEventState evHit = null;
         SecondaryPointDef ptHit = null;
+        RegionHazardDef hazHit = null;
         bool citadelHit = false;
         Vector2 anchor = Vector2.Zero;
         NemesisWorld world = _game.Nemesis;
@@ -917,7 +960,14 @@ public partial class MapScreen : Control
                 if (mpos.DistanceTo(mouse) <= 13f) { evHit = ev; anchor = mpos; break; }
             }
         }
-        if (cap == null && evHit == null && ptHit == null && !citadelHit) return;
+        if (cap == null && ptHit == null && !citadelHit && evHit == null)
+        {
+            foreach (var (hpos, hr, hdef) in _hazardMarkers)
+            {
+                if (hpos.DistanceTo(mouse) <= Mathf.Max(hr, 9f)) { hazHit = hdef; anchor = hpos; break; }
+            }
+        }
+        if (cap == null && evHit == null && ptHit == null && !citadelHit && hazHit == null) return;
 
         var lines = new List<(string text, Color col, int size)>();
         string title;
@@ -966,6 +1016,15 @@ public partial class MapScreen : Control
             lines.Add((_citadelCleared ? "Полководец повержен, цитадель пуста." : "Полководец удерживает цитадель со стражей.",
                 _citadelCleared ? Palette.Hex("#8fd88f") : Palette.Hex("#f0c070"), 11));
             lines.Add(($"Край: {_layout.NameRu}", Palette.Hex("#9aa6bb"), 10));
+        }
+        else if (hazHit != null)
+        {
+            bool bog = hazHit.Kind == RegionHazardKind.PoisonBog;
+            title = bog ? $"Топь: {hazHit.NameRu}" : $"Обвал: {hazHit.NameRu}";
+            accent = bog ? Palette.Hex("#8fd86a") : Palette.Hex("#ffb27a");
+            lines.Add((bog ? "Ядовитая топь" : "Зона обвала", Palette.Hex("#a7b0c2"), 11));
+            lines.Add((bog ? "Замедляет и отравляет всех, кто входит в зону." : "После телеграфа с потолка падают камни: урон и оглушение.", Palette.Hex("#dfe5ee"), 11));
+            lines.Add(($"Радиус: {hazHit.Radius:0.#} м", Palette.Hex("#9aa6bb"), 10));
         }
         else
         {

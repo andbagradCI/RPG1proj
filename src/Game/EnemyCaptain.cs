@@ -79,8 +79,9 @@ public partial class Enemy
         EnemyArchetypeDef def = EnemyArchetypes.CaptainDef(state.Archetype);
         Setup(game, def, campId ?? "", home, seed);
         _captain = state;
-        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult * (state.IsWarlord ? 2.2 : 1.0);
-        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult * (state.IsWarlord ? 1.35 : 1.0);
+        float depthMult = RegionLayouts.Current.EnemyDepthMultAt(home.Y);
+        RegionHealthMult = RegionLayouts.Current.EnemyHealthMult * depthMult * (state.IsWarlord ? 2.2 : 1.0);
+        RegionDamageMult = RegionLayouts.Current.EnemyDamageMult * depthMult * (state.IsWarlord ? 1.35 : 1.0);
         _captainMaxHealth = Math.Round(arch.BaseHealth * CaptainRules.HealthMult(state) * RegionHealthMult);
         Health = _captainMaxHealth;
         Stamina = 100;
@@ -203,7 +204,7 @@ public partial class Enemy
 
         if (!_aggro)
         {
-            if (dist <= (float)Def.AggroRange + 2f)
+            if (dist <= (float)Def.AggroRange * RegionLayouts.Current.EnemyAggroMult + 2f)
             {
                 _aggro = true;
                 _state = EnemyState.Chase;

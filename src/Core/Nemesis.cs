@@ -354,11 +354,11 @@ public static class NemesisDefs
             },
             Pois = new[]
             {
-                new NemesisPoiDef { Index = 0, Name = "Обвал", X = -22f, Z = -50f },
-                new NemesisPoiDef { Index = 1, Name = "Подземное озеро", X = 28f, Z = -6f },
-                new NemesisPoiDef { Index = 2, Name = "Забытый алтарь", X = -30f, Z = -8f },
-                new NemesisPoiDef { Index = 3, Name = "Затопленный штрек", X = -58f, Z = -54f },
-                new NemesisPoiDef { Index = 4, Name = "Кристальный грот", X = 58f, Z = 60f },
+                new NemesisPoiDef { Index = 0, Name = "Обвал", X = -3f, Z = -32f },
+                new NemesisPoiDef { Index = 1, Name = "Подземное озеро", X = 8f, Z = -9f },
+                new NemesisPoiDef { Index = 2, Name = "Забытый алтарь", X = -28f, Z = 14f },
+                new NemesisPoiDef { Index = 3, Name = "Затопленный штрек", X = 55f, Z = 50f },
+                new NemesisPoiDef { Index = 4, Name = "Кристальный грот", X = -51f, Z = 22f },
             },
             RemoteSpawns = new[]
             {

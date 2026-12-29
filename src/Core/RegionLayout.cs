@@ -25,6 +25,50 @@ public sealed class SecondaryPointDef
     public float Radius { get; init; } = 3.6f;
 }
 
+/// <summary>Вид природной/подземной опасности региона.</summary>
+public enum RegionHazardKind
+{
+    PoisonBog,
+    Rockfall,
+}
+
+/// <summary>Опасная зона региона: ядовитая топь (болото) или зона обвала (тоннели).</summary>
+public sealed class RegionHazardDef
+{
+    public string Id { get; init; }
+    public RegionHazardKind Kind { get; init; }
+    public string NameRu { get; init; }
+    public float X { get; init; }
+    public float Z { get; init; }
+    public float Radius { get; init; } = 4.5f;
+}
+
+/// <summary>Комната/камера подземной сети тоннелей (лагерь, узел, точка, тупик).</summary>
+public sealed class TunnelRoomDef
+{
+    public string Id { get; init; }
+    public float X { get; init; }
+    public float Z { get; init; }
+    public float Y { get; init; }
+    public float Radius { get; init; }
+}
+
+/// <summary>Коридор подземной сети: соединяет две комнаты (плоский или наклонный пандус).</summary>
+public sealed class TunnelCorridorDef
+{
+    public string Id { get; init; }
+    public string AId { get; init; }
+    public string BId { get; init; }
+    public float Ax { get; init; }
+    public float Az { get; init; }
+    public float Ay { get; init; }
+    public float Bx { get; init; }
+    public float Bz { get; init; }
+    public float By { get; init; }
+    public float HalfWidth { get; init; }
+    public bool IsRamp => MathF.Abs(Ay - By) > 0.01f;
+}
+
 /// <summary>
 /// Общая география региона: границы, рельеф, лагеря, цитадель полководца, вторичные точки, спавн/выход.
 /// Лес реализован в ForestRegionLayout (делегирует в ForestLayout/Terrain), остальные регионы — здесь же.
@@ -87,6 +131,40 @@ public abstract class RegionLayoutBase
     public abstract float Height(float x, float z);
     /// <summary>Постоянный бонус алтаря региона (+1 к стату).</summary>
     public abstract StatType AltarStat { get; }
+
+    /// <summary>Опасные зоны региона (ядовитые топи болота, обвалы тоннелей).</summary>
+    public virtual RegionHazardDef[] Hazards => Array.Empty<RegionHazardDef>();
+    /// <summary>Множитель дальности обнаружения врагов (густой туман болота).</summary>
+    public virtual float EnemyAggroMult => 1f;
+    /// <summary>Бонус урона ближнего боя при атаке с возвышенности (нагорья).</summary>
+    public virtual float HighGroundDamageBonus => 0f;
+    /// <summary>Периодические порывы ветра (нагорья).</summary>
+    public virtual bool HasWindGusts => false;
+    public virtual float WindPeriod => 11f;
+    public virtual float WindDuration => 2.6f;
+    public virtual float WindStrength => 1.8f;
+    public virtual bool WindActiveAt(float time) => HasWindGusts && ((time + 5f) % WindPeriod) < WindDuration;
+    /// <summary>Вектор ветрового сноса в точке (в лагерях ветра нет).</summary>
+    public virtual Vector3 WindVectorAt(Vector3 pos, float time)
+    {
+        if (!HasWindGusts || !WindActiveAt(time)) return Vector3.Zero;
+        if (NearFort(pos, 6f)) return Vector3.Zero;
+        return new Vector3(0.94f, 0f, 0.34f).Normalized() * WindStrength;
+    }
+    /// <summary>Доп. множитель врагов по глубине погружения (тоннели: чем ниже, тем сильнее).</summary>
+    public virtual float EnemyDepthMultAt(float y) => 1f;
+    /// <summary>Направление движения ИИ с учётом сети тоннелей (по умолчанию — прямо к цели).</summary>
+    public virtual Vector3 GuideDirection(Vector3 from, Vector3 to, Vector3 directDir) => directDir;
+
+    protected bool NearFort(Vector3 pos, float extra)
+    {
+        foreach (CampDef c in Forts)
+        {
+            float dx = pos.X - c.X, dz = pos.Z - c.Z;
+            if (dx * dx + dz * dz <= (FortPadRadius + extra) * (FortPadRadius + extra)) return true;
+        }
+        return false;
+    }
 
     public IEnumerable<CampDef> Forts
     {
@@ -242,6 +320,15 @@ public sealed class SwampRegionLayout : RegionLayoutBase
     public override CampDef[] Camps => _camps;
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Wisdom;
+    public override float EnemyAggroMult => 0.75f;
+    public override RegionHazardDef[] Hazards { get; } =
+    {
+        new() { Id = "swamp_bog_1", Kind = RegionHazardKind.PoisonBog, NameRu = "Омут", X = -22f, Z = -52f, Radius = 5.0f },
+        new() { Id = "swamp_bog_2", Kind = RegionHazardKind.PoisonBog, NameRu = "Гиблая лужа", X = 26f, Z = -8f, Radius = 4.5f },
+        new() { Id = "swamp_bog_3", Kind = RegionHazardKind.PoisonBog, NameRu = "Трясина", X = -26f, Z = 20f, Radius = 4.5f },
+        new() { Id = "swamp_bog_4", Kind = RegionHazardKind.PoisonBog, NameRu = "Пиявья заводь", X = 20f, Z = 58f, Radius = 4.5f },
+        new() { Id = "swamp_bog_5", Kind = RegionHazardKind.PoisonBog, NameRu = "Топкий плёс", X = 0f, Z = 30f, Radius = 5.0f },
+    };
 
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
@@ -311,6 +398,8 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
     public override CampDef[] Camps => _camps;
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Strength;
+    public override float HighGroundDamageBonus => 0.20f;
+    public override bool HasWindGusts => true;
 
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
@@ -352,6 +441,11 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
 }
 
 /// <summary>Подземные тоннели: единый пол пещеры, лагери-залы, цитадель; стены и потолок строит мир.</summary>
+/// <summary>
+/// Глубокие штольни: сеть туннелей-камер и коридоров на трёх горизонтах погружения
+/// (верхний 0 м, средний −3.2 м, нижний −6.4 м). Вне сети — монолитная порода (RockY).
+/// Глубже — враги сильнее (×1.15 на среднем, ×1.30 на нижнем горизонте) и случаются обвалы.
+/// </summary>
 public sealed class UndergroundRegionLayout : RegionLayoutBase
 {
     public static readonly UndergroundRegionLayout Instance = new();
@@ -371,6 +465,10 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     public override float HubX => 0f;
     public override float HubZ => -38f;
     public const float CeilingY = 11.5f;
+    public const float RockY = 3.2f;
+    public const float Level0Y = 0f;
+    public const float Level1Y = -3.2f;
+    public const float Level2Y = -6.4f;
 
     private static readonly CampDef[] _camps =
     {
@@ -385,6 +483,13 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Intellect;
 
+    public override RegionHazardDef[] Hazards { get; } =
+    {
+        new() { Id = "under_rockfall_1", Kind = RegionHazardKind.Rockfall, NameRu = "Зыбкий свод", X = -3f, Z = -31f, Radius = 4.2f },
+        new() { Id = "under_rockfall_2", Kind = RegionHazardKind.Rockfall, NameRu = "Опасный забой", X = 31f, Z = 17f, Radius = 4.2f },
+        new() { Id = "under_rockfall_3", Kind = RegionHazardKind.Rockfall, NameRu = "Трещина", X = -33f, Z = 28f, Radius = 4.2f },
+    };
+
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
         new() { Id = "under_trial", Kind = SecondaryKind.Trial, NameRu = "Яма глубин", DescriptionRu = "Обвал-арена в дальней выработке: испытание глубинных стражей.", X = -62f, Z = 10f },
@@ -392,22 +497,237 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
         new() { Id = "under_cache", Kind = SecondaryKind.Cache, NameRu = "Забытый склад", DescriptionRu = "Захламлённый рудничный склад у старого штрека.", X = -4f, Z = 60f },
     };
 
+    private static readonly List<TunnelRoomDef> _rooms = new();
+    private static readonly List<TunnelCorridorDef> _corridors = new();
+    private static readonly Dictionary<string, int> _roomIndex = new();
+    private static readonly List<int>[] _adj;
+
+    public IReadOnlyList<TunnelRoomDef> Rooms => _rooms;
+    public IReadOnlyList<TunnelCorridorDef> Corridors => _corridors;
+
     static UndergroundRegionLayout()
     {
         AssignYaw(_camps, _citadel, 0f, -38f);
+        // Комнаты-камеры: лагеря, узлы, цитадель, вторичные точки, тупики-урочища.
+        AddRoom("spawn", 0f, -66f, Level0Y, 6f);
+        AddRoom("hub0", 0f, -44f, Level0Y, 8f);
+        AddRoom("stilts", -40f, -30f, Level0Y, 19.5f);
+        AddRoom("barracks", 38f, -28f, Level0Y, 19.5f);
+        AddRoom("hub1", -6f, -18f, Level1Y, 8f);
+        AddRoom("crossing", 0f, 6f, Level1Y, 19.5f);
+        AddRoom("e1", 22f, 0f, Level1Y, 7f);
+        AddRoom("citadel", 64f, -4f, Level1Y, 19.5f);
+        AddRoom("forge", 40f, 34f, Level1Y, 19.5f);
+        AddRoom("cache", -4f, 60f, Level1Y, 8f);
+        AddRoom("rampw", -28f, -8f, -4.8f, 1.5f);
+        AddRoom("hub2", -26f, 20f, Level2Y, 8f);
+        AddRoom("crypt", -40f, 36f, Level2Y, 19.5f);
+        AddRoom("trial", -62f, 10f, Level2Y, 8f);
+        AddRoom("altar", 62f, 58f, Level2Y, 8f);
+        AddRoom("remote0", -68f, -62f, Level0Y, 4.5f);
+        AddRoom("remote1", 68f, -60f, Level0Y, 4.5f);
+        AddRoom("remote2", -74f, 2f, Level2Y, 4.5f);
+        AddRoom("remote3", -76f, 18f, Level2Y, 4.5f);
+        AddRoom("remote4", -70f, 62f, Level2Y, 4.5f);
+        AddRoom("remote5", 74f, 62f, Level2Y, 4.5f);
+        AddRoom("remote6", -6f, 64f, Level1Y, 4.5f);
+        AddRoom("remote7", 72f, 12f, Level1Y, 4.5f);
+
+        _adj = new List<int>[_rooms.Count];
+        for (int i = 0; i < _rooms.Count; i++) _adj[i] = new List<int>();
+
+        // Коридоры: плоские (между комнатами одного горизонта) и наклонные пандусы между горизонтами.
+        Link("spawn", "hub0", 8f);
+        Link("hub0", "stilts", 8f);
+        Link("hub0", "barracks", 8f);
+        Link("hub0", "hub1", 7f);
+        Link("hub1", "crossing", 8f);
+        Link("hub1", "e1", 7f);
+        Link("e1", "citadel", 7.5f);
+        Link("e1", "forge", 8f);
+        Link("crossing", "cache", 7.5f);
+        Link("forge", "cache", 7f);
+        Link("hub1", "rampw", 6.5f);
+        Link("rampw", "hub2", 6.5f);
+        Link("hub2", "crypt", 8f);
+        Link("hub2", "trial", 7.5f);
+        Link("trial", "crypt", 7f);
+        Link("forge", "altar", 7f);
+        Link("stilts", "remote0", 8f);
+        Link("barracks", "remote1", 7.5f);
+        Link("trial", "remote2", 7f);
+        Link("trial", "remote3", 7f);
+        Link("crypt", "remote4", 7f);
+        Link("altar", "remote5", 7f);
+        Link("cache", "remote6", 7f);
+        Link("citadel", "remote7", 7f);
     }
+
+    private static void AddRoom(string id, float x, float z, float y, float radius)
+    {
+        _roomIndex[id] = _rooms.Count;
+        _rooms.Add(new TunnelRoomDef { Id = id, X = x, Z = z, Y = y, Radius = radius });
+    }
+
+    private static void Link(string aId, string bId, float width)
+    {
+        TunnelRoomDef a = _rooms[_roomIndex[aId]];
+        TunnelRoomDef b = _rooms[_roomIndex[bId]];
+        float dx = b.X - a.X, dz = b.Z - a.Z;
+        float dist = MathF.Sqrt(dx * dx + dz * dz);
+        float ax, az, ay, bx, bz, by;
+        if (MathF.Abs(a.Y - b.Y) < 0.01f)
+        {
+            // Плоский коридор: от центра до центра (комнаты одного уровня, перекрытия безопасны).
+            ax = a.X; az = a.Z; ay = a.Y;
+            bx = b.X; bz = b.Z; by = b.Y;
+        }
+        else
+        {
+            // Наклонный пандус: строго между границами комнат, без перекрытия разных уровней.
+            float ux = dist > 0.001f ? dx / dist : 1f;
+            float uz = dist > 0.001f ? dz / dist : 0f;
+            ax = a.X + ux * a.Radius; az = a.Z + uz * a.Radius; ay = a.Y;
+            bx = b.X - ux * b.Radius; bz = b.Z - uz * b.Radius; by = b.Y;
+        }
+        _corridors.Add(new TunnelCorridorDef
+        {
+            Id = aId + "_" + bId, AId = aId, BId = bId,
+            Ax = ax, Az = az, Ay = ay, Bx = bx, Bz = bz, By = by,
+            HalfWidth = width * 0.5f,
+        });
+        int ia = _roomIndex[aId], ib = _roomIndex[bId];
+        _adj[ia].Add(ib);
+        _adj[ib].Add(ia);
+    }
+
+    /// <summary>Попадает ли точка в проходимую часть сети тоннелей (комната или коридор).</summary>
+    public bool TryGetTunnelFloor(float x, float z, out float y)
+    {
+        for (int i = 0; i < _rooms.Count; i++)
+        {
+            TunnelRoomDef r = _rooms[i];
+            float dx = x - r.X, dz = z - r.Z;
+            if (dx * dx + dz * dz <= r.Radius * r.Radius)
+            {
+                y = r.Y;
+                return true;
+            }
+        }
+        for (int i = 0; i < _corridors.Count; i++)
+        {
+            TunnelCorridorDef c = _corridors[i];
+            float vx = c.Bx - c.Ax, vz = c.Bz - c.Az;
+            float len2 = vx * vx + vz * vz;
+            float t = len2 > 1e-6f ? Math.Clamp(((x - c.Ax) * vx + (z - c.Az) * vz) / len2, 0f, 1f) : 0f;
+            float px = c.Ax + vx * t, pz = c.Az + vz * t;
+            float dx = x - px, dz = z - pz;
+            if (dx * dx + dz * dz <= c.HalfWidth * c.HalfWidth)
+            {
+                y = c.Ay + (c.By - c.Ay) * t;
+                return true;
+            }
+        }
+        y = RockY;
+        return false;
+    }
+
+    public bool IsTunnelFloor(float x, float z) => TryGetTunnelFloor(x, z, out _);
 
     public override float Height(float x, float z)
     {
-        float h = 0.22f
-            + 0.12f * MathF.Sin(x * 0.070f + 0.9f) * MathF.Cos(z * 0.060f - 0.5f)
-            + 0.07f * MathF.Sin((x - z) * 0.090f + 0.3f);
-        float keep = 1f;
-        foreach (CampDef c in _camps) keep = MathF.Min(keep, PadKeep(x, z, c.X, c.Z, FortPadRadius, FortBlendRadius));
-        keep = MathF.Min(keep, PadKeep(x, z, _citadel.X, _citadel.Z, FortPadRadius, FortBlendRadius));
-        keep = MathF.Min(keep, PadKeep(x, z, SpawnX, SpawnZ, SpawnPadRadius, SpawnBlendRadius));
-        h *= keep;
-        return h;
+        TryGetTunnelFloor(x, z, out float y);
+        return y;
+    }
+
+    public override float EnemyDepthMultAt(float y)
+    {
+        if (y < -5.0f) return 1.30f;
+        if (y < -1.5f) return 1.15f;
+        return 1.0f;
+    }
+
+    private static int NearestRoomIndex(Vector3 pos)
+    {
+        int best = 0;
+        float bestD = float.MaxValue;
+        for (int i = 0; i < _rooms.Count; i++)
+        {
+            TunnelRoomDef r = _rooms[i];
+            float dx = pos.X - r.X, dz = pos.Z - r.Z;
+            float d = MathF.Sqrt(dx * dx + dz * dz) - r.Radius;
+            if (d < bestD)
+            {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static bool DirectLineWalkable(Vector3 from, Vector3 to)
+    {
+        float dx = to.X - from.X, dz = to.Z - from.Z;
+        float dist = MathF.Sqrt(dx * dx + dz * dz);
+        int steps = Math.Max(1, (int)MathF.Ceiling(dist / 1.0f));
+        for (int i = 0; i <= steps; i++)
+        {
+            float t = i / (float)steps;
+            if (!Instance.TryGetTunnelFloor(from.X + dx * t, from.Z + dz * t, out _)) return false;
+        }
+        return true;
+    }
+
+    public override Vector3 GuideDirection(Vector3 from, Vector3 to, Vector3 directDir)
+    {
+        if (DirectLineWalkable(from, to)) return directDir;
+        int start = NearestRoomIndex(from);
+        int goal = NearestRoomIndex(to);
+        if (start == goal) return directDir;
+        int n = _rooms.Count;
+        var dist = new float[n];
+        var prev = new int[n];
+        var used = new bool[n];
+        for (int i = 0; i < n; i++) { dist[i] = float.MaxValue; prev[i] = -1; }
+        dist[start] = 0f;
+        for (int iter = 0; iter < n; iter++)
+        {
+            int u = -1;
+            float best = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                if (!used[i] && dist[i] < best) { best = dist[i]; u = i; }
+            }
+            if (u < 0) break;
+            if (u == goal) break;
+            used[u] = true;
+            TunnelRoomDef ru = _rooms[u];
+            foreach (int v in _adj[u])
+            {
+                TunnelRoomDef rv = _rooms[v];
+                float ddx = rv.X - ru.X, ddz = rv.Z - ru.Z;
+                float nd = dist[u] + MathF.Sqrt(ddx * ddx + ddz * ddz) + MathF.Abs(rv.Y - ru.Y) * 8f;
+                if (nd < dist[v]) { dist[v] = nd; prev[v] = u; }
+            }
+        }
+        if (prev[goal] < 0) return directDir;
+        // Восстанавливаем путь start → ... → goal и берём первую комнату после стартовой.
+        var path = new List<int>();
+        for (int cur = goal; cur >= 0; cur = prev[cur])
+        {
+            path.Add(cur);
+            if (cur == start) break;
+        }
+        path.Reverse();
+        if (path.Count < 2) return directDir;
+        int next = path[1];
+        TunnelRoomDef target = _rooms[next];
+        Vector3 dir = new Vector3(target.X - from.X, 0f, target.Z - from.Z);
+        if (dir.LengthSquared() < 0.0001f)
+        {
+            dir = new Vector3(to.X - from.X, 0f, to.Z - from.Z);
+        }
+        return dir.LengthSquared() > 0.0001f ? dir.Normalized() : directDir;
     }
 }
 

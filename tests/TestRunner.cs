@@ -112,6 +112,7 @@ public partial class TestRunner : Node
         Run("Terrain.ReliefShapeAndPads", Terrain_ReliefShapeAndPads);
         Run("RegionLayouts.AllRegions", RegionLayouts_AllRegions);
         Run("RegionLayouts.CampsAndSecondaryPoints", RegionLayouts_CampsAndSecondaryPoints);
+        Run("RegionFeatures.UniqueMechanics", RegionFeatures_UniqueMechanics);
         Run("Warlords.DefsAndCreateState", Warlords_DefsAndCreateState);
 
         // 9. AbilityDefs
@@ -3174,13 +3175,14 @@ public partial class TestRunner : Node
                 AssertNear(layout.GroundY(camp), h, $"{id}/{camp.Id}: GroundY == Height", 1e-4);
             }
 
-            // Все 21 враг региона на неотрицательной высоте.
+            // Все 21 враг региона на конечной высоте (в тоннелях нижние горизонты имеют отрицательную Y).
             var spawns = layout.EnumerateSpawns3D().ToList();
             AssertEqual(spawns.Count, 21, $"{id}: EnumerateSpawns3D даёт 21 врага");
+            float minSpawnY = id == "underground" ? -9f : 0f;
             foreach (var sp in spawns)
             {
                 AssertTrue(float.IsFinite(sp.y), $"{id}/{sp.campId}: y спавна конечен");
-                AssertTrue(sp.y >= 0f, $"{id}/{sp.campId}: y спавна ≥ 0 ({sp.y:0.00})");
+                AssertTrue(sp.y >= minSpawnY, $"{id}/{sp.campId}: y спавна ≥ {minSpawnY:0} ({sp.y:0.00})");
             }
 
             if (layout.RegionId == "swamp" || layout.RegionId == "forest")
@@ -3246,6 +3248,90 @@ public partial class TestRunner : Node
                 AssertNear(roundtrip.Z, local.Z, "highlands: локальный Z roundtrip", 1e-4);
             }
         }
+    }
+
+    private static void RegionFeatures_UniqueMechanics()
+    {
+        ForestRegionLayout forest = ForestRegionLayout.Instance;
+        SwampRegionLayout swamp = SwampRegionLayout.Instance;
+        HighlandsRegionLayout high = HighlandsRegionLayout.Instance;
+        UndergroundRegionLayout under = UndergroundRegionLayout.Instance;
+
+        // Лес — базовый регион без особых опасностей/модификаторов.
+        AssertEqual(forest.Hazards.Length, 0, "forest: нет опасностей");
+        AssertNear(forest.EnemyAggroMult, 1.0, "forest: aggro mult 1", 1e-4);
+        AssertNear(forest.HighGroundDamageBonus, 0.0, "forest: нет бонуса с возвышенности", 1e-4);
+        AssertFalse(forest.HasWindGusts, "forest: без ветра");
+        AssertNear(forest.EnemyDepthMultAt(0f), 1.0, "forest: глубина не влияет", 1e-4);
+        AssertEqual(forest.GuideDirection(new Vector3(10, 0, 10), new Vector3(-10, 0, -10), new Vector3(-1, 0, -1).Normalized()),
+            new Vector3(-1, 0, -1).Normalized(), "forest: ИИ идёт напрямую");
+
+        // Болото: ядовитые топи (5 зон, замедление + яд для всех) и густой туман (aggro ×0.75).
+        AssertNear(swamp.EnemyAggroMult, 0.75, "swamp: туман снижает дальность обнаружения (×0.75)", 1e-4);
+        AssertEqual(swamp.Hazards.Length, 5, "swamp: 5 ядовитых топей");
+        AssertEqual(swamp.Hazards.Count(h => h.Kind == RegionHazardKind.PoisonBog), 5, "swamp: все опасности — PoisonBog");
+        foreach (RegionHazardDef h in swamp.Hazards)
+        {
+            AssertTrue(h.Radius >= 3.5f && h.Radius <= 8f, $"swamp/{h.Id}: радиус топи разумный ({h.Radius})");
+            AssertTrue(swamp.IsInsidePlayable(h.X, h.Z), $"swamp/{h.Id}: топь в игровой зоне");
+            // Топь стоит на проходимой земле (выше воды) и не в центре лагеря.
+            AssertTrue(swamp.Height(h.X, h.Z) > swamp.WaterY + 0.05f, $"swamp/{h.Id}: топь выше уровня воды");
+            foreach (CampDef c in swamp.Camps)
+                AssertTrue(Dist2D(c.X, c.Z, h.X, h.Z) > 20f, $"swamp/{h.Id}: топь не в лагере {c.Id}");
+        }
+        AssertNear(swamp.HighGroundDamageBonus, 0.0, "swamp: без бонуса высоты", 1e-4);
+        AssertFalse(swamp.HasWindGusts, "swamp: без ветра");
+        AssertNear(swamp.EnemyDepthMultAt(0f), 1.0, "swamp: глубина не влияет", 1e-4);
+
+        // Нагорье: бонус удара с возвышенности (+20%) и периодические порывы ветра вне лагерей.
+        AssertNear(high.HighGroundDamageBonus, 0.20, "highlands: бонус с возвышенности +20%", 1e-4);
+        AssertTrue(high.HasWindGusts, "highlands: есть порывы ветра");
+        AssertTrue(high.WindActiveAt(6.5f), "highlands: ветер активен в фазе порыва");
+        AssertFalse(high.WindActiveAt(2.0f), "highlands: ветер стихает в паузе");
+        Vector3 openWind = high.WindVectorAt(new Vector3(0f, 0f, -38f), 6.5f);
+        AssertTrue(openWind.Length() > 0.5f, $"highlands: ветер сносит на открытом плато ({openWind.Length():0.00})");
+        CampDef hc = high.Camps[0];
+        AssertTrue(high.WindVectorAt(new Vector3(hc.X, 0f, hc.Z), 6.5f).Length() < 1e-4f, "highlands: в лагере ветра нет");
+        AssertTrue(high.WindVectorAt(new Vector3(0f, 0f, -38f), 2.0f).Length() < 1e-4f, "highlands: в паузе ветра нет");
+        AssertNear(high.EnemyAggroMult, 1.0, "highlands: aggro mult 1", 1e-4);
+        AssertEqual(high.Hazards.Length, 0, "highlands: нет зон урона");
+        AssertNear(high.EnemyDepthMultAt(0f), 1.0, "highlands: глубина не влияет", 1e-4);
+
+        // Тоннели: сеть комнат и коридоров на трёх горизонтах (0 / −3.2 / −6.4), глубинный масштаб врагов и обвалы.
+        AssertTrue(under.Rooms.Count >= 20, $"underground: сеть комнат ({under.Rooms.Count})");
+        AssertTrue(under.Corridors.Count >= 20, $"underground: сеть коридоров ({under.Corridors.Count})");
+        AssertTrue(under.Corridors.Any(c => c.IsRamp), "underground: есть наклонные пандусы между горизонтами");
+        AssertTrue(under.Rooms.Any(r => r.Y == 0f) && under.Rooms.Any(r => Math.Abs(r.Y + 3.2f) < 0.01f) && under.Rooms.Any(r => Math.Abs(r.Y + 6.4f) < 0.01f),
+            "underground: три горизонта погружения (0, −3.2, −6.4)");
+        AssertEqual(under.Camps.Select(c => Math.Round(under.GroundY(c), 2)).Distinct().Count(), 3, "underground: лагеря на трёх разных горизонтах");
+        AssertNear(under.GroundY(under.GetCamp("under_adit")), 0f, "underground: Старая штольня — верхний горизонт", 1e-3);
+        AssertNear(under.GroundY(under.GetCamp("under_forge")), -3.2f, "underground: Кузня — средний горизонт", 1e-3);
+        AssertNear(under.GroundY(under.GetCamp("under_crypt")), -6.4f, "underground: Крипта — нижний горизонт", 1e-3);
+        foreach (CampDef c in under.Camps)
+            AssertTrue(under.TryGetTunnelFloor(c.X, c.Z, out float fy) && Math.Abs(fy - under.GroundY(c)) < 1e-3f, $"underground/{c.Id}: лагерь на полу тоннеля");
+        foreach (SecondaryPointDef p in under.SecondaryPoints)
+            AssertTrue(under.TryGetTunnelFloor(p.X, p.Z, out _), $"underground/{p.Id}: точка на полу тоннеля");
+        AssertFalse(under.TryGetTunnelFloor(60f, -60f, out _), "underground: вне сети тоннелей — порода");
+        AssertTrue(under.Height(60f, -60f) > under.Height(0f, -66f) + 1f, "underground: вне сети порода выше пола тоннеля");
+        AssertNear(under.EnemyDepthMultAt(0f), 1.0, "underground: верхний горизонт ×1.0", 1e-4);
+        AssertNear(under.EnemyDepthMultAt(-3.2f), 1.15, "underground: средний горизонт ×1.15", 1e-4);
+        AssertNear(under.EnemyDepthMultAt(-6.4f), 1.30, "underground: нижний горизонт ×1.30", 1e-4);
+        AssertEqual(under.Hazards.Length, 3, "underground: 3 зоны обвалов");
+        AssertEqual(under.Hazards.Count(h => h.Kind == RegionHazardKind.Rockfall), 3, "underground: все опасности — Rockfall");
+        foreach (RegionHazardDef h in under.Hazards)
+        {
+            AssertTrue(under.IsInsidePlayable(h.X, h.Z), $"underground/{h.Id}: обвал в игровой зоне");
+            AssertTrue(under.TryGetTunnelFloor(h.X, h.Z, out _), $"underground/{h.Id}: обвал на проходимом участке тоннеля");
+        }
+        // Навигация ИИ по сети: в одной комнате — напрямую; между горизонтами — через узлы сети, а не сквозь породу.
+        Vector3 direct = new Vector3(-40f - 0f, 0f, 36f - (-30f)).Normalized();
+        AssertTrue(under.GuideDirection(new Vector3(0, 0, -44), new Vector3(0, 0, -66), new Vector3(0, 0, -22).Normalized()).Length() > 0.9f, "underground: направление к цели — единичный вектор");
+        Vector3 across = under.GuideDirection(new Vector3(-40f, 0f, -30f), new Vector3(-40f, -6.4f, 36f), direct);
+        AssertTrue(across.Length() > 0.9f && across.Dot(direct) < 0.95f,
+            $"underground: маршрут между горизонтами идёт через сеть тоннелей (dot={across.Dot(direct):0.00})");
+        Vector3 sameRoomDir = new Vector3(1f, 0f, 0.2f).Normalized();
+        Vector3 sameRoom = under.GuideDirection(new Vector3(-40f, 0f, -30f), new Vector3(-34f, 0f, -30f), sameRoomDir);
+        AssertTrue(sameRoom.Dot(sameRoomDir) > 0.99f, "underground: внутри одной камеры ИИ идёт напрямую");
     }
 
     private static void Warlords_DefsAndCreateState()

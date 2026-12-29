@@ -516,6 +516,29 @@ public partial class ScreenshotDirector : Node
                 }
             }
 
+            // 21-23. Карты новых регионов (карта леса — 09_map.png).
+            (string id, string file)[] mapShots =
+            {
+                ("swamp", "21_map_swamp.png"),
+                ("highlands", "22_map_highlands.png"),
+                ("underground", "23_map_tunnels.png"),
+            };
+            foreach (var (rid, file) in mapShots)
+            {
+                _game.EnterCave("Тролль вернулся в логово.");
+                await Frames(3);
+                _game.TravelFromCave(rid);
+                _game.EnterRegion(rid);
+                await Frames(8);
+                _game.OpenMap();
+                await Frames(6);
+                Input.WarpMouse(new Vector2(1095f, 90f));
+                await Frames(3);
+                await Shot(file);
+                _game.CloseMap();
+                await Frames(2);
+            }
+
             await Frames(3);
             GD.Print("ScreenshotDirector: done");
         }
