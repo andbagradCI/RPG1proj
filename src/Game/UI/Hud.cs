@@ -90,6 +90,7 @@ public partial class Hud : Control
             DrawTargetPanel(font, size, player);
         }
         DrawPlayerBars(player);
+        DrawWarlordBossBar(font, size);
         if (_game.IsDialogueOpen)
         {
             DrawDialogue(font, size);
@@ -313,6 +314,50 @@ public partial class Hud : Control
         DrawBar(x, y + 54f, 230f, 4f, dodgeK, player.DodgeCooldownRemaining <= 0.001f ? Palette.Hex("#8fd88f") : Palette.Hex("#6d8fb5"), Palette.Hex("#2a3644"));
     }
 
+    /// <summary>Крупная полоса HP полководца наверху экрана во время боя/штурма цитадели.</summary>
+    private void DrawWarlordBossBar(Font font, Vector2 size)
+    {
+        Enemy boss = _game.ActiveWarlordBoss;
+        if (boss == null || boss.Captain == null) return;
+        WarlordDef def = WarlordDefs.ForRegion(_game.CurrentRegionId);
+        Color accent = Palette.Hex(def.ColorHex);
+        float w = Mathf.Min(780f, size.X * 0.62f);
+        float x = (size.X - w) * 0.5f;
+        // Ниже верхней полосы уровня и подсказки об очках прокачки, чтобы не перекрывать их.
+        float y = 106f;
+        const float h = 22f;
+        float px = x - 22f, py = y - 30f, pw = w + 44f, ph = 78f;
+        DrawRect(new Rect2(px, py, pw, ph), new Color(0.03f, 0.04f, 0.06f, 0.86f));
+        DrawRect(new Rect2(px, py, pw, ph), accent.Lerp(Colors.White, 0.25f), false, 1.8f);
+        DrawRect(new Rect2(px, py, 5f, ph), accent);
+        DrawRect(new Rect2(px + pw - 5f, py, 5f, ph), accent);
+        string bossName = boss.Captain.Name ?? "";
+        string epithetRu = $"«{def.Epithet}»";
+        if (!bossName.Contains(epithetRu)) bossName = string.IsNullOrEmpty(bossName) ? epithetRu : $"{bossName} {epithetRu}";
+        Text(font, new Vector2(x, y - 9f), bossName, 17, Palette.Hex("#ffe9b0"));
+        Text(font, new Vector2(x + w, y - 9f), $"{def.TitleRu} · {Mathf.CeilToInt((float)boss.Health)} / {(int)boss.MaxHealth}", 12, Palette.Hex("#dfe5ee"), HorizontalAlignment.Right, w * 0.55f);
+        float k = (float)Mathf.Clamp(boss.Health / boss.MaxHealth, 0.0, 1.0);
+        DrawRect(new Rect2(x - 2f, y - 2f, w + 4f, h + 4f), new Color(0.02f, 0.02f, 0.03f, 0.9f));
+        DrawRect(new Rect2(x, y, w, h), Palette.Hex("#3a1512"));
+        Color fill = k > 0.55f ? Palette.Hex("#d9483f").Lerp(accent, 0.35f) : k > 0.25f ? Palette.Hex("#d95a3a") : Palette.Hex("#c23a34");
+        DrawRect(new Rect2(x, y, w * k, h), fill);
+        DrawRect(new Rect2(x, y, w * k, h * 0.45f), new Color(1f, 1f, 1f, 0.13f));
+        // Деления на 10% и метки способностей.
+        for (int i = 1; i < 10; i++) DrawRect(new Rect2(x + w * i / 10f - 1f, y, 2f, h), new Color(0f, 0f, 0f, 0.28f));
+        if (boss.Captain.IsWarlord && def.Abilities.Length > 0)
+        {
+            float dotX = x + 4f;
+            foreach (WarlordAbilityDef ab in def.Abilities)
+            {
+                DrawRect(new Rect2(dotX, y + h - 4f, 14f, 3f), accent.Lerp(Colors.White, 0.35f));
+                dotX += 19f;
+            }
+        }
+        string status = _game.IsAssaultActive ? "ШТУРМ ЦИТАДЕЛИ" : "ПОЛКОВОДЕЦ";
+        Text(font, new Vector2(x, y + h + 18f), $"{status} · {boss.CurrentActionRu}", 11, Palette.Hex("#ffcf8a"));
+        Text(font, new Vector2(x + w, y + h + 18f), $"особых способностей: {def.Abilities.Length}", 11, Palette.Hex("#c8d2e0"), HorizontalAlignment.Right, w * 0.5f);
+    }
+
     private void DrawBar(float x, float y, float w, float h, float k, Color fill, Color back)
     {
         k = Mathf.Clamp(k, 0f, 1f);
@@ -441,7 +486,9 @@ public partial class Hud : Control
         string hint = _game != null ? _game.CurrentInteractHint() : "";
         if (!string.IsNullOrEmpty(hint))
         {
-            Text(font, new Vector2(size.X / 2f - 250, size.Y - 110), hint, 15, Palette.Hex("#8fe0c8"), HorizontalAlignment.Center, 500f);
+            int fs = hint.Length > 56 ? 14 : 15;
+            string fitted = FitText(font, hint, 760f, fs);
+            Text(font, new Vector2(size.X / 2f - 380f, size.Y - 110), fitted, fs, Palette.Hex("#8fe0c8"), HorizontalAlignment.Center, 760f);
         }
     }
 
@@ -568,8 +615,19 @@ public partial class Hud : Control
                     + 10f + WrappedHeight(font, "Контр-игра: " + ad.CounterPlay, bw - 8f, 10.5f, 13f) + 3f;
             }
         }
+        WarlordDef wd = cap.IsWarlord ? WarlordDefs.ForRegion(_game.CurrentRegionId) : null;
+        float abilBlock = 0f;
+        if (wd != null && wd.Abilities.Length > 0)
+        {
+            abilBlock = 18f;
+            foreach (WarlordAbilityDef ab in wd.Abilities)
+            {
+                abilBlock += 14f + WrappedHeight(font, ab.DescRu, bw - 10f, 10.5f, 13f) + 2f;
+            }
+            abilBlock += 4f;
+        }
         float memBlock = mods.FullAnalysis ? 4f + 10f + WrappedHeight(font, memoryLine, bw, 10.5f, 13f) : 0f;
-        float h = 92f + (mods.FullAnalysis ? 17f : 0f) + lhTraits + 4f + adaptBlock + memBlock + 6f;
+        float h = 92f + (mods.FullAnalysis ? 17f : 0f) + lhTraits + 4f + abilBlock + adaptBlock + memBlock + 6f;
 
         DrawRect(new Rect2(x, y, w, h), new Color(0.045f, 0.055f, 0.08f, 0.9f));
         DrawRect(new Rect2(x, y, w, h), Palette.Hex("#c8a34a"), false, 1.2f);
@@ -596,6 +654,20 @@ public partial class Hud : Control
         }
         cy = DrawWrapped(font, traitsLine, bx, cy, bw, 11, Palette.Hex("#dfe5ee"), 14f);
         cy += 4f;
+
+        if (wd != null && wd.Abilities.Length > 0)
+        {
+            DrawString(font, new Vector2(bx, cy + 10f), "Особые способности полководца:", HorizontalAlignment.Left, -1, 11, Palette.Hex("#ffd98a"));
+            cy += 18f;
+            foreach (WarlordAbilityDef ab in wd.Abilities)
+            {
+                DrawString(font, new Vector2(bx, cy + 10f), $"✦ {ab.NameRu}", HorizontalAlignment.Left, -1, 11, Palette.Hex("#ffe6a8"));
+                cy += 14f;
+                cy = DrawWrapped(font, ab.DescRu, bx + 10f, cy + 10f, bw - 10f, 10.5f, Palette.Hex("#cfd6e2"), 13f);
+                cy += 2f;
+            }
+            cy += 4f;
+        }
 
         if (cap.Adaptations.Count == 0)
         {

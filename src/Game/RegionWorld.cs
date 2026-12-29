@@ -106,17 +106,17 @@ public partial class RegionWorld : Node3D
                     BackgroundMode = Godot.Environment.BGMode.Color,
                     BackgroundColor = Palette.Hex("#05070a"),
                     AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                    AmbientLightColor = Palette.Hex("#6f7c96"),
-                    AmbientLightEnergy = 0.70f,
+                    AmbientLightColor = Palette.Hex("#8a98b4"),
+                    AmbientLightEnergy = 0.95f,
                     FogEnabled = true,
-                    FogLightColor = Palette.Hex("#10151f"),
+                    FogLightColor = Palette.Hex("#141b28"),
                     FogDensity = 0.006f,
                 };
                 sun = new DirectionalLight3D
                 {
                     RotationDegrees = new Vector3(-58f, -24f, 0f),
                     LightColor = Palette.Hex("#a8bcd8"),
-                    LightEnergy = 0.30f,
+                    LightEnergy = 0.46f,
                     ShadowEnabled = false,
                 };
                 break;
@@ -201,13 +201,9 @@ public partial class RegionWorld : Node3D
         arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        var mat = new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            VertexColorIsSrgb = true,
-            Roughness = 0.96f,
-            Metallic = 0f,
-        };
+        ShaderMaterial mat = _styleKind == CampStyleKind.Underground
+            ? EnvTextures.MakeTerrainMaterial(0.70f, 0.07f, 0.20f, 0.24f)
+            : EnvTextures.MakeTerrainMaterial(0.52f, 0.05f, 0.25f, 0.20f);
         AddChild(new MeshInstance3D
         {
             Mesh = mesh,
@@ -306,17 +302,14 @@ public partial class RegionWorld : Node3D
     private void BuildSwampWater()
     {
         float waterY = _layout.WaterY;
-        Palette.Box(V(210f, 0.12f, 230f), Palette.Hex("#2f4f48"), V(0, waterY - 0.04f, 12.5f), false, this);
-        var rng = new RandomNumberGenerator { Seed = 7711 };
-        for (int i = 0; i < 30; i++)
+        var water = new MeshInstance3D
         {
-            float x = rng.RandfRange(-98f, 98f);
-            float z = rng.RandfRange(-96f, 120f);
-            if (_layout.Height(x, z) > _layout.WaterY + 0.02f) continue;
-            float w = rng.RandfRange(3f, 9f);
-            Color glint = i % 2 == 0 ? Palette.Hex("#4f8073") : Palette.Hex("#3d6b60");
-            Palette.Box(V(w, 0.02f, rng.RandfRange(0.12f, 0.26f)), glint, V(x, _layout.WaterY + 0.045f, z), true, this);
-        }
+            Mesh = new BoxMesh { Size = V(210f, 0.12f, 230f) },
+            MaterialOverride = EnvTextures.MakeWaterMaterial(Palette.Hex("#1f3a34"), Palette.Hex("#477466"), 0.075f, 0.022f, 0.5f),
+            Position = V(0, waterY - 0.04f, 12.5f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        AddChild(water);
     }
 
     private void BuildCaveShell()
@@ -517,6 +510,10 @@ public partial class RegionWorld : Node3D
             VertexColorIsSrgb = true,
             Roughness = roughness,
             Metallic = 0f,
+            AlbedoTexture = EnvTextures.Get(roughness < 0.5f ? EnvTexKind.Water : EnvTexKind.Grain),
+            Uv1Triplanar = true,
+            Uv1WorldTriplanar = true,
+            Uv1Scale = new Vector3(0.35f, 0.35f, 0.35f),
         };
         AddChild(new MeshInstance3D
         {
@@ -632,7 +629,7 @@ public partial class RegionWorld : Node3D
         }
         if (_layout.Citadel != null)
         {
-            CampBuilder.Build(this, _layout.Citadel, _styleKind, _layout.GroundY(_layout.Citadel), isCitadel: true);
+            CampBuilder.BuildCitadel(this, _layout.Citadel, _styleKind, _layout.GroundY(_layout.Citadel));
         }
     }
 

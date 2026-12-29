@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -128,6 +128,13 @@ public abstract class RegionLayoutBase
     public const float FortBlendRadius = 32f;
     public const float SpawnPadRadius = 11f;
     public const float SpawnBlendRadius = 20f;
+    // Цитадель полководца: обширная арена (диаметр ~53 м) со «швом» на входе.
+    public const float CitadelRadius = 26.5f;
+    public const float CitadelPadRadius = 29.5f;
+    public const float CitadelBlendRadius = 42f;
+    public const float CitadelArenaClamp = 25.0f;
+    public const float CitadelGateZ = 26.5f;
+    public const float CitadelGateHalfWidth = 3.6f;
 
     public abstract string RegionId { get; }
     public abstract string NameRu { get; }
@@ -223,12 +230,18 @@ public abstract class RegionLayoutBase
 
     protected static TrailLinkDef LinkTrail(string a, string b, float width = 2.8f) => new() { A = a, B = b, Width = width };
 
+    /// <summary>Радиус ровной площадки крепости: у цитадели она заметно больше, чем у лагерей.</summary>
+    public float PadRadiusOf(CampDef camp) => camp != null && Citadel != null && camp.Id == Citadel.Id ? CitadelPadRadius : FortPadRadius;
+
+    public bool IsCitadelCamp(CampDef camp) => camp != null && Citadel != null && camp.Id == Citadel.Id;
+
     protected bool NearFort(Vector3 pos, float extra)
     {
         foreach (CampDef c in Forts)
         {
+            float r = PadRadiusOf(c) + extra;
             float dx = pos.X - c.X, dz = pos.Z - c.Z;
-            if (dx * dx + dz * dz <= (FortPadRadius + extra) * (FortPadRadius + extra)) return true;
+            if (dx * dx + dz * dz <= r * r) return true;
         }
         return false;
     }
@@ -441,7 +454,7 @@ public sealed class SwampRegionLayout : RegionLayoutBase
             + 0.05f * MathF.Sin((x - z) * 0.085f + 0.2f);
         float keep = 1f;
         foreach (CampDef c in _camps) keep = MathF.Min(keep, PadKeep(x, z, c.X, c.Z, FortPadRadius, FortBlendRadius));
-        keep = MathF.Min(keep, PadKeep(x, z, _citadel.X, _citadel.Z, FortPadRadius, FortBlendRadius));
+        keep = MathF.Min(keep, PadKeep(x, z, _citadel.X, _citadel.Z, CitadelPadRadius, CitadelBlendRadius));
         keep = MathF.Min(keep, PadKeep(x, z, SpawnX, SpawnZ, SpawnPadRadius, SpawnBlendRadius));
         h *= keep;
         // За пределами игровой зоны рельеф уходит под воду.
@@ -547,7 +560,7 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
             float k = PadKeep(x, z, _camps[i].X, _camps[i].Z, FortPadRadius, FortBlendRadius);
             h = Terrain.Lerp(CampPadY[i], h, k);
         }
-        h = Terrain.Lerp(CitadelPadY, h, PadKeep(x, z, _citadel.X, _citadel.Z, FortPadRadius, FortBlendRadius));
+        h = Terrain.Lerp(CitadelPadY, h, PadKeep(x, z, _citadel.X, _citadel.Z, CitadelPadRadius, CitadelBlendRadius));
         h = Terrain.Lerp(0f, h, PadKeep(x, z, SpawnX, SpawnZ, SpawnPadRadius, SpawnBlendRadius));
         return h;
     }
@@ -587,7 +600,7 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     {
         MakeCamp("under_adit", "Старая штольня", -46f, -24f, ForestLayout.Camps[0].Spawns),
         MakeCamp("under_barracks", "Казармы", 40f, -34f, ForestLayout.Camps[1].Spawns),
-        MakeCamp("under_forge", "Кузня", 46f, 38f, ForestLayout.Camps[2].Spawns),
+        MakeCamp("under_forge", "Кузня", 36f, 45f, ForestLayout.Camps[2].Spawns),
         MakeCamp("under_crypt", "Крипта", -44f, 40f, ForestLayout.Camps[3].Spawns),
         MakeCamp("under_bridge", "Подземный мост", 6f, 14f, ForestLayout.Camps[4].Spawns),
     };
@@ -599,7 +612,7 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     public override RegionHazardDef[] Hazards { get; } =
     {
         new() { Id = "under_rockfall_1", Kind = RegionHazardKind.Rockfall, NameRu = "Зыбкий свод", X = -20f, Z = -24f, Radius = 4.2f },
-        new() { Id = "under_rockfall_2", Kind = RegionHazardKind.Rockfall, NameRu = "Опасный забой", X = 26f, Z = 26f, Radius = 4.2f },
+        new() { Id = "under_rockfall_2", Kind = RegionHazardKind.Rockfall, NameRu = "Опасный забой", X = 21f, Z = 30f, Radius = 4.2f },
         new() { Id = "under_rockfall_3", Kind = RegionHazardKind.Rockfall, NameRu = "Трещина", X = -44f, Z = 9f, Radius = 4.2f },
     };
 
@@ -637,8 +650,8 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
         AddRoom("cache", 12f, -56f, Level0Y, 8f);
         AddRoom("hub1", -10f, -6f, Level1Y, 8f);
         AddRoom("bridge", 6f, 14f, Level1Y, 19.5f);
-        AddRoom("citadel", 58f, -2f, Level1Y, 19.5f);
-        AddRoom("forge", 46f, 38f, Level1Y, 19.5f);
+        AddRoom("citadel", 58f, -2f, Level1Y, CitadelPadRadius);
+        AddRoom("forge", 36f, 45f, Level1Y, 19.5f);
         AddRoom("hub2", -24f, 20f, Level2Y, 8f);
         AddRoom("crypt", -44f, 40f, Level2Y, 19.5f);
         AddRoom("trial", -64f, -2f, Level2Y, 8f);
@@ -650,7 +663,7 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
         AddRoom("remote4", -70f, 68f, Level2Y, 4.5f);
         AddRoom("remote5", 76f, 68f, Level2Y, 4.5f);
         AddRoom("remote6", 12f, 64f, Level2Y, 4.5f);
-        AddRoom("remote7", 74f, 12f, Level1Y, 4.5f);
+        AddRoom("remote7", 78f, 28f, Level1Y, 4.5f);
 
         _adj = new List<int>[_rooms.Count];
         for (int i = 0; i < _rooms.Count; i++) _adj[i] = new List<int>();

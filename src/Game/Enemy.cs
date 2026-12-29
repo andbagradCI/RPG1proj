@@ -53,7 +53,9 @@ public partial class Enemy : CharacterBody3D
     public double Stamina { get; private set; } = 100;
     public double MaxStamina => 100;
     public EnemyState State => _state;
-    public bool IsAlive => _state != EnemyState.Dead;
+    public bool IsAlive => _state != EnemyState.Dead && !Despawned;
+    /// <summary>Враг рассеян/убран из мира (орда штурма).</summary>
+    public bool Despawned { get; private set; }
     public bool IsStaggered => _state == EnemyState.Stagger;
     public bool IsWindingUp => _state == EnemyState.Windup;
     public float WindupProgress => _windup > 0.01f ? Mathf.Clamp(_windupTimer / _windup, 0f, 1f) : 0f;
@@ -112,9 +114,25 @@ public partial class Enemy : CharacterBody3D
     private CollisionShape3D _collider;
     private MeshInstance3D _shieldMesh;
     private CharacterRig _rig;
+    private float _hitReactTimer;
+    private float _hitReactMax = 0.26f;
+    private AttackDirection _hitReactDir = AttackDirection.Left;
+    private bool _assaultStored;
+    private string _assaultSavedCampId;
+    private CampDef _assaultSavedCamp;
+    private CampRamp[] _assaultSavedRamps = Array.Empty<CampRamp>();
+    private Vector3 _assaultSavedHome;
+    private Enemy _assaultSavedLeader;
+    private float _assaultSavedYaw;
+    private bool _assaultSavedAggro;
+    /// <summary>Враг участвует в штурме цитадели (не теряет цель и не уходит с арены).</summary>
+    public bool InAssault { get; private set; }
 
     public void Setup(GameRoot game, EnemyArchetypeDef def, string campId, Vector3 home, int seed)
     {
+        InAssault = false;
+        _assaultStored = false;
+        _hitReactTimer = 0f;
         _game = game;
         Def = def;
         CampId = campId ?? "";
@@ -136,6 +154,135 @@ public partial class Enemy : CharacterBody3D
     }
 
     public void SetSpawnKey(int key) => SpawnKey = key;
+
+    /// <summary>Переводит врага в режим штурма цитадели; для капитанов лагерей запоминает прежнее место и лидера.</summary>
+    public void EnterAssault(Enemy warlord, string citadelCampId, Vector3 arenaPos, float yaw, bool remember = true)
+    {
+        if (remember && !_assaultStored)
+        {
+            _assaultSavedCampId = CampId;
+            _assaultSavedCamp = _camp;
+            _assaultSavedRamps = _ramps;
+            _assaultSavedHome = _home;
+            _assaultSavedLeader = _leader;
+            _assaultSavedYaw = _yaw;
+            _assaultSavedAggro = _aggro;
+            _assaultStored = true;
+        }
+        InAssault = true;
+        CampId = citadelCampId;
+        _camp = null;
+        _ramps = Array.Empty<CampRamp>();
+        _home = arenaPos;
+        _yaw = yaw;
+        _aggro = false;
+        _leader = warlord != null && !ReferenceEquals(warlord, this) ? warlord : null;
+        _retreating = false;
+        _captainFightOver = false;
+        _state = EnemyState.Idle;
+        _windupTimer = 0f;
+        _recoverTimer = 0f;
+        _blockTimer = 0f;
+        _staggerTimer = 0f;
+        _evadeTimer = 0f;
+        _spacingTimer = 0f;
+        _burstLeft = 0;
+        _pendingTactic = 0;
+        _comboLeft = 0;
+        _captainActionRu = "";
+        _hasteTimer = 0f;
+        _damageBuffTimer = 0f;
+        _lowHpShifted = false;
+        _lastStandUsed = false;
+        _shieldHp = 0f;
+        _shieldTimer = 0f;
+        _aoes.Clear();
+        _hitReactTimer = 0f;
+        ResetCombatTransients();
+        if (_captain != null) ResetWarlordCombat();
+        GlobalPosition = arenaPos;
+        Velocity = Vector3.Zero;
+    }
+
+    /// <summary>Разношёрстная мелочь и стражи цитадели: участвуют в штурме, но не требуют возврата в лагерь.</summary>
+    public void MarkAssaultMinion(Enemy warlord, string citadelCampId)
+    {
+        InAssault = true;
+        CampId = citadelCampId;
+        _camp = null;
+        _ramps = Array.Empty<CampRamp>();
+        _leader = warlord;
+        _aggro = false;
+        _home = GlobalPosition;
+        _state = EnemyState.Idle;
+        _hitReactTimer = 0f;
+    }
+
+    /// <summary>Возвращает пережившего штурм капитана лагеря на прежнее место (после победы над полководцем).</summary>
+    public void ReturnFromAssault()
+    {
+        if (!_assaultStored) return;
+        InAssault = false;
+        _assaultStored = false;
+        CampId = _assaultSavedCampId;
+        _camp = _assaultSavedCamp;
+        _ramps = _assaultSavedRamps ?? Array.Empty<CampRamp>();
+        _home = _assaultSavedHome;
+        _yaw = _assaultSavedYaw;
+        _leader = _assaultSavedLeader;
+        _aggro = false;
+        _retreating = false;
+        _captainFightOver = false;
+        _state = EnemyState.Idle;
+        _windupTimer = 0f;
+        _recoverTimer = 0f;
+        _blockTimer = 0f;
+        _staggerTimer = 0f;
+        _evadeTimer = 0f;
+        _spacingTimer = 0f;
+        _burstLeft = 0;
+        _pendingTactic = 0;
+        _comboLeft = 0;
+        _captainActionRu = "";
+        _hasteTimer = 0f;
+        _damageBuffTimer = 0f;
+        _lowHpShifted = false;
+        _lastStandUsed = false;
+        _shieldHp = 0f;
+        _shieldTimer = 0f;
+        _aoes.Clear();
+        _hitReactTimer = 0f;
+        ResetCombatTransients();
+        if (_captain != null)
+        {
+            Health = _captainMaxHealth;
+            ResetWarlordCombat();
+        }
+        GlobalPosition = _home;
+        Velocity = Vector3.Zero;
+    }
+
+    /// <summary>Мгновенно убрать врага из мира (рассеявшаяся мелочь штурма).</summary>
+    public void DespawnNow()
+    {
+        InAssault = false;
+        Despawned = true;
+        QueueFree();
+    }
+
+    /// <summary>Восстановить полное здоровье (капитан/полководец перед штурмом или при возврате в лагерь).</summary>
+    public void RestoreFullHealth()
+    {
+        Health = _captainMaxHealth > 0 ? _captainMaxHealth : MaxHealth;
+        Stamina = 100;
+    }
+
+    public void TriggerHitReact(AttackDirection dir, float duration = 0.26f)
+    {
+        _hitReactDir = dir;
+        _hitReactMax = Mathf.Max(0.08f, duration);
+        _hitReactTimer = _hitReactMax;
+    }
 
     /// <summary>Привязать врага к событийной битве: сторона, событие и (опционально) спящий режим до подхода игрока.</summary>
     public void SetupBattle(int eventId, int faction, bool dormant)
@@ -225,6 +372,8 @@ public partial class Enemy : CharacterBody3D
     }
 
     /// <summary>Находится ли точка в пределах крепости (частокола) — только там есть верхний уровень 2.6 м.</summary>
+    private float UpperDeckY => (_camp != null ? RegionLayouts.Current.GroundY(_camp) : 0f) + 1.3f;
+
     private bool InFort(Vector3 worldPos)
     {
         if (_camp == null) return false;
@@ -243,7 +392,7 @@ public partial class Enemy : CharacterBody3D
         Vector3 netDir = layout.GuideDirection(GlobalPosition, targetPos, directDir);
         if (_camp == null || _ramps.Length == 0) return netDir;
         // «Верх» — только помост/площадки/пандус внутри крепости; холмы и овраги снаружи — обычный рельеф.
-        bool targetHigh = InFort(targetPos) && targetPos.Y > 1.3f;
+        bool targetHigh = InFort(targetPos) && targetPos.Y > UpperDeckY;
         Vector3 local = layout.WorldToCampLocal(_camp, GlobalPosition);
         Vector3 localForward = new Vector3(Mathf.Sin(_camp.Yaw), 0f, Mathf.Cos(_camp.Yaw)); // локальная +Z (вниз с помоста)
         Vector3 localRight = new Vector3(Mathf.Cos(_camp.Yaw), 0f, -Mathf.Sin(_camp.Yaw)); // локальная +X
@@ -261,7 +410,7 @@ public partial class Enemy : CharacterBody3D
             if (dir.LengthSquared() > 0.0001f) return dir.Normalized();
         }
 
-        bool selfHigh = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
+        bool selfHigh = InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY;
         if (selfHigh == targetHigh) return netDir;
         bool goingUp = targetHigh;
 
@@ -440,7 +589,7 @@ public partial class Enemy : CharacterBody3D
         Vector3 dirToPlayer = dist > 0.001f ? toPlayer / dist : Vector3.Zero;
         float homeDist = new Vector2(GlobalPosition.X - _home.X, GlobalPosition.Z - _home.Z).Length();
 
-        if (_aggro && (dist > (float)Def.DisengageRange || homeDist > 30f))
+        if (!InAssault && _aggro && (dist > (float)Def.DisengageRange || homeDist > 30f))
         {
             _aggro = false;
             _state = EnemyState.Idle;
@@ -564,6 +713,12 @@ public partial class Enemy : CharacterBody3D
 
         Vector3 p = GlobalPosition;
         var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 0.8f);
+        if (InAssault && _game != null && _game.IsAssaultActive)
+        {
+            var (ax, az) = _game.ClampAssaultArena(new Vector3(cx, p.Y, cz), 1.1f);
+            cx = ax;
+            cz = az;
+        }
         if (cx != p.X || cz != p.Z)
         {
             p.X = cx;
@@ -584,6 +739,7 @@ public partial class Enemy : CharacterBody3D
     private void ApplyStaggerHit(double amount, string source, double mult = 1.0)
     {
         float st = (float)(amount * mult);
+        if (_captain != null && _captain.IsWarlord && _warlordUnyielding > 0f) return;
         if (_captain != null)
         {
             // Капитаны крепче обычных людей: короткий флинч от ударов вдвое слабее.
@@ -664,6 +820,18 @@ public partial class Enemy : CharacterBody3D
                 res.Damage = applied;
                 if (_state == EnemyState.Dead || _retreating) break;
                 ApplyStaggerHit(res.DefenderStagger, source, staggerMult);
+                if (fromPlayer && applied > 0)
+                {
+                    TriggerHitReact(dir, 0.28f);
+                    if (_game != null && _game.Player != null)
+                    {
+                        Vector3 away = GlobalPosition - _game.Player.GlobalPosition;
+                        away.Y = 0f;
+                        float push = dir == AttackDirection.Overhead ? 0.34f : 0.24f;
+                        PushBack(away.LengthSquared() > 0.01f ? away : new Vector3(0f, 0f, 1f), push + Mathf.Min(0.25f, (float)(applied / 45.0)));
+                        FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), away, Palette.Hex("#ffd27a"), 7, 4.4f);
+                    }
+                }
                 break;
             }
             case MeleeOutcome.Blocked:
@@ -688,6 +856,17 @@ public partial class Enemy : CharacterBody3D
                 _staminaIdleTimer = 0f;
                 if (_state == EnemyState.Dead || _retreating) break;
                 ApplyStaggerHit(Balance.PlayerGuardBreakStagger, source, staggerMult);
+                if (fromPlayer && applied > 0)
+                {
+                    TriggerHitReact(dir, 0.34f);
+                    if (_game != null && _game.Player != null)
+                    {
+                        Vector3 away = GlobalPosition - _game.Player.GlobalPosition;
+                        away.Y = 0f;
+                        PushBack(away.LengthSquared() > 0.01f ? away : new Vector3(0f, 0f, 1f), 0.55f);
+                        FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), away, Palette.Hex("#ffb347"), 12, 5.5f);
+                    }
+                }
                 break;
             }
             case MeleeOutcome.Parried:
@@ -849,6 +1028,12 @@ public partial class Enemy : CharacterBody3D
         _animRaise = Mathf.Lerp(_animRaise, targetRaise, Mathf.Clamp(dt * 14f, 0f, 1f));
 
         if (_rig == null) return;
+        if (_hitReactTimer > 0f)
+        {
+            _hitReactTimer = Mathf.Max(0f, _hitReactTimer - dt);
+            _rig.AnimateHitReact(_hitReactDir, 1f - _hitReactTimer / Mathf.Max(0.01f, _hitReactMax));
+            return;
+        }
         float planarSpeed = new Vector2(Velocity.X, Velocity.Z).Length();
         switch (_state)
         {

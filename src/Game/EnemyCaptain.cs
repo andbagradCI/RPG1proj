@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -29,6 +29,7 @@ public partial class Enemy
     private const int TacticHeal = 14;
     private const int TacticBless = 15;
     private const int TacticExorcism = 16;
+    private const int TacticWarlordBase = 32; // 32..37 — особые способности полководца
 
     private sealed class DelayedAoe
     {
@@ -40,6 +41,9 @@ public partial class Enemy
         public string Label = "";
         public bool HitsPlayer = true;
         public int Faction;
+        public float Root;
+        public float Slow;
+        public float SlowMult = 0.55f;
     }
 
     private CaptainState _captain;
@@ -72,6 +76,12 @@ public partial class Enemy
     private float _shieldMsgCd;
     private Enemy _foeTarget;
     private readonly List<DelayedAoe> _aoes = new();
+    // Особые способности полководца (5–6 на регион): перезарядки, очередь и счётчики.
+    private float[] _warlordCds = Array.Empty<float>();
+    private float _warlordGlobalCd;
+    private int _warlordNextPick;
+    private int _warlordSummons;
+    private float _warlordUnyielding;
 
     public void SetupCaptain(GameRoot game, CaptainState state, string campId, Vector3 home, int seed)
     {
@@ -83,6 +93,7 @@ public partial class Enemy
         RegionHealthMult = RegionLayouts.Current.EnemyHealthMult * depthMult * (state.IsWarlord ? 2.2 : 1.0);
         RegionDamageMult = RegionLayouts.Current.EnemyDamageMult * depthMult * (state.IsWarlord ? 1.35 : 1.0);
         _captainMaxHealth = Math.Round(arch.BaseHealth * CaptainRules.HealthMult(state) * RegionHealthMult);
+        if (state.IsWarlord) _captainMaxHealth = Math.Round(_captainMaxHealth * 1.25);
         Health = _captainMaxHealth;
         Stamina = 100;
         _tacticCd1 = 1.2f + _rng.Randf() * 0.8f;
@@ -91,8 +102,39 @@ public partial class Enemy
         _runeCd = 2.5f + _rng.Randf() * 1.5f;
         _attackCd = 0.9f + _rng.Randf() * 0.6f;
         _blockCycleTimer = _rng.Randf() * 0.6f;
+        ResetWarlordCombat();
         Position = home;
     }
+
+    /// <summary>Сброс боевого состояния особых способностей полководца (старт/возврат из штурма).</summary>
+    private void ResetWarlordCombat()
+    {
+        WarlordDef def = _captain != null && _captain.IsWarlord ? WarlordDefs.ForRegion(_captain.CampId.Length > 0 ? RegionOfCitadel(_captain.CampId) : "forest") : null;
+        if (def != null && def.Abilities.Length > 0)
+        {
+            _warlordCds = new float[def.Abilities.Length];
+            for (int i = 0; i < _warlordCds.Length; i++) _warlordCds[i] = 1.6f + i * 0.75f;
+        }
+        else
+        {
+            _warlordCds = Array.Empty<float>();
+        }
+        _warlordGlobalCd = 1.8f;
+        _warlordNextPick = 0;
+        _warlordSummons = 0;
+        _warlordUnyielding = 0f;
+    }
+
+    private static string RegionOfCitadel(string campId)
+    {
+        foreach (RegionLayoutBase layout in RegionLayouts.All)
+        {
+            if (layout.Citadel != null && layout.Citadel.Id == campId) return layout.RegionId;
+        }
+        return "forest";
+    }
+
+    private WarlordDef WarlordDef => _captain != null && _captain.IsWarlord ? WarlordDefs.ForRegion(RegionOfCitadel(_captain.CampId)) : null;
 
     /// <summary>Сделать этого врага телохранителем капитана (для свиты и подкреплений).</summary>
     public void SetLeader(Enemy leader)
@@ -172,6 +214,12 @@ public partial class Enemy
         _tacticCd1 = Mathf.Max(0f, _tacticCd1 - dt);
         _tacticCd2 = Mathf.Max(0f, _tacticCd2 - dt);
         _tacticCd3 = Mathf.Max(0f, _tacticCd3 - dt);
+        if (_warlordCds.Length > 0)
+        {
+            for (int i = 0; i < _warlordCds.Length; i++) _warlordCds[i] = Mathf.Max(0f, _warlordCds[i] - dt);
+        }
+        _warlordGlobalCd = Mathf.Max(0f, _warlordGlobalCd - dt);
+        _warlordUnyielding = Mathf.Max(0f, _warlordUnyielding - dt);
         if (CaptainRules.HasRegen(_captain) && _captainFightTime - _lastHitTime > 3f)
         {
             Health = Math.Min(_captainMaxHealth, Health + 2.0 * dt);
@@ -301,14 +349,19 @@ public partial class Enemy
             TickEvadeMove(t, foeMode, speed, dt);
             return;
         }
+        if (_captain.IsWarlord && TryBeginWarlordAbility(t, dist, dir, dy, sameLevel, lowHp))
+        {
+            GravityAndSlide(Vector3.Zero, dt, true);
+            return;
+        }
         if (_spacingTimer > 0f && !enraged)
         {
             _spacingTimer -= dt;
             Vector3 mv = (-dir * _spacingBack + FlatPerp(dir) * _strafeDir * _spacingSide);
             if (mv.LengthSquared() < 0.0001f) mv = -dir;
             mv = mv.Normalized() * speed * 0.9f;
-            if (!foeMode) mv = ClampMoveToHome(mv, 27f);
-            if (sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+            if (!foeMode) mv = ClampMoveToHome(mv, AssaultLeash(27f));
+            if (sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) mv = RestrictUpperDeckMove(mv);
             mv = AddSeparation(mv);
             GravityAndSlide(mv, dt, true);
             return;
@@ -373,7 +426,7 @@ public partial class Enemy
             return;
         }
         Vector3 move = MoveMeleeToward(t, dist, dir, sameLevel, (float)Def.AttackRange * 0.82f, speed, dt, foeMode, enraged, true, 0.45f, 1.2f);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -412,7 +465,7 @@ public partial class Enemy
             return;
         }
         Vector3 move = MoveMeleeToward(t, dist, dir, sameLevel, 2.5f, speed, dt, foeMode, enraged, true, 0.85f, 1.9f);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -449,7 +502,7 @@ public partial class Enemy
             return;
         }
         Vector3 move = ComputeRangedMove(t, foeMode, 8f, 13f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -493,7 +546,7 @@ public partial class Enemy
             return;
         }
         Vector3 move = ComputeRangedMove(t, foeMode, 8f, 12f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -530,7 +583,7 @@ public partial class Enemy
             return;
         }
         Vector3 move = ComputeRangedMove(t, foeMode, 8f, 12f, 4.5f, speed, dt, enraged, sameLevel, dir, dist);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -604,6 +657,23 @@ public partial class Enemy
         _game.Hud.PushMessage($"{_captain.Name}: «{line}»", Palette.Hex("#ffd98a"), 2.2f);
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.0f, Palette.Hex("#ff8a5c"), 0.35f);
         CleanseNegative();
+        if (_captain.IsWarlord)
+        {
+            // Ярость полководца: мгновенно готовит защитную/призывную способность и свиту.
+            _warlordGlobalCd = 0.35f;
+            WarlordDef wd = WarlordDef;
+            if (wd != null)
+            {
+                for (int i = 0; i < wd.Abilities.Length && i < _warlordCds.Length; i++)
+                {
+                    WarlordAbilityKind k = wd.Abilities[i].Kind;
+                    if (k is WarlordAbilityKind.ShieldWall or WarlordAbilityKind.MirrorShield or WarlordAbilityKind.Unyielding or WarlordAbilityKind.Martyrdom
+                        or WarlordAbilityKind.BeastCall or WarlordAbilityKind.SummonAcolytes or WarlordAbilityKind.HealingLight or WarlordAbilityKind.BannerRally)
+                        _warlordCds[i] = 0f;
+                }
+            }
+            _game.Hud.PushMessage($"{_captain.Name}: ярость полководца!", Palette.Hex("#ff8a5c"), 2.0f);
+        }
         if (_captain.Archetype == CaptainArchetype.Knight) _game.SpawnCaptainReinforcement(this, "shieldman");
         else if (_captain.Archetype == CaptainArchetype.Mage) _game.SpawnCaptainReinforcement(this, "acolyte");
         else if (_captain.Archetype == CaptainArchetype.Priest) _game.SpawnCaptainReinforcement(this, "fanatic");
@@ -642,7 +712,11 @@ public partial class Enemy
         }
         GetTargetMetrics(t, out float dist, out Vector3 dir, out float dy, out _);
         int tactic = _pendingTactic;
-        switch (tactic)
+        if (tactic >= TacticWarlordBase)
+        {
+            ExecuteWarlordAbility(tactic - TacticWarlordBase, t, dist, dir, dy);
+        }
+        else switch (tactic)
         {
             case TacticMelee: DoCaptainMelee(t, dist, dir, dy, 1.0, 0f, 0f, 1.0); break;
             case TacticBash: DoCaptainBash(t, dist, dir, dy); break;
@@ -693,11 +767,11 @@ public partial class Enemy
             TacticMageShield => 0.3f,
             TacticRangerJump => 0.3f,
             TacticNet => 0.45f,
-            _ => 0.42f,
+            _ => tactic >= TacticWarlordBase ? 0.62f : 0.42f,
         };
         _recoverWasAttack = true;
         _recoverMissed = false;
-        _recoverWasRanged = tactic is TacticRangerShot or TacticVolley or TacticNet or TacticMageBolt or TacticSmite;
+        _recoverWasRanged = tactic is TacticRangerShot or TacticVolley or TacticNet or TacticMageBolt or TacticSmite || tactic >= TacticWarlordBase;
         _state = EnemyState.Recover;
     }
 
@@ -714,6 +788,10 @@ public partial class Enemy
         if (!InMeleeReach(t, dist, dy, rangeBonus)) return;
         Vector3 fwd = Forward();
         if (fwd.Dot(dirToTarget) < 0.15f) return;
+        if (_game != null && _game.WorldRoot != null)
+        {
+            FxSlash.Spawn(_game.WorldRoot, GlobalPosition, ForwardYaw(), _pendingDir, Palette.Hex("#ffcf8a"), 2.6f, 0.22f);
+        }
         double dmg = CaptainDamage(dmgMult);
         if (t.IsPlayer)
         {
@@ -924,6 +1002,334 @@ public partial class Enemy
         if (away.LengthSquared() > 0.01f) DashShift(away.Normalized(), 2.2f);
     }
 
+    // ===== Особые способности полководцев (5–6 на регион) =====
+
+    private bool TryBeginWarlordAbility(CombatTarget t, float dist, Vector3 dir, float dy, bool sameLevel, bool lowHp)
+    {
+        WarlordDef def = WarlordDef;
+        if (def == null || def.Abilities.Length == 0 || _warlordGlobalCd > 0f || _state != EnemyState.Chase) return false;
+        if (_warlordCds.Length != def.Abilities.Length) ResetWarlordCombat();
+        bool rangedOk = sameLevel || Mathf.Abs(dy) < 4.5f;
+        int n = def.Abilities.Length;
+        for (int off = 0; off < n; off++)
+        {
+            int idx = (_warlordNextPick + off) % n;
+            if (_warlordCds[idx] > 0f) continue;
+            WarlordAbilityDef ab = def.Abilities[idx];
+            if (!WarlordAbilityReady(ab.Kind, dist, sameLevel, rangedOk, lowHp)) continue;
+            float windup = WarlordAbilityWindup(ab.Kind);
+            bool ranged = ab.Kind is WarlordAbilityKind.ArrowVolley or WarlordAbilityKind.PurifyingVolley or WarlordAbilityKind.ArcaneBarrage or WarlordAbilityKind.HawkShot;
+            AttackDirection adir = ab.Kind switch
+            {
+                WarlordAbilityKind.RamCharge or WarlordAbilityKind.EarthSlam or WarlordAbilityKind.ExorcismWave => AttackDirection.Overhead,
+                _ => AttackDirection.Thrust,
+            };
+            _warlordNextPick = (idx + 1) % n;
+            _warlordCds[idx] = ab.Cooldown * (lowHp ? 0.82f : 1f);
+            _warlordGlobalCd = lowHp ? 1.15f : 1.55f;
+            BeginCaptainAction(TacticWarlordBase + idx, adir, windup, ranged, false, ab.NameRu);
+            Color col = WarlordAbilityColor(ab.Kind);
+            _game.Hud.PushMessage($"{_captain.Name}: {ab.NameRu}!", col, 1.6f);
+            return true;
+        }
+        return false;
+    }
+
+    private bool WarlordAbilityReady(WarlordAbilityKind kind, float dist, bool sameLevel, bool rangedOk, bool lowHp)
+    {
+        int nearAllies = 0;
+        if (_game != null)
+        {
+            foreach (Enemy e in _game.Enemies)
+            {
+                if (e == null || ReferenceEquals(e, this) || !e.IsAlive) continue;
+                if (IsAlly(e) && e.GlobalPosition.DistanceTo(GlobalPosition) <= 16f) nearAllies++;
+            }
+        }
+        return kind switch
+        {
+            WarlordAbilityKind.ShieldWall or WarlordAbilityKind.MirrorShield => _shieldHp <= 0f && _captainFightTime > 1.0f,
+            WarlordAbilityKind.Unyielding => _warlordUnyielding <= 0f && (lowHp || Health < _captainMaxHealth * 0.62f),
+            WarlordAbilityKind.Martyrdom => Health < _captainMaxHealth * 0.72f && _warlordSummons < 6,
+            WarlordAbilityKind.RamCharge => sameLevel && Mathf.Abs(dist - 7.5f) <= 5.5f,
+            WarlordAbilityKind.EarthSlam or WarlordAbilityKind.ExorcismWave => sameLevel && dist <= 5.0f && dist >= 0.8f,
+            WarlordAbilityKind.BannerRally or WarlordAbilityKind.HealingLight => NeedsHeal() || nearAllies >= 3,
+            WarlordAbilityKind.BeastCall or WarlordAbilityKind.SummonAcolytes => _captainFightTime > 1.5f && _warlordSummons < 6,
+            WarlordAbilityKind.HunterLeap or WarlordAbilityKind.WindStep or WarlordAbilityKind.AbyssBlink => _captainFightTime > 1.0f && dist < 11f,
+            WarlordAbilityKind.HawkShot => rangedOk && dist >= 3f && dist <= 20f,
+            WarlordAbilityKind.PurifyingVolley or WarlordAbilityKind.ArrowVolley or WarlordAbilityKind.ArcaneBarrage => rangedOk && dist >= 2.5f && dist <= 20f,
+            WarlordAbilityKind.ChainsOfFaith or WarlordAbilityKind.Consecration or WarlordAbilityKind.RuneCircles
+                or WarlordAbilityKind.HunterTraps or WarlordAbilityKind.SpearRain or WarlordAbilityKind.AbyssWell => rangedOk && dist >= 2f && dist <= 20f,
+            _ => rangedOk,
+        };
+    }
+
+    private static float WarlordAbilityWindup(WarlordAbilityKind kind) => kind switch
+    {
+        WarlordAbilityKind.RamCharge => 0.5f,
+        WarlordAbilityKind.EarthSlam => 0.62f,
+        WarlordAbilityKind.ExorcismWave => 0.58f,
+        WarlordAbilityKind.BannerRally => 0.45f,
+        WarlordAbilityKind.HealingLight => 0.6f,
+        WarlordAbilityKind.PurifyingVolley => 0.72f,
+        WarlordAbilityKind.ArrowVolley => 0.62f,
+        WarlordAbilityKind.ArcaneBarrage => 0.68f,
+        WarlordAbilityKind.HawkShot => 0.78f,
+        WarlordAbilityKind.AbyssBlink or WarlordAbilityKind.HunterLeap or WarlordAbilityKind.WindStep => 0.26f,
+        WarlordAbilityKind.RuneCircles or WarlordAbilityKind.Consecration or WarlordAbilityKind.AbyssWell => 0.8f,
+        WarlordAbilityKind.ChainsOfFaith or WarlordAbilityKind.HunterTraps or WarlordAbilityKind.SpearRain => 0.58f,
+        _ => 0.42f,
+    };
+
+    private static Color WarlordAbilityColor(WarlordAbilityKind kind) => kind switch
+    {
+        WarlordAbilityKind.ShieldWall or WarlordAbilityKind.RamCharge or WarlordAbilityKind.EarthSlam or WarlordAbilityKind.BannerRally or WarlordAbilityKind.SpearRain or WarlordAbilityKind.Unyielding => Palette.Hex("#e8c56a"),
+        WarlordAbilityKind.HealingLight or WarlordAbilityKind.Consecration or WarlordAbilityKind.ChainsOfFaith or WarlordAbilityKind.PurifyingVolley or WarlordAbilityKind.Martyrdom or WarlordAbilityKind.ExorcismWave => Palette.Hex("#cfe6a8"),
+        WarlordAbilityKind.ArrowVolley or WarlordAbilityKind.HunterTraps or WarlordAbilityKind.HunterLeap or WarlordAbilityKind.HawkShot or WarlordAbilityKind.BeastCall or WarlordAbilityKind.WindStep => Palette.Hex("#a9d88f"),
+        _ => Palette.Hex("#b681ff"),
+    };
+
+    private void ExecuteWarlordAbility(int index, CombatTarget t, float dist, Vector3 dir, float dy)
+    {
+        WarlordDef def = WarlordDef;
+        if (def == null || index < 0 || index >= def.Abilities.Length) return;
+        WarlordAbilityKind kind = def.Abilities[index].Kind;
+        Color col = WarlordAbilityColor(kind);
+        bool playerMode = t.IsPlayer;
+        switch (kind)
+        {
+            case WarlordAbilityKind.ShieldWall:
+                _shieldHp = (float)(_captainMaxHealth * 0.24);
+                _shieldTimer = 8f;
+                _hasteTimer = 4f;
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.2f, col, 0.4f);
+                break;
+            case WarlordAbilityKind.MirrorShield:
+                _shieldHp = (float)(_captainMaxHealth * 0.26);
+                _shieldTimer = 9f;
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.2f, col, 0.4f);
+                break;
+            case WarlordAbilityKind.Unyielding:
+                _shieldHp = Mathf.Max(_shieldHp, (float)(_captainMaxHealth * 0.18));
+                _shieldTimer = Mathf.Max(_shieldTimer, 10f);
+                _warlordUnyielding = 8f;
+                _hasteTimer = 5f;
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.6f, col, 0.45f);
+                _game.Hud.PushMessage($"{_captain.Name}: не сбить с ног!", col, 1.6f);
+                break;
+            case WarlordAbilityKind.RamCharge:
+                if (!t.Valid) break;
+                {
+                    Vector3 from = GlobalPosition;
+                    float step = Mathf.Clamp(dist - 1.4f, 0.5f, 11.5f);
+                    DashShift(dir, step);
+                    FxSlash.Spawn(_game.WorldRoot, from, Mathf.Atan2(-dir.X, -dir.Z), AttackDirection.Thrust, col, 3.0f, 0.24f);
+                    FxRing.Spawn(_game.WorldRoot, from, 1.3f, col, 0.22f);
+                    FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.5f, col, 0.28f);
+                    if (_game.Player != null) _game.Player.AddCameraShake(0.55f);
+                    GetTargetMetrics(t, out float nd, out Vector3 ndir, out float ndy, out _);
+                    DoCaptainMelee(t, nd, ndir, ndy, 1.65, 0.7f, 1.3f, 1.25);
+                }
+                break;
+            case WarlordAbilityKind.EarthSlam:
+                RadialWarlordSlam(t, playerMode, 4.7f, 1.5, 0.8f, 1.1f, col, AttackDirection.Overhead, "Дробящий удар");
+                break;
+            case WarlordAbilityKind.ExorcismWave:
+                RadialWarlordSlam(t, playerMode, 5.6f, 1.4, 0.85f, 1.3f, col, AttackDirection.Overhead, "Великий экзорцизм");
+                HealSelfFraction(0.05);
+                break;
+            case WarlordAbilityKind.BannerRally:
+                _hasteTimer = 6f;
+                _damageBuffTimer = 6f;
+                HealSelfFraction(0.08);
+                foreach (Enemy ally in new List<Enemy>(_game.Enemies))
+                {
+                    if (ally == null || ReferenceEquals(ally, this) || !ally.IsAlive || !IsAlly(ally)) continue;
+                    if (ally.GlobalPosition.DistanceTo(GlobalPosition) > 18f) continue;
+                    ally.ApplyBlessing(7f);
+                    ally.HealFraction(0.16);
+                }
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.8f, col, 0.5f);
+                _game.Hud.PushMessage($"{_captain.Name}: свита воспрянула духом!", col, 1.5f);
+                break;
+            case WarlordAbilityKind.HealingLight:
+                HealSelfFraction(0.12);
+                foreach (Enemy ally in new List<Enemy>(_game.Enemies))
+                {
+                    if (ally == null || ReferenceEquals(ally, this) || !ally.IsAlive || !IsAlly(ally)) continue;
+                    if (ally.GlobalPosition.DistanceTo(GlobalPosition) > 16f) continue;
+                    ally.HealFraction(0.22);
+                    FxRing.Spawn(_game.WorldRoot, ally.GlobalPosition, 1.0f, col, 0.3f);
+                }
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, col, 0.45f);
+                break;
+            case WarlordAbilityKind.ChainsOfFaith:
+                SpawnWarlordAoe(t.Pos, 2.9f, 0.85f, 0.5, col, "Цепи веры", root: 1.7f);
+                break;
+            case WarlordAbilityKind.Consecration:
+                SpawnWarlordAoe(t.Pos, 3.0f, 1.0f, 1.05, col, "Освящение топи");
+                SpawnWarlordAoe(t.Pos + FlatPerp(dir) * 3.7f, 2.6f, 1.15f, 1.0, col, "Освящение топи");
+                SpawnWarlordAoe(t.Pos - FlatPerp(dir) * 3.7f, 2.6f, 1.15f, 1.0, col, "Освящение топи");
+                break;
+            case WarlordAbilityKind.PurifyingVolley:
+                WarlordVolley(t, "holy_bolt", 5, 24f, 0.72, 14f, col);
+                break;
+            case WarlordAbilityKind.Martyrdom:
+                _shieldHp = Mathf.Max(_shieldHp, (float)(_captainMaxHealth * 0.16));
+                _shieldTimer = Mathf.Max(_shieldTimer, 9f);
+                _damageBuffTimer = 8f;
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, col, 0.45f);
+                SpawnWarlordMinions(new[] { "fanatic", "fanatic", "fanatic" }, col);
+                break;
+            case WarlordAbilityKind.ArrowVolley:
+                WarlordVolley(t, "arrow", 5, 20f, 0.7, 18f, col);
+                break;
+            case WarlordAbilityKind.HunterTraps:
+                SpawnWarlordAoe(t.Pos, 2.3f, 0.9f, 0.7, col, "Капкан", root: 1.15f);
+                SpawnWarlordAoe(t.Pos + FlatPerp(dir) * 2.8f, 2.0f, 1.02f, 0.65, col, "Капкан", root: 1.0f);
+                SpawnWarlordAoe(t.Pos - FlatPerp(dir) * 2.8f, 2.0f, 1.02f, 0.65, col, "Капкан", root: 1.0f);
+                break;
+            case WarlordAbilityKind.HunterLeap:
+                if (!t.Valid) break;
+                BlinkAwayFrom(t.Pos, 8.5f, 35f, t, false, col, 1.0f);
+                FireWarlordShot(t, "arrow", 0.8, 18f, -4f);
+                FireWarlordShot(t, "arrow", 0.8, 18f, 4f);
+                break;
+            case WarlordAbilityKind.HawkShot:
+                FireWarlordShot(t, "arrow", 1.95, 24f, 0f);
+                FxSlash.Spawn(_game.WorldRoot, GlobalPosition, Mathf.Atan2(-dir.X, -dir.Z), AttackDirection.Thrust, col, 2.0f, 0.2f);
+                break;
+            case WarlordAbilityKind.BeastCall:
+                SpawnWarlordMinions(new[] { "archer", "archer", "netter" }, col);
+                break;
+            case WarlordAbilityKind.WindStep:
+                if (!t.Valid) break;
+                _hasteTimer = 7f;
+                {
+                    Vector3 oldPos = GlobalPosition;
+                    if (BlinkAwayFrom(t.Pos, 6.5f, 30f, t, false, col, 1.0f))
+                    {
+                        SpawnWarlordAoe(oldPos, 2.6f, 0.62f, 0.8, col, "Ветряная ловушка");
+                    }
+                }
+                break;
+            case WarlordAbilityKind.ArcaneBarrage:
+                WarlordVolley(t, "enemy_magic", 3, 14f, 0.9, 14f, col);
+                break;
+            case WarlordAbilityKind.RuneCircles:
+                SpawnWarlordAoe(t.Pos, 3.1f, 1.0f, 1.25, col, "Рунный круг");
+                SpawnWarlordAoe(t.Pos + FlatPerp(dir) * 3.3f, 2.8f, 1.12f, 1.15, col, "Рунный круг");
+                SpawnWarlordAoe(t.Pos - FlatPerp(dir) * 3.3f, 2.8f, 1.12f, 1.15, col, "Рунный круг");
+                break;
+            case WarlordAbilityKind.AbyssBlink:
+                if (!t.Valid) break;
+                BlinkAwayFrom(t.Pos, 9.0f, 30f, t, false, col, 1.2f);
+                break;
+            case WarlordAbilityKind.AbyssWell:
+                SpawnWarlordAoe(t.Pos, 4.3f, 1.15f, 1.15, col, "Воронка бездны", slow: 2.4f);
+                break;
+            case WarlordAbilityKind.SummonAcolytes:
+                SpawnWarlordMinions(new[] { "acolyte", "acolyte", "acolyte" }, col);
+                break;
+        }
+    }
+
+    private void HealSelfFraction(double fraction)
+    {
+        if (fraction <= 0) return;
+        Health = Math.Min(_captainMaxHealth, Health + _captainMaxHealth * fraction);
+    }
+
+    private void RadialWarlordSlam(CombatTarget t, bool playerMode, float radius, double dmgMult, float stagger, float push, Color col, AttackDirection dir, string label)
+    {
+        FxRing.Spawn(_game.WorldRoot, GlobalPosition, radius, col, 0.4f);
+        FxSlash.Spawn(_game.WorldRoot, GlobalPosition, ForwardYaw(), AttackDirection.Overhead, col, radius * 1.25f, 0.28f);
+        if (_game.Player != null) _game.Player.AddCameraShake(0.6f);
+        if (!playerMode || !t.Valid) return;
+        PlayerController player = t.Player;
+        if (player.State == PlayerState.Dead) return;
+        Vector3 d = player.GlobalPosition - GlobalPosition;
+        if (Mathf.Abs(d.Y) > 2.4f) return;
+        d.Y = 0f;
+        if (d.Length() > radius + 0.3f) return;
+        MeleeResolution res = player.ReceiveMeleeAttack(dir, CaptainDamage(dmgMult), this);
+        if (res.Outcome == MeleeOutcome.Parried) return;
+        if (player.State != PlayerState.Dead && player.State != PlayerState.Dodge && player.State != PlayerState.Leap)
+        {
+            player.ReceiveStagger(res.Outcome == MeleeOutcome.Blocked ? stagger * 0.5f : stagger);
+            if (push > 0f && d.LengthSquared() > 0.01f) player.ApplyForcedMove(d.Normalized() * push);
+        }
+        _game.Hud.PushMessage($"{_captain.Name}: {label}!", col, 1.3f);
+    }
+
+    private float ForwardYaw()
+    {
+        Vector3 f = Forward();
+        return Mathf.Atan2(-f.X, -f.Z);
+    }
+
+    private void WarlordVolley(CombatTarget t, string kind, int count, float spreadTotalDeg, double dmgMult, float speed, Color col)
+    {
+        if (!t.Valid) return;
+        Vector3 origin = GlobalPosition + new Vector3(0f, 1.6f, 0f) + dirSafe(t) * 0.6f;
+        FxRing.Spawn(_game.WorldRoot, origin, 0.8f, col, 0.22f);
+        for (int i = 0; i < count; i++)
+        {
+            float ang = count <= 1 ? 0f : Mathf.Lerp(-spreadTotalDeg * 0.5f, spreadTotalDeg * 0.5f, i / (float)(count - 1));
+            FireEnemyProjectile(t, kind, CaptainDamage(dmgMult), speed, LeadForKind(kind, t.IsPlayer), ang, 1.6f, 0.6f);
+        }
+    }
+
+    private Vector3 dirSafe(CombatTarget t)
+    {
+        if (t == null || !t.Valid) return Forward();
+        Vector3 d = t.Pos - GlobalPosition;
+        d.Y = 0f;
+        return d.LengthSquared() > 0.01f ? d.Normalized() : Forward();
+    }
+
+    private void FireWarlordShot(CombatTarget t, string kind, double dmgMult, float speed, float spreadDeg)
+    {
+        if (!t.Valid) return;
+        FireEnemyProjectile(t, kind, CaptainDamage(dmgMult), speed, LeadForKind(kind, t.IsPlayer), spreadDeg, 1.65f, 0.6f);
+    }
+
+    private Vector3 WarlordArenaClamp(Vector3 p)
+    {
+        if (_game != null && _game.IsAssaultActive)
+        {
+            var (x, z) = _game.ClampAssaultArena(p, 2.2f);
+            p.X = x;
+            p.Z = z;
+        }
+        return p;
+    }
+
+    private void SpawnWarlordAoe(Vector3 pos, float radius, float delay, double dmgMult, Color col, string label, float root = 0f, float slow = 0f)
+    {
+        pos = WarlordArenaClamp(pos);
+        _aoes.Add(new DelayedAoe
+        {
+            Pos = pos, Radius = radius, Timer = delay, Damage = CaptainDamage(dmgMult), Color = col, Label = label,
+            HitsPlayer = true, Faction = 0, Root = root, Slow = slow,
+        });
+        FxRing.Spawn(_game.WorldRoot, pos, radius, col, delay + 0.12f);
+    }
+
+    private void SpawnWarlordMinions(string[] ids, Color col)
+    {
+        int spawned = 0;
+        for (int i = 0; i < ids.Length && _warlordSummons < 6; i++)
+        {
+            Enemy minion = _game.SpawnWarlordReinforcement(this, ids[i], _warlordSummons);
+            if (minion == null) continue;
+            _warlordSummons++;
+            spawned++;
+            FxRing.Spawn(_game.WorldRoot, minion.GlobalPosition, 0.9f, col, 0.32f);
+        }
+        if (spawned > 0) _game.Hud.PushMessage($"{_captain.Name}: подкрепление ({spawned})!", col, 1.3f);
+    }
+
     private void Speak(string trigger)
     {
         string line = NemesisDialogue.InFightLine(_captain, trigger);
@@ -948,7 +1354,9 @@ public partial class Enemy
                     d.Y = 0;
                     if (d.Length() <= aoe.Radius + 0.25f && dy < 2.4f)
                     {
-                        player.ReceiveMagicDamage(aoe.Damage, 0.35f, "rune_circle");
+                        if (aoe.Damage > 0) player.ReceiveMagicDamage(aoe.Damage, 0.35f, "rune_circle");
+                        if (aoe.Root > 0f) player.ApplyRoot(aoe.Root);
+                        if (aoe.Slow > 0f) player.ApplySlow(aoe.Slow, aoe.SlowMult);
                         _game.Hud.PushMessage($"{aoe.Label} взрывается!", aoe.Color, 1.0f);
                     }
                 }

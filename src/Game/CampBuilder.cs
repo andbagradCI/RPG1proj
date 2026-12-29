@@ -902,4 +902,203 @@ public static class CampBuilder
             Palette.Box(V(0.28f, 0.06f, 0.28f), s.GatePost, V(lx, 4.83f, 16.28f), false, root);
         }
     }
+
+    // ===== Цитадель полководца: обширная арена со «швом» на входе =====
+
+    private static void AddRotatedBoxShape(StaticBody3D body, Vector3 pos, Vector3 size, float yaw)
+    {
+        body.AddChild(new CollisionShape3D
+        {
+            Shape = new BoxShape3D { Size = size },
+            Position = pos,
+            Rotation = new Vector3(0f, yaw, 0f),
+        });
+    }
+
+    /// <summary>
+    /// Цитадель: круглая арена радиусом ~26,5 м (диаметр ~53 м) с просторным двором для кайта большого скопища,
+    /// частоколом с прочным кольцом коллизий, воротами под «шов» и шатром-ставкой в глубине.
+    /// </summary>
+    public static Node3D BuildCitadel(Node3D parent, CampDef camp, CampStyleKind style, float groundY)
+    {
+        CampStyle s = CampStyle.For(style, true);
+        const float R = RegionLayoutBase.CitadelRadius;
+        const float gateZ = RegionLayoutBase.CitadelGateZ;
+        var root = new Node3D
+        {
+            Name = camp.Id,
+            Position = V(camp.X, groundY, camp.Z),
+            Rotation = V(0, camp.Yaw, 0),
+        };
+        parent.AddChild(root);
+        var body = new StaticBody3D { Name = "CitadelColliders" };
+        root.AddChild(body);
+
+        // Утоптанная земля и каменные круги арены.
+        Palette.Cylinder(R + 0.35f, R + 0.35f, 0.05f, s.EarthOuter, V(0, 0.03f, 0), 56, false, root);
+        Palette.Cylinder(21.5f, 21.5f, 0.05f, s.EarthInner, V(0, 0.04f, 0), 48, false, root);
+        Color arenaStone = s.Kind == CampStyleKind.Underground ? Palette.Hex("#3a4252") : s.StoneAccent.Darkened(0.12f);
+        Palette.Cylinder(15.5f, 15.5f, 0.05f, arenaStone, V(0, 0.05f, 0), 40, false, root);
+        Palette.Cylinder(9.0f, 9.0f, 0.05f, s.EarthInner.Lerp(arenaStone, 0.35f), V(0, 0.06f, 0), 32, false, root);
+        // Светящиеся рунные кольца (плоские диски с прозрачностью).
+        foreach (var (radius, alpha) in new[] { (8.6f, 0.16f), (15.2f, 0.10f), (20.8f, 0.07f) })
+        {
+            var ring = Palette.Cylinder(radius, radius, 0.02f, s.CitadelLightColor, V(0, 0.072f, 0), 48, true, root);
+            ring.MaterialOverride = Palette.Unshaded(s.CitadelLightColor, alpha);
+        }
+        // Каменные плиты перед воротами (подход к «шву»).
+        for (int i = 0; i < 5; i++)
+        {
+            Palette.Box(V(6.8f - i * 0.5f, 0.08f, 0.9f), arenaStone.Lerp(s.EarthOuter, 0.35f), V(0, 0.05f, R + 0.9f + i * 1.05f), false, root);
+        }
+
+        // Частокол по кругу (64 столба), с проёмом под ворота и кольцом коллизий.
+        const int posts = 64;
+        for (int i = 0; i < posts; i++)
+        {
+            float a = i * Mathf.Tau / posts;
+            if (Mathf.Abs(Mathf.AngleDifference(a, Mathf.Pi * 0.5f)) < 0.135f) continue;
+            float x = Mathf.Cos(a) * R;
+            float z = Mathf.Sin(a) * R;
+            float h = 4.0f + (i % 3) * 0.3f;
+            Palette.Cylinder(0.22f, 0.32f, h, s.PalisadePost, V(x, h / 2f, z), 6, false, root);
+            Palette.Cylinder(0f, 0.28f, 0.62f, s.PalisadeCap, V(x, h + 0.31f, z), 6, false, root);
+            AddRotatedBoxShape(body, V(x * 0.985f, 2.2f, z * 0.985f), V(2.72f, 4.4f, 0.55f), a + Mathf.Pi * 0.5f);
+            // Верхняя обвязка (визуально стягивает частокол).
+            if (i % 2 == 0)
+            {
+                var beam = Palette.Box(V(2.7f, 0.16f, 0.18f), s.RailTop, V(x * 0.985f, 2.85f, z * 0.985f), false, root);
+                beam.Rotation = V(0, a + Mathf.Pi * 0.5f, 0);
+            }
+        }
+
+        // Ворота: две высокие башни, перекладина, знамёна и фонари.
+        foreach (float side in new[] { -1f, 1f })
+        {
+            float gx = side * (RegionLayoutBase.CitadelGateHalfWidth + 0.55f);
+            Palette.Box(V(1.15f, 6.6f, 1.15f), s.GatePost, V(gx, 3.3f, gateZ), false, root);
+            Palette.Box(V(1.55f, 0.5f, 1.55f), s.GateCap, V(gx, 6.85f, gateZ), false, root);
+            AddPrism(root, V(1.9f, 0.95f, 1.9f), s.GateRoof, V(gx, 7.55f, gateZ));
+            AddBoxShape(body, V(gx, 3.3f, gateZ), V(1.15f, 6.6f, 1.15f));
+            Palette.Cylinder(0.055f, 0.07f, 2.3f, s.BannerPole, V(gx, 8.6f, gateZ), 6, false, root);
+            Palette.Box(V(1.15f, 0.66f, 0.05f), s.FlagCloth, V(gx + 0.58f, 9.35f, gateZ), false, root);
+            Palette.Box(V(0.3f, 0.3f, 0.07f), s.FlagEmblem, V(gx + 0.58f, 9.35f, gateZ), false, root);
+            // Створка-пилон у самого проёма.
+            Palette.Box(V(0.5f, 5.2f, 0.5f), s.GatePost, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 2.6f, gateZ + 0.15f), false, root);
+            Palette.Box(V(0.62f, 0.22f, 0.62f), s.GateCap, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 5.3f, gateZ + 0.15f), false, root);
+            AddBoxShape(body, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 2.6f, gateZ + 0.15f), V(0.5f, 5.2f, 0.5f));
+        }
+        Palette.Box(V(RegionLayoutBase.CitadelGateHalfWidth * 2f + 2.6f, 0.75f, 0.75f), s.GateBeam, V(0, 6.15f, gateZ), false, root);
+        Palette.Box(V(5.0f, 0.62f, 0.06f), s.GateCloth, V(0, 5.35f, gateZ - 0.42f), false, root);
+        Palette.Box(V(0.7f, 0.7f, 0.08f), s.GateEmblem, V(0, 5.35f, gateZ - 0.48f), false, root);
+        foreach (float lx in new[] { -2.9f, 2.9f })
+        {
+            Palette.Box(V(0.3f, 0.42f, 0.3f), s.LanternGlow, V(lx, 5.42f, gateZ + 0.42f), true, root);
+            Palette.Box(V(0.38f, 0.08f, 0.38f), s.GatePost, V(lx, 5.68f, gateZ + 0.42f), false, root);
+        }
+
+        // Командный шатёр-ставка в глубине арены.
+        AddPrism(root, V(7.4f, 4.4f, 5.2f), s.TentMain, V(0, 2.2f, -24.0f));
+        Palette.Box(V(1.7f, 2.5f, 0.1f), s.TentDoor, V(0, 1.25f, -21.36f), false, root);
+        Palette.Box(V(2.8f, 0.4f, 0.1f), s.TentTrim, V(0, 3.0f, -21.36f), false, root);
+        Palette.Cylinder(0.05f, 0.06f, 1.8f, s.TentPole, V(0, 5.3f, -24.0f), 5, false, root);
+        Palette.Box(V(1.1f, 0.58f, 0.05f), s.TentPennant, V(0.55f, 5.85f, -24.0f), false, root);
+        AddBoxShape(body, V(0, 2.0f, -24.0f), V(6.9f, 4.0f, 4.7f));
+        // Ступени-помост перед ставкой (без коллизий, низкие).
+        Palette.Box(V(6.2f, 0.14f, 1.2f), s.EarthInner, V(0, 0.08f, -21.2f), false, root);
+        Palette.Box(V(4.6f, 0.12f, 0.9f), s.EarthInner, V(0, 0.16f, -21.7f), false, root);
+
+        // Боковые шатры и укрытия у частокола (оставляют центр свободным).
+        AddTent(root, s, V(-17.6f, 0, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallA, V(0, 0, -8f), withPennant: true);
+        AddTent(root, s, V(17.6f, 0, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallB, V(0, 0, -8f), withPennant: true);
+        AddRotatedBoxShape(body, V(-17.6f, 1.5f, -14.6f), V(3.8f, 2.8f, 4.4f), 0.32f);
+        AddRotatedBoxShape(body, V(17.6f, 1.5f, -14.6f), V(3.8f, 2.8f, 4.4f), -0.32f);
+        AddTent(root, s, V(-18.8f, 0, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallB, V(0, 0, 2f), withPennant: false);
+        AddTent(root, s, V(18.8f, 0, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallA, V(0, 0, 2f), withPennant: false);
+        AddRotatedBoxShape(body, V(-18.8f, 1.4f, 12.6f), V(3.3f, 2.6f, 3.9f), -0.45f);
+        AddRotatedBoxShape(body, V(18.8f, 1.4f, 12.6f), V(3.3f, 2.6f, 3.9f), 0.45f);
+
+        // Башни и знамёна по краю арены.
+        BuildWatchtower(root, s, V(-19.8f, 0, 6.8f));
+        BuildWatchtower(root, s, V(19.8f, 0, 6.8f));
+        foreach (float sx in new[] { -1f, 1f })
+        {
+            BuildBanner(root, s, V(sx * 8.6f, 0, 20.6f));
+            BuildBanner(root, s, V(sx * 21.2f, 0, -5.4f));
+            BuildBanner(root, s, V(sx * 5.6f, 0, -19.4f));
+        }
+
+        // Жаровни-костры по диагоналям арены (свет и ориентиры для кайта).
+        foreach (var (bx, bz) in new[] { (-11.8f, 10.2f), (11.8f, 10.2f), (-11.8f, -10.2f), (11.8f, -10.2f) })
+        {
+            AddBrazier(root, s, V(bx, 0, bz));
+        }
+
+        // Припасы, телеги, стойки с оружием и поленницы у частокола.
+        BuildCanopy(root, s, V(-20.2f, 0, -3.4f), Mathf.Atan2(20.2f, -5.0f));
+        BuildCart(root, s, V(15.8f, 0, 17.2f), 0.6f);
+        BuildCart(root, s, V(-15.6f, 0, -18.2f), -0.4f);
+        BuildWeaponRack(root, s, V(7.2f, 0, -19.0f), 0.15f);
+        BuildSupplies(root, s, V(20.6f, 0, 2.6f));
+        BuildSupplies(root, s, V(-20.4f, 0, 1.8f));
+        BuildWoodpile(root, s, V(-15.6f, 0, 18.2f), 0.25f);
+        BuildWoodpile(root, s, V(20.4f, 0, -8.4f), 1.1f);
+
+        if (s.Kind == CampStyleKind.Underground)
+        {
+            AddCrystal(root, V(-8.4f, 0, 21.2f), 1.1f, s.CrystalColor);
+            AddCrystal(root, V(8.4f, 0, 21.2f), 1.1f, s.CrystalColor);
+            AddCrystal(root, V(-22.2f, 0, -10.2f), 0.9f, Palette.Hex("#a98cff"));
+            AddCrystal(root, V(22.2f, 0, -10.2f), 0.9f, s.CrystalColor);
+        }
+        else if (s.Kind == CampStyleKind.Swamp)
+        {
+            Color moss = Palette.Hex("#41503a");
+            Palette.Cylinder(2.1f, 2.1f, 0.03f, moss, V(-16.8f, 0.06f, 8.4f), 16, false, root);
+            Palette.Cylinder(1.6f, 1.6f, 0.03f, moss, V(16.4f, 0.06f, -9.4f), 14, false, root);
+            Palette.Cylinder(1.3f, 1.3f, 0.03f, moss, V(4.6f, 0.06f, 19.4f), 12, false, root);
+        }
+
+        // Свет: ворота и ставка полководца.
+        root.AddChild(new OmniLight3D
+        {
+            Position = V(0, 5.4f, gateZ - 1.6f),
+            LightColor = s.GateLightColor,
+            LightEnergy = 1.15f,
+            OmniRange = 12f,
+        });
+        root.AddChild(new OmniLight3D
+        {
+            Position = V(0, 6.2f, -20.5f),
+            LightColor = s.CitadelLightColor,
+            LightEnergy = 1.2f,
+            OmniRange = 15f,
+        });
+        return root;
+    }
+
+    private static void AddBrazier(Node3D root, CampStyle s, Vector3 pos)
+    {
+        for (int i = 0; i < 7; i++)
+        {
+            float a = i * Mathf.Tau / 7f;
+            Palette.Sphere(0.2f, s.FireStone, pos + V(Mathf.Cos(a) * 0.72f, 0.12f, Mathf.Sin(a) * 0.72f), false, root);
+        }
+        foreach (float rot in new[] { 0.2f, 1.25f, 2.3f })
+        {
+            Palette.Cylinder(0.1f, 0.11f, 1.15f, s.FireLog, pos + V(0, 0.16f, 0), 6, false, root).Rotation = V(Mathf.Pi / 2f, rot, 0);
+        }
+        // Каменная чаша-жаровня.
+        Palette.Cylinder(0.95f, 0.72f, 0.55f, s.FireStone, pos + V(0, 0.42f, 0), 10, false, root);
+        Palette.Cylinder(0.82f, 0.82f, 0.12f, s.FireStone.Darkened(0.2f), pos + V(0, 0.72f, 0), 10, false, root);
+        Palette.Cylinder(0f, 0.42f, 1.15f, s.FireOuter, pos + V(0, 1.32f, 0), 8, true, root);
+        Palette.Cylinder(0f, 0.24f, 0.82f, s.FireInner, pos + V(0.03f, 1.2f, 0.02f), 8, true, root);
+        root.AddChild(new OmniLight3D
+        {
+            Position = pos + V(0, 1.9f, 0),
+            LightColor = s.FireLight,
+            LightEnergy = 1.15f,
+            OmniRange = 9.5f,
+        });
+    }
 }

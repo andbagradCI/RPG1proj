@@ -70,6 +70,8 @@ public partial class GameRoot : Node
         public int SpawnDay;
         public bool Visited;
         public bool CommanderDefeated;
+        /// <summary>План штурма цитадели активирован в пещере (сохраняется).</summary>
+        public bool AssaultArmed;
         public bool TrialDone;
         public bool AltarDone;
         public bool CacheDone;
@@ -77,6 +79,41 @@ public partial class GameRoot : Node
     private string _regionId = "forest";
     private readonly Dictionary<string, RegionRuntime> _regions = new();
     private readonly List<Enemy> _trialEnemies = new();
+    // Штурм цитадели: активный бой, полководец, приведённые капитаны и разношёрстная мелочь.
+    private bool _assaultActive;
+    private string _assaultRegionId = "";
+    private Enemy _assaultWarlord;
+    private readonly List<Enemy> _assaultHorde = new();
+    private readonly List<Enemy> _assaultCaptains = new();
+    private CitadelSeam _seam;
+    // Короткая «стоп-пауза» на попадании (импульс удара).
+    private bool _hitStopActive;
+    private ulong _hitStopUntilMs;
+    private float _hitStopRestoreScale = 1f;
+
+    public static bool ScreenshotModeActive { get; private set; }
+    public bool AssaultArmed => CurrentRuntime.AssaultArmed;
+    public bool IsAssaultActive => _assaultActive;
+    public Enemy AssaultWarlord => _assaultWarlord;
+    public CitadelSeam Seam => _seam;
+    public RegionLayoutBase CurrentLayout => RegionLayouts.Current;
+    public WarlordDef CurrentWarlordDef => WarlordDefs.ForRegion(_regionId);
+    public bool IsCitadelSealed => !CurrentRuntime.CommanderDefeated;
+    /// <summary>Полководец для крупной полосы HP наверху экрана (штурм или бой с ним вблизи).</summary>
+    public Enemy ActiveWarlordBoss
+    {
+        get
+        {
+            Enemy w = _assaultWarlord != null && IsInstanceValid(_assaultWarlord) && _assaultWarlord.IsAlive
+                ? _assaultWarlord
+                : Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsWarlord);
+            if (w == null) return null;
+            if (_assaultActive) return w;
+            if (Player == null) return null;
+            float d = w.GlobalPosition.DistanceTo(Player.GlobalPosition);
+            return (w.IsAggro || d <= 26f) ? w : null;
+        }
+    }
 
     /// <summary>Определения текущего региона (ресурсы, рецепты, редкие материалы).</summary>
     public NemesisRegionDef CurrentRegion => NemesisDefs.Region(_regionId);
@@ -139,6 +176,7 @@ public partial class GameRoot : Node
             if (a == "--smoke-regions") _smokeRegions = true;
             if (a == "--smoke-story") _smokeStory = true;
         }
+        ScreenshotModeActive = ScreenshotMode;
         if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
@@ -658,13 +696,30 @@ public partial class GameRoot : Node
             Enemy warlord = Enemies.FirstOrDefault(e => e != null && e.IsWarlord);
             Check(warlord != null && warlord.Captain != null && warlord.Captain.IsWarlord, "warlord spawned in citadel");
             Check(Enemies.Count(e => e != null && e.IsCaptain && e.IsWarlord) == 1, "single warlord");
-            Check(Enemies.Count(e => e != null && !e.IsCaptain && e.SpawnKey >= 0 && e.SpawnKey < 100) == 21, "21 camp enemies spawned");
+            Check(Enemies.Count(e => e != null && !e.IsCaptain && e.SpawnKey >= 0 && e.SpawnKey < 100) == 53, "53 camp enemies spawned (2.5x)");
             Check(Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey == 100) && Enemies.Any(e => e != null && !e.IsCaptain && e.SpawnKey == 101), "citadel guards spawned");
             Enemy reg = Enemies.FirstOrDefault(e => e != null && !e.IsCaptain && e.SpawnKey >= 0 && e.SpawnKey < 100);
             Check(reg != null && Math.Abs(reg.MaxHealth - reg.Def.MaxHealth * CraftingDefs.EnemyHealthMult(2)) < 0.01, "highlands enemy HP scaled (T3 x1.75)");
             Check(reg != null && Math.Abs(reg.RegionDamageMult - CraftingDefs.EnemyDamageMult(2)) < 0.001, "highlands enemy damage scaled (T3 x1.5)");
 
-            // Полководец: не бежит и погибает со 100% шансом; награда и флаг.
+            // Штурм цитадели: отдельный квест, печать «шва», капитаны лагерей и орда, затем победа.
+            Check(!CurrentRuntime.AssaultArmed && !StartCitadelAssault(), "assault cannot start without plan");
+            Check(ToggleAssaultPlan() && CurrentRuntime.AssaultArmed, "assault plan armed in cave");
+            WarlordDef highDef = WarlordDefs.ForRegion("highlands");
+            Check(highDef.Abilities.Length >= 5 && highDef.Abilities.Length <= 6 && highDef.Abilities.Select(a => a.Id).Distinct().Count() == highDef.Abilities.Length, "warlord has 5-6 unique abilities");
+            Check(highDef.Horde.Length == 30 && highDef.Horde.All(id => EnemyArchetypes.Exists(id)) && highDef.Horde.Distinct().Count() >= 6, "warlord horde varied");
+            Check(StartCitadelAssault(), "assault started");
+            Check(IsAssaultActive && Seam != null && Seam.Sealed && Seam.AssaultActive, "seam sealed for assault");
+            Check(warlord != null && warlord.InAssault, "warlord leads assault");
+            int hordeNow = Enemies.Count(e => e != null && !e.IsCaptain && e.InAssault && e.CampId == CurrentLayout.Citadel.Id);
+            int capsNow = Enemies.Count(e => e != null && e.IsCaptain && !e.IsWarlord && e.InAssault);
+            Check(hordeNow >= 31 && capsNow >= 1, $"assault horde and camp captains present ({hordeNow}/{capsNow})");
+            var (clx, clz) = ClampAssaultArena(new Vector3(CurrentLayout.Citadel.X + 200f, 0f, CurrentLayout.Citadel.Z), 1f);
+            Check(Math.Abs(clx - CurrentLayout.Citadel.X) <= RegionLayoutBase.CitadelArenaClamp + 0.01f, "assault arena clamps player");
+            Check(Player != null && Seam != null && Player.GlobalPosition.DistanceTo(Seam.GateWorld) < RegionLayoutBase.CitadelRadius, "player teleported inside sealed citadel");
+            Check(CurrentInteractHint().Contains("полководца") || IsAssaultActive, "assault active objective hint");
+
+            // Полководец: не бежит и погибает со 100% шансом; награда и флаг; шов открывается, капитаны возвращаются.
             if (warlord != null)
             {
                 int xpBefore = Progress.Xp;
@@ -677,6 +732,10 @@ public partial class GameRoot : Node
                 Check(DefeatedCommanderCount == 1, "one commander defeated");
                 Check(Progress.Xp > xpBefore, "warlord grants xp");
                 Check(Wallet.Counts.Values.Sum() > walletBefore, "warlord grants rare resources");
+                Check(!IsAssaultActive && !CurrentRuntime.AssaultArmed, "assault ended after victory");
+                Check(Seam != null && !Seam.Sealed && !Seam.AssaultActive, "seam opened after victory");
+                Check(Enemies.Count(e => e != null && !e.IsCaptain && e.InAssault) == 0, "assault horde dispersed");
+                Check(Enemies.Count(e => e != null && e.IsCaptain && !e.IsWarlord && e.InAssault) == 0, "camp captains returned from assault");
             }
 
             // Вторичные точки: испытание, алтарь (+1 к стату навсегда), тайник (+ресурсы).
@@ -688,7 +747,8 @@ public partial class GameRoot : Node
             RareResourceDef highRare = CurrentRegion.RareResources[(int)WarlordDefs.ForRegion("highlands").Archetype];
             int trialRareBefore = highRare != null ? Wallet.Get(highRare.Id) : 0;
             InteractSecondaryPoint(trial);
-            Check(_trialEnemies.Count == 3, "trial spawns 3 enemies");
+            Check(_trialEnemies.Count == 8, "trial spawns 8 enemies (2.5x)");
+            Check(_trialEnemies.Select(e => e.Def.Id).Distinct().Count() >= 5, "trial enemies are varied");
             foreach (Enemy te in _trialEnemies.ToList()) te.ReceiveUnblockableDamage(999999, 0f, false, "melee");
             Check(rt.TrialDone, "trial done after clearing");
             Check(highRare != null && Wallet.Get(highRare.Id) >= trialRareBefore + 2, "trial rare reward");
@@ -717,7 +777,7 @@ public partial class GameRoot : Node
             Check(TravelFromCave("underground"), "travel to underground");
             EnterRegion("underground");
             Check(Screen == GameScreen.Forest && RegionLayouts.Current.RegionId == "underground", "entered underground tunnel network");
-            Check(Enemies.Any(e => e != null && e.IsWarlord && Math.Abs(e.GlobalPosition.Y - (-3.2f + 2.68f)) < 0.6f), "underground warlord on middle level");
+            Check(Enemies.Any(e => e != null && e.IsWarlord && Math.Abs(e.GlobalPosition.Y - (-3.2f + 0.08f)) < 0.5f), "underground warlord on middle level");
             Enemy deepEnemy = Enemies.FirstOrDefault(e => e != null && !e.IsCaptain && e.CampId == "under_crypt" && e.GlobalPosition.Y < -5f);
             Check(deepEnemy != null && deepEnemy.RegionHealthMult > CraftingDefs.EnemyHealthMult(3) * 1.25f, "underground deep enemy scaled ×1.3");
             Check(RegionLayouts.Current.Height(0f, -44f) > RegionLayouts.Current.Height(-40f, 36f) + 5f, "tunnel depth levels differ");
@@ -788,16 +848,20 @@ public partial class GameRoot : Node
         }
         void KillWarlord()
         {
+            // Штурм цитадели: отдельный квест — активируем план и начинаем бой через «шов».
+            CurrentRuntime.AssaultArmed = true;
+            Check(StartCitadelAssault(), "assault started in " + _regionId);
             Enemy w = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsWarlord);
             Check(w != null, "warlord present in " + _regionId);
             if (w != null) w.ReceiveUnblockableDamage(999999, 0f, false, "melee");
+            Check(!IsAssaultActive && Enemies.Count(e => e != null && e.IsCaptain && !e.IsWarlord && e.InAssault) == 0, "assault ended and captains returned in " + _regionId);
         }
         void DoTrial()
         {
             SecondaryPointDef trial = RegionLayouts.Current.SecondaryPoints.First(p => p.Kind == SecondaryKind.Trial);
             TeleportNear(trial.X, trial.Z);
             InteractSecondaryPoint(trial);
-            Check(_trialEnemies.Count == 3, "trial guards " + _regionId);
+            Check(_trialEnemies.Count == 8, "trial guards " + _regionId);
             foreach (Enemy te in _trialEnemies.ToList()) te.ReceiveUnblockableDamage(999999, 0f, false, "melee");
             Check(CurrentRuntime.TrialDone, "trial done " + _regionId);
         }
@@ -957,6 +1021,7 @@ public partial class GameRoot : Node
     {
         DeltaF = (float)delta;
         PlayTime += (float)delta;
+        TickHitStop();
         if (_smokeNemesis)
         {
             if (_nemesisSmokeDone)
@@ -1111,6 +1176,12 @@ public partial class GameRoot : Node
                 if (d <= layout.ExitInteractRadius + 1.5f)
                 {
                     RetreatFromForest($"Вы вернулись в логово из «{layout.NameRu}».");
+                    return;
+                }
+                if (!_assaultActive && NearCitadelSeam())
+                {
+                    if (CurrentRuntime.AssaultArmed) StartCitadelAssault();
+                    else Hud.PushMessage("Цитадель запечатана. Активируйте «Штурм цитадели» в пещере.", Palette.Hex("#ffb37a"), 2.4f);
                     return;
                 }
                 StoryPointDef storyNear = FindNearbyStoryPoint();
@@ -1612,6 +1683,7 @@ public partial class GameRoot : Node
                     RegionId = rt.RegionId,
                     Visited = rt.Visited,
                     CommanderDefeated = rt.CommanderDefeated,
+                    AssaultArmed = rt.AssaultArmed,
                     TrialDone = rt.TrialDone,
                     AltarDone = rt.AltarDone,
                     CacheDone = rt.CacheDone,
@@ -1671,6 +1743,7 @@ public partial class GameRoot : Node
                         if (entry == null || string.IsNullOrEmpty(entry.RegionId) || !_regions.TryGetValue(entry.RegionId, out RegionRuntime rt)) continue;
                         rt.Visited = entry.Visited;
                         rt.CommanderDefeated = entry.CommanderDefeated;
+                        rt.AssaultArmed = entry.AssaultArmed && !entry.CommanderDefeated;
                         rt.TrialDone = entry.TrialDone;
                         rt.AltarDone = entry.AltarDone;
                         rt.CacheDone = entry.CacheDone;
@@ -1758,10 +1831,256 @@ public partial class GameRoot : Node
         return true;
     }
 
+    // ===== Импульс удара: короткая стоп-пауза =====
+
+    /// <summary>Короткая стоп-пауза на попадании (не более 85 мс), чтобы удар ощущался весомым.</summary>
+    public void RequestHitStop(float seconds)
+    {
+        if (ScreenshotMode || Engine.TimeScale < 0.85f) return;
+        float s = Mathf.Clamp(seconds, 0f, 0.085f);
+        if (s <= 0f) return;
+        if (!_hitStopActive)
+        {
+            _hitStopRestoreScale = (float)Engine.TimeScale;
+            _hitStopActive = true;
+        }
+        _hitStopUntilMs = Math.Max(_hitStopUntilMs, Time.GetTicksMsec() + (ulong)(s * 1000f));
+        Engine.TimeScale = 0.06f;
+    }
+
+    private void TickHitStop()
+    {
+        if (!_hitStopActive) return;
+        if (Time.GetTicksMsec() >= _hitStopUntilMs)
+        {
+            Engine.TimeScale = _hitStopRestoreScale > 0.06f ? _hitStopRestoreScale : 1f;
+            _hitStopActive = false;
+        }
+    }
+
+    private void CancelHitStop()
+    {
+        if (!_hitStopActive) return;
+        Engine.TimeScale = _hitStopRestoreScale > 0.06f ? _hitStopRestoreScale : 1f;
+        _hitStopActive = false;
+    }
+
+    // ===== Штурм цитадели =====
+
+    private static Color SeamColorFor(string regionId) => regionId switch
+    {
+        "swamp" => Palette.Hex("#b6f0a0"),
+        "highlands" => Palette.Hex("#a9d8ff"),
+        "underground" => Palette.Hex("#c09cff"),
+        _ => Palette.Hex("#8fe0e0"),
+    };
+
+    /// <summary>Активирует/отменяет подготовку штурма цитадели в пещере (отдельный квест региона).</summary>
+    public bool ToggleAssaultPlan()
+    {
+        RegionRuntime rt = CurrentRuntime;
+        if (rt.CommanderDefeated)
+        {
+            CaveMenu.Note = "Цитадель уже взята — штурм не нужен.";
+            return false;
+        }
+        rt.AssaultArmed = !rt.AssaultArmed;
+        WarlordDef def = WarlordDefs.ForRegion(_regionId);
+        CaveMenu.Note = rt.AssaultArmed
+            ? $"План штурма готов: идите к цитадели ({def.FirstName} «{def.Epithet}»), коснитесь «шва» у ворот и начните штурм (F)."
+            : "Подготовка штурма отменена.";
+        SaveProgress();
+        return true;
+    }
+
+    public bool NearCitadelSeam()
+    {
+        if (Player == null || _seam == null || CurrentRuntime.CommanderDefeated) return false;
+        float dx = Player.GlobalPosition.X - _seam.GateWorld.X;
+        float dz = Player.GlobalPosition.Z - _seam.GateWorld.Z;
+        return dx * dx + dz * dz <= CitadelSeam.InteractRadius * CitadelSeam.InteractRadius;
+    }
+
+    /// <summary>(x,z) в пределах круглой арены цитадели; используется игроком и врагами во время штурма.</summary>
+    public (float x, float z) ClampAssaultArena(Vector3 pos, float margin = 1.0f)
+    {
+        CampDef citadel = RegionLayouts.Current.Citadel;
+        if (citadel == null) return (pos.X, pos.Z);
+        float r = Mathf.Max(4f, RegionLayoutBase.CitadelArenaClamp - margin);
+        float dx = pos.X - citadel.X, dz = pos.Z - citadel.Z;
+        float d = Mathf.Sqrt(dx * dx + dz * dz);
+        if (d <= r || d < 0.001f) return (pos.X, pos.Z);
+        return (citadel.X + dx / d * r, citadel.Z + dz / d * r);
+    }
+
+    /// <summary>Запуск штурма: игрок входит через «шов», арена запирается, поднимаются капитаны и орда.</summary>
+    public bool StartCitadelAssault()
+    {
+        RegionRuntime rt = CurrentRuntime;
+        if (_assaultActive || rt.CommanderDefeated || Screen != GameScreen.Forest || Player == null) return false;
+        if (!rt.AssaultArmed)
+        {
+            Hud.PushMessage("Цитадель запечатана. Активируйте «Штурм цитадели» в пещере.", Palette.Hex("#ffb37a"), 2.8f);
+            return false;
+        }
+        RegionLayoutBase layout = RegionLayouts.Current;
+        CampDef citadel = layout.Citadel;
+        if (citadel == null) return false;
+        Enemy warlord = Enemies.FirstOrDefault(e => e != null && e.IsAlive && e.IsWarlord);
+        if (warlord == null) return false;
+
+        rt.AssaultArmed = false;
+        _assaultActive = true;
+        _assaultRegionId = _regionId;
+        _assaultWarlord = warlord;
+        string citadelId = citadel.Id;
+        float gy = layout.GroundY(citadel);
+        WarlordDef def = WarlordDefs.ForRegion(_regionId);
+
+        // Шов разворачивается в стену; игрок внутри арены у ворот.
+        _seam?.SetState(sealedNow: true, assault: true);
+        Vector3 entry = layout.CampLocalToWorld(citadel, new Vector3(0f, 0f, RegionLayoutBase.CitadelRadius - 4.2f));
+        entry.Y = gy + 0.25f;
+        Player.DebugTeleport(entry, citadel.Yaw, -0.12f);
+        Player.AddCameraShake(0.5f);
+
+        // Полководец у ставки.
+        Vector3 wpos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0f, -15.2f));
+        wpos.Y = gy + 0.08f;
+        warlord.EnterAssault(null, citadelId, wpos, citadel.Yaw + Mathf.Pi, remember: false);
+        warlord.RestoreFullHealth();
+
+        // Стражи цитадели входят в орду.
+        foreach (Enemy g in new List<Enemy>(Enemies))
+        {
+            if (g == null || !g.IsAlive || g.IsCaptain || g.CampId != citadelId) continue;
+            g.MarkAssaultMinion(warlord, citadelId);
+            g.Alert();
+            if (!_assaultHorde.Contains(g)) _assaultHorde.Add(g);
+        }
+
+        // Капитаны лагерей становятся свитой полководца.
+        (float x, float z)[] captainSlots = { (-10.5f, -9.2f), (-5.2f, -11.6f), (0f, -8.6f), (5.2f, -11.6f), (10.5f, -9.2f) };
+        int slot = 0;
+        foreach (Enemy cap in new List<Enemy>(Enemies))
+        {
+            if (cap == null || !cap.IsAlive || !cap.IsCaptain || cap.IsWarlord || cap.Captain == null || cap.Captain.IsWarlord) continue;
+            if (cap.Captain.Status != CaptainStatus.Holder) continue;
+            if (cap.InEventBattle) cap.ClearBattleState();
+            cap.Dormant = false;
+            var cs = captainSlots[slot % captainSlots.Length];
+            slot++;
+            Vector3 cp = layout.CampLocalToWorld(citadel, new Vector3(cs.x, 0f, cs.z));
+            cp.Y = gy + 0.08f;
+            cap.EnterAssault(warlord, citadelId, cp, citadel.Yaw + Mathf.Pi, remember: true);
+            cap.RestoreFullHealth();
+            _assaultCaptains.Add(cap);
+        }
+
+        // Разношёрстная мелочь: 30 обычных врагов тремя кольцами по арене.
+        string[] horde = def.Horde;
+        for (int i = 0; i < horde.Length; i++)
+        {
+            float ring = i / 10f;
+            float r = 6.4f + ring * 5.0f;
+            float ang = (i % 10) * Mathf.Tau / 10f + ring * 0.37f + 0.55f;
+            float lx = Mathf.Cos(ang) * r;
+            float lz = Mathf.Sin(ang) * r;
+            if (lz > 16.2f) lz = 16.2f - (i % 4) * 0.85f;
+            if (lz < -8.2f && Mathf.Abs(lx) < 13.5f) lz = -8.2f + (i % 5) * 0.95f;
+            Vector3 hp = layout.CampLocalToWorld(citadel, new Vector3(lx, 0f, lz));
+            hp.Y = gy + 0.08f;
+            Enemy minion = AddEnemy(citadelId, EnemyArchetypes.Exists(horde[i]) ? horde[i] : "woodcutter", hp);
+            minion.SetSpawnKey(200 + i);
+            minion.MarkAssaultMinion(warlord, citadelId);
+            _assaultHorde.Add(minion);
+        }
+
+        FxRing.Spawn(WorldRoot, _seam != null ? _seam.GateWorld : entry, 5.5f, SeamColorFor(_regionId), 0.6f);
+        Hud.ClearMessages();
+        Hud.PushMessage($"ШТУРМ ЦИТАДЕЛИ! {warlord.Captain.Name} и свита ждут.", Palette.Hex("#ffd98a"), 4.0f);
+        Hud.PushMessage($"Капитанов в свите: {_assaultCaptains.Count} · Орда: {_assaultHorde.Count} · Выход из арены запечатан «швом».", Palette.Hex("#c8d2e0"), 4.0f);
+        SaveProgress();
+        return true;
+    }
+
+    /// <summary>Подкрепление полководца во время штурма (призыв послушников/фанатиков/своры).</summary>
+    public Enemy SpawnWarlordReinforcement(Enemy warlord, string archetypeId, int index)
+    {
+        if (warlord == null || !warlord.IsAlive || !EnemyArchetypes.Exists(archetypeId)) return null;
+        RegionLayoutBase layout = RegionLayouts.Current;
+        float ang = index * 1.7f + 0.9f;
+        Vector3 pos = warlord.GlobalPosition + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * 2.4f;
+        if (_assaultActive)
+        {
+            var (cx, cz) = ClampAssaultArena(pos, 2.0f);
+            pos.X = cx; pos.Z = cz;
+        }
+        float gy = layout.Height(pos.X, pos.Z);
+        pos.Y = gy + 0.08f;
+        Enemy e = AddEnemy(warlord.CampId ?? "", archetypeId, pos);
+        e.MarkAssaultMinion(warlord, warlord.CampId ?? "");
+        e.Alert();
+        if (_assaultActive) _assaultHorde.Add(e);
+        return e;
+    }
+
+    /// <summary>Завершение штурма: победа открывает шов и разгоняет остатки орды; капитаны возвращаются в лагеря.</summary>
+    private void EndAssault(bool victory)
+    {
+        if (!_assaultActive) return;
+        _assaultActive = false;
+        // Не удаляем элементы Enemies синхронно: EndAssault может вызываться изнутри обхода списка (смерть полководца).
+        foreach (Enemy e in _assaultHorde)
+        {
+            if (e == null || !IsInstanceValid(e)) continue;
+            e.DespawnNow();
+        }
+        _assaultHorde.Clear();
+        foreach (Enemy e in Enemies)
+        {
+            if (e == null || !e.IsAlive || e.IsCaptain || !e.InAssault) continue;
+            e.DespawnNow();
+        }
+        foreach (Enemy cap in _assaultCaptains)
+        {
+            if (cap == null || !IsInstanceValid(cap) || !cap.IsAlive) continue;
+            if (cap.Captain != null && cap.Captain.Status == CaptainStatus.Dead) continue;
+            cap.ReturnFromAssault();
+            FxRing.Spawn(WorldRoot, cap.GlobalPosition, 1.4f, Palette.Hex("#ffd98a"), 0.35f);
+        }
+        _assaultCaptains.Clear();
+        _assaultWarlord = null;
+        if (!string.IsNullOrEmpty(_assaultRegionId) && _regions.TryGetValue(_assaultRegionId, out RegionRuntime art))
+        {
+            art.AssaultArmed = false;
+        }
+        bool open = victory || CurrentRuntime.CommanderDefeated;
+        _seam?.SetState(sealedNow: !open, assault: false);
+        if (_seam != null)
+        {
+            FxRing.Spawn(WorldRoot, _seam.GateWorld, 5f, SeamColorFor(_regionId), 0.6f);
+            FxBurst.Spawn(WorldRoot, _seam.GateWorld + new Vector3(0f, 2.4f, 0f), Vector3.Up, SeamColorFor(_regionId), 24, 9f);
+        }
+        if (victory && Hud != null) Hud.PushMessage("Шов цитадели пал! Остатки орды рассеялись, капитаны бегут в свои лагеря.", Palette.Hex("#ffd98a"), 4.0f);
+    }
+
+    private void AbortAssaultIfAny()
+    {
+        if (!_assaultActive) return;
+        _assaultActive = false;
+        _assaultHorde.Clear();
+        _assaultCaptains.Clear();
+        _assaultWarlord = null;
+        if (!string.IsNullOrEmpty(_assaultRegionId) && _regions.TryGetValue(_assaultRegionId, out RegionRuntime rt)) rt.AssaultArmed = false;
+    }
+
     // ===== Переходы между экранами =====
 
     private void ClearWorld()
     {
+        AbortAssaultIfAny();
+        CancelHitStop();
         if (WorldRoot != null)
         {
             WorldRoot.QueueFree();
@@ -1773,6 +2092,7 @@ public partial class GameRoot : Node
         Enemies.Clear();
         _caveScene = null;
         _regionWorld = null;
+        _seam = null;
         _activeBattles.Clear();
         _trialEnemies.Clear();
         CloseDialogue();
@@ -1821,6 +2141,14 @@ public partial class GameRoot : Node
 
         _regionWorld = regionId == "forest" ? (Node3D)new ForestWorld() : new RegionWorld(layout);
         WorldRoot.AddChild(_regionWorld);
+        _assaultRegionId = regionId;
+        if (layout.Citadel != null)
+        {
+            _seam = new CitadelSeam { Name = "CitadelSeam" };
+            WorldRoot.AddChild(_seam);
+            _seam.Place(layout.Citadel, layout.GroundY(layout.Citadel), SeamColorFor(regionId));
+            _seam.SetState(sealedNow: !CurrentRuntime.CommanderDefeated, assault: false);
+        }
 
         Player = new PlayerController();
         float spawnY = layout.Height(layout.SpawnX, layout.SpawnZ) + 0.15f;
@@ -1886,7 +2214,9 @@ public partial class GameRoot : Node
         if (citadel == null) return;
         WarlordDef def = WarlordDefs.ForRegion(layout.RegionId);
         int seed = 7000 + layout.Tier * 131 + (rt.World != null ? rt.World.Day * 17 : 0);
-        Vector3 wpos = layout.CampLocalToWorld(citadel, new Vector3(0.6f, 2.68f, -4.1f));
+        float gy = layout.GroundY(citadel);
+        Vector3 wpos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0f, -15.2f));
+        wpos.Y = gy + 0.08f;
         CaptainState state = WarlordDefs.CreateState(layout.RegionId, rt.World != null ? rt.World.Day : 1);
         var warlord = new Enemy();
         warlord.SetupCaptain(this, state, citadel.Id, wpos, seed);
@@ -1897,13 +2227,14 @@ public partial class GameRoot : Node
         int[] guardKeys = { 100, 101 };
         Vector3[] offsets =
         {
-            new Vector3(-3.4f, 2.68f, -4.6f),
-            new Vector3(3.6f, 2.68f, -4.6f),
+            new Vector3(-4.8f, 0f, -9.6f),
+            new Vector3(4.8f, 0f, -9.6f),
         };
         for (int i = 0; i < guardKeys.Length; i++)
         {
             if (rt.DeadSpawnKeys.Contains(guardKeys[i])) continue;
             Vector3 pos = layout.CampLocalToWorld(citadel, offsets[i]);
+            pos.Y = gy + 0.08f;
             Enemy guard = AddEnemy(citadel.Id, retinueId, pos);
             guard.SetSpawnKey(guardKeys[i]);
             guard.SetLeader(warlord);
@@ -2175,6 +2506,18 @@ public partial class GameRoot : Node
         int idx = Enemies.Count(e => e != null && e.IsBodyguard && e.Leader == captain);
         float ang = idx * 1.7f + 0.6f;
         Vector3 pos = captain.GlobalPosition + new Vector3(Mathf.Cos(ang) * 2.2f, 0f, Mathf.Sin(ang) * 2.2f);
+        if (captain.InAssault)
+        {
+            RegionLayoutBase layout = RegionLayouts.Current;
+            var (ax, az) = ClampAssaultArena(pos, 2.0f);
+            pos.X = ax; pos.Z = az;
+            pos.Y = layout.Height(pos.X, pos.Z) + 0.08f;
+            Enemy minion = AddEnemy(captain.CampId ?? "", archetypeId, pos);
+            minion.MarkAssaultMinion(captain.Leader ?? captain, captain.CampId ?? "");
+            minion.Alert();
+            if (_assaultActive) _assaultHorde.Add(minion);
+            return minion;
+        }
         float fixedY = captain.GlobalPosition.Y > 1.3f ? captain.GlobalPosition.Y : float.NaN;
         pos = SnapEnemyToGround(pos, fixedY);
         Enemy e = AddEnemy(captain.CampId ?? "", archetypeId, pos);
@@ -2447,6 +2790,11 @@ public partial class GameRoot : Node
         RegionLayoutBase layout = RegionLayouts.Current;
         float dExit = new Vector2(Player.GlobalPosition.X - layout.ExitX, Player.GlobalPosition.Z - layout.ExitZ).Length();
         if (dExit <= layout.ExitInteractRadius + 1.5f) return "F — вернуться в пещеру";
+        if (!_assaultActive && NearCitadelSeam())
+        {
+            return CurrentRuntime.AssaultArmed ? "F — начать штурм цитадели" : "Цитадель запечатана: активируйте «Штурм цитадели» в пещере";
+        }
+        if (_assaultActive) return "Штурм цитадели: одолейте полководца — «шов» не выпустит из арены";
         StoryPointDef sp = FindNearbyStoryPoint();
         if (sp != null)
         {
@@ -2610,20 +2958,21 @@ public partial class GameRoot : Node
     {
         _trialEnemies.Clear();
         RegionLayoutBase layout = RegionLayouts.Current;
-        string[] ids = { "shieldman", "spearman", "archer" };
+        // Квестовые стражи: 8 разношёрстных врагов (в 2.5 раза больше прежних трёх, XP за каждого снижен).
+        string[] ids = { "shieldman", "spearman", "archer", "woodcutter", "netter", "acolyte", "fanatic", "shieldman" };
         Vector3 center = new Vector3(p.X, layout.Height(p.X, p.Z), p.Z);
         for (int i = 0; i < ids.Length; i++)
         {
-            float ang = i * 2.1f + 0.4f;
-            float x = center.X + Mathf.Cos(ang) * 3.4f;
-            float z = center.Z + Mathf.Sin(ang) * 3.4f;
+            float ang = i * Mathf.Tau / ids.Length + 0.4f;
+            float x = center.X + Mathf.Cos(ang) * 4.6f;
+            float z = center.Z + Mathf.Sin(ang) * 4.6f;
             var (cx, cz) = layout.ClampPlayable(x, z, 1.5f);
             Vector3 pos = new Vector3(cx, layout.Height(cx, cz) + 0.08f, cz);
             Enemy e = AddEnemy(p.Id, ids[i], pos);
             e.Alert();
             _trialEnemies.Add(e);
         }
-        Hud.PushMessage($"{p.NameRu}: стражи пробудились!", Palette.Hex("#ff9a5c"), 2.4f);
+        Hud.PushMessage($"{p.NameRu}: стражи пробудились! ({ids.Length})", Palette.Hex("#ff9a5c"), 2.4f);
     }
 
     private void CompleteTrial()
@@ -2706,6 +3055,8 @@ public partial class GameRoot : Node
             Hud.PushMessage($"Полководец пал: {cap.Name} ({def.TitleRu}).", Palette.Hex("#ff9a5c"), 2.8f);
         }
         NotifyStory(StoryRules.WarlordFlag(_regionId));
+        if (_assaultActive) EndAssault(true);
+        else _seam?.SetState(sealedNow: false, assault: false);
         SaveProgress();
     }
 

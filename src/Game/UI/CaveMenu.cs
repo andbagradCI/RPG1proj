@@ -16,6 +16,7 @@ public partial class CaveMenu : Control
     private Rect2 _craftRect;
     private Rect2 _restRect;
     private Rect2 _newGameRect;
+    private Rect2 _assaultRect;
     private Vector2 _mouse;
     private bool _confirmNew;
     public string Note { get; set; } = "";
@@ -75,6 +76,11 @@ public partial class CaveMenu : Control
             {
                 _confirmNew = false;
                 _game.RestInCave();
+            }
+            else if (_assaultRect.HasPoint(mb.Position))
+            {
+                _confirmNew = false;
+                _game.ToggleAssaultPlan();
             }
             else if (_newGameRect.HasPoint(mb.Position))
             {
@@ -383,6 +389,18 @@ public partial class CaveMenu : Control
         {
             Button(font, _newGameRect, "НОВАЯ ИГРА", Palette.Hex("#1b1f27"), Palette.Hex("#272d39"), Palette.Hex("#5f6a7c"), Palette.Hex("#aab3c2"), 12);
         }
+
+        // Отдельный квест региона: штурм цитадели (активируется здесь, затем «шов» у ворот).
+        _assaultRect = new Rect2(x, by + 142f, panelW, 40f);
+        bool citadelTaken = !_game.IsCitadelSealed;
+        bool assaultArmed = _game.AssaultArmed;
+        string assaultLabel = citadelTaken ? "ЦИТАДЕЛЬ ВЗЯТА" : assaultArmed ? "ПЛАН ШТУРМА ГОТОВ · ОТМЕНИТЬ" : "ШТУРМ ЦИТАДЕЛИ";
+        if (citadelTaken)
+            Button(font, _assaultRect, assaultLabel, Palette.Hex("#1a1e22"), Palette.Hex("#1a1e22"), Palette.Hex("#3b444c"), Palette.Hex("#6f7a84"), 14);
+        else if (assaultArmed)
+            Button(font, _assaultRect, assaultLabel, Palette.Hex("#5c2a1c"), Palette.Hex("#7a3826"), Palette.Hex("#ffb066"), Palette.Hex("#fff0d8"), 14);
+        else
+            Button(font, _assaultRect, assaultLabel, Palette.Hex("#3a1c1b"), Palette.Hex("#572825"), Palette.Hex("#d98a62"), Palette.Hex("#ffe2cc"), 14);
 
         // Заметка.
         if (!string.IsNullOrEmpty(Note))

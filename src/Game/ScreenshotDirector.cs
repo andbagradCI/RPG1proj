@@ -456,20 +456,32 @@ public partial class ScreenshotDirector : Node
                 RegionLayoutBase layout = RegionLayouts.Get("forest");
                 PlayerController p2 = _game.Player;
                 CampDef citadel = layout.GetCamp("forest_citadel");
-                Vector3 look = layout.CampLocalToWorld(citadel, new Vector3(0f, 1.6f, -3.5f));
-                Vector3 pos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0.15f, 12.5f));
+                Vector3 look = layout.CampLocalToWorld(citadel, new Vector3(0f, 1.9f, -13f));
+                Vector3 pos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0.2f, 7.5f));
                 pos.Y = layout.Height(pos.X, pos.Z) + 0.15f;
                 p2.DebugTeleport(pos, FaceYaw(pos, look), -0.14f);
                 p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
                 Enemy warlord = _game.Enemies.FirstOrDefault(e => e != null && e.IsWarlord);
-                if (warlord != null)
+                _game.Hud.ClearMessages();
+                await Frames(8);
+                await Shot("16_citadel_forest.png");
+
+                // 27. Штурм цитадели: «шов» запечатан, полководец, капитаны лагерей и разношёрстная орда, крупный HP-бар наверху.
+                _game.ToggleAssaultPlan();
+                _game.StartCitadelAssault();
+                Vector3 sLook = layout.CampLocalToWorld(citadel, new Vector3(0f, 2.2f, -12.5f));
+                Vector3 sPos = layout.CampLocalToWorld(citadel, new Vector3(0f, 0.2f, 10.2f));
+                sPos.Y = layout.Height(sPos.X, sPos.Z) + 0.15f;
+                p2.DebugTeleport(sPos, FaceYaw(sPos, sLook), -0.13f);
+                p2.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
+                if (warlord != null && IsInstanceValid(warlord) && warlord.IsAlive)
                 {
                     p2.DebugSetLock(warlord);
                     p2.DebugSnapCameraToLock();
                 }
                 _game.Hud.ClearMessages();
                 await Frames(8);
-                await Shot("16_citadel_forest.png");
+                await Shot("27_warlord_assault.png");
                 p2.DebugSetLock(null);
                 await Frames(2);
             }

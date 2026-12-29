@@ -112,6 +112,10 @@ public partial class PlayerController : CharacterBody3D
     private float _flurryTickTimer;
     private bool _bogSlow;
     private float _highGroundMsgCd;
+    // Отдача и импульс: тряска камеры, шаг-выпад при атаке.
+    private float _camShake;
+    private float _lungeTimer;
+    private Vector3 _lungeDir;
 
     /// <summary>Тролль в ядовитой топи (болото): замедление и урон по времени.</summary>
     public void SetBogSlow(bool inBog) => _bogSlow = inBog;
@@ -526,7 +530,7 @@ public partial class PlayerController : CharacterBody3D
         else if (_state == PlayerState.Flurry) speedMult = 0f;
         else if (_state == PlayerState.Block) speedMult = (float)Balance.MoveSpeedBlockMult;
         if (_rootTimer > 0f) speedMult = 0f;
-        if (_slowTimer > 0f) speedMult *= 0.75f;
+        if (_slowTimer > 0f) speedMult *= _slowMoveMult;
         ApplyGravityAndMove(dt, speedMult);
 
         if (_state == PlayerState.Idle && Velocity.LengthSquared() > 0.2f)
@@ -555,6 +559,8 @@ public partial class PlayerController : CharacterBody3D
         _huntBuffTimer = Mathf.Max(0f, _huntBuffTimer - dt);
         _spellChargeTimer = Mathf.Max(0f, _spellChargeTimer - dt);
         _hopeHealCooldown = Mathf.Max(0f, _hopeHealCooldown - dt);
+        _camShake = Mathf.Max(0f, _camShake - dt * 2.6f);
+        _lungeTimer = Mathf.Max(0f, _lungeTimer - dt);
         bool standing = Velocity.LengthSquared() < 0.02f && (_state == PlayerState.Idle || _state == PlayerState.Block);
         if (standing) _stationaryTimer += dt; else _stationaryTimer = 0f;
         _staminaIdle += dt;
@@ -644,6 +650,13 @@ public partial class PlayerController : CharacterBody3D
         Vector3 wind = _game != null ? RegionLayouts.Current.WindVectorAt(GlobalPosition, _game.PlayTime) : Vector3.Zero;
         velocity.X = moveDir.X * speed + wind.X;
         velocity.Z = moveDir.Z * speed + wind.Z;
+        if (_lungeTimer > 0f && _state == PlayerState.Attack)
+        {
+            float lk = _lungeTimer / 0.22f;
+            float lungeSpeed = (float)Derived.MoveSpeed * 0.62f * lk;
+            velocity.X += _lungeDir.X * lungeSpeed;
+            velocity.Z += _lungeDir.Z * lungeSpeed;
+        }
         Velocity = velocity;
         MoveAndSlide();
 
@@ -654,12 +667,64 @@ public partial class PlayerController : CharacterBody3D
     {
         Vector3 p = GlobalPosition;
         var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 0.6f);
+        if (_game != null && _game.IsAssaultActive)
+        {
+            var (ax, az) = _game.ClampAssaultArena(new Vector3(cx, p.Y, cz), 0.8f);
+            cx = ax;
+            cz = az;
+        }
         if (cx != p.X || cz != p.Z)
         {
             p.X = cx;
             p.Z = cz;
             GlobalPosition = p;
         }
+    }
+
+    /// <summary>Тряска камеры при ударах, блоке и мощных способностях (затухает сама).</summary>
+    public void AddCameraShake(float strength)
+    {
+        if (GameRoot.ScreenshotModeActive) return;
+        _camShake = Mathf.Clamp(Mathf.Max(_camShake, strength), 0f, 1.2f);
+    }
+
+    /// <summary>Обездвижить тролля (цепи/капканы полководца).</summary>
+    public void ApplyRoot(float seconds)
+    {
+        if (_state == PlayerState.Dead || GameRoot.ScreenshotInvulnerable) return;
+        _rootTimer = Mathf.Max(_rootTimer, seconds);
+    }
+
+    /// <summary>Замедлить тролля (воронка бездны).</summary>
+    public void ApplySlow(float seconds, float moveMult = 0.55f)
+    {
+        if (_state == PlayerState.Dead || GameRoot.ScreenshotInvulnerable) return;
+        _slowTimer = Mathf.Max(_slowTimer, seconds);
+        _slowMoveMult = Mathf.Clamp(moveMult, 0.2f, 1f);
+    }
+
+    private float _slowMoveMult = 0.75f;
+
+    /// <summary>Принудительное смещение (отбрасывание ударной волной) с учётом границ арены.</summary>
+    public void ApplyForcedMove(Vector3 delta)
+    {
+        if (_state == PlayerState.Dead || GameRoot.ScreenshotInvulnerable) return;
+        Vector3 p = GlobalPosition + delta;
+        ClampToZoneAt(ref p);
+        GlobalPosition = p;
+    }
+
+    private void ClampToZoneAt(ref Vector3 p)
+    {
+        var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 1.2f);
+        if (_game != null && _game.IsAssaultActive)
+        {
+            var (ax, az) = _game.ClampAssaultArena(new Vector3(cx, p.Y, cz), 1.0f);
+            cx = ax;
+            cz = az;
+        }
+        p.X = cx;
+        p.Z = cz;
     }
 
     private void StartAttack()
@@ -683,6 +748,9 @@ public partial class PlayerController : CharacterBody3D
         _state = PlayerState.Attack;
         _blockTime = 0f;
         FaceCameraOrTarget();
+        _lungeDir = AttackForward();
+        _lungeTimer = 0.22f;
+        AddCameraShake(0.1f);
     }
 
     private void FaceCameraOrTarget()
@@ -731,6 +799,14 @@ public partial class PlayerController : CharacterBody3D
     private void PerformMeleeHit()
     {
         Vector3 forward = AttackForward();
+        Color slashCol = _attackDir switch
+        {
+            AttackDirection.Overhead => Palette.Hex("#ffe2a0"),
+            AttackDirection.Left => Palette.Hex("#d9e8ff"),
+            AttackDirection.Right => Palette.Hex("#ffd9b0"),
+            _ => Palette.Hex("#fff0c8"),
+        };
+        FxSlash.Spawn(_game.WorldRoot, GlobalPosition, _bodyYaw, _attackDir, slashCol, _attackDir == AttackDirection.Overhead ? 3.0f : 2.7f, 0.24f);
         double damage = ComputeMeleeDamage();
         double staggerMult = Derived.Mods.StaggerPowerMult;
         double guardBreakMult = 1.0 + Derived.Mods.GuardBreakBonus;
@@ -833,6 +909,8 @@ public partial class PlayerController : CharacterBody3D
         if (any && _leapTimer <= 0f)
         {
             FxRing.Spawn(_game.WorldRoot, GlobalPosition + forward * 1.4f + new Vector3(0, 0.02f, 0), whirl ? 2.4f : 0.9f, new Color(1, 1, 1, 0.35f), 0.18f);
+            AddCameraShake(landedAny ? 0.42f : 0.2f);
+            _game.RequestHitStop(landedAny ? 0.055f : 0.022f);
         }
         if (highGroundHit && landedAny && _highGroundMsgCd <= 0f)
         {
@@ -877,6 +955,8 @@ public partial class PlayerController : CharacterBody3D
         _blockTime = 0f;
         _dodgeChargeHits.Clear();
         _state = PlayerState.Dodge;
+        FxRing.Spawn(_game.WorldRoot, GlobalPosition, 0.95f, new Color(0.78f, 0.78f, 0.72f, 0.42f), 0.18f);
+        AddCameraShake(0.1f);
     }
 
     private void TickDodge(float dt)
@@ -970,6 +1050,13 @@ public partial class PlayerController : CharacterBody3D
         }
         _rig.GlobalPosition = GlobalPosition + new Vector3(0, 1.55f, 0);
         _rig.Rotation = new Vector3(_pitch, _yaw, 0f);
+        if (_camShake > 0.001f)
+        {
+            float t = Time.GetTicksMsec() * 0.001f;
+            float amp = _camShake * _camShake;
+            _rig.GlobalPosition += new Vector3(Mathf.Sin(t * 73f), Mathf.Sin(t * 91f + 1.3f), 0f) * (amp * 0.14f);
+            _rig.Rotation += new Vector3(Mathf.Sin(t * 67f + 0.5f), Mathf.Sin(t * 59f), Mathf.Sin(t * 83f + 2.1f)) * (amp * 0.022f);
+        }
     }
 
     private void UpdateCameraForLockTarget()
@@ -1247,9 +1334,15 @@ public partial class PlayerController : CharacterBody3D
         _game.Hud.PushMessage(upg ? "Полёт хищника!" : "Звериный прыжок!", Palette.Hex("#7fb844"), 1.0f);
     }
 
-    private static void ClampPointToZone(ref Vector3 p)
+    private void ClampPointToZone(ref Vector3 p)
     {
         var (cx, cz) = RegionLayouts.Current.ClampPlayable(p.X, p.Z, 1.2f);
+        if (_game != null && _game.IsAssaultActive)
+        {
+            var (ax, az) = _game.ClampAssaultArena(new Vector3(cx, p.Y, cz), 1.0f);
+            cx = ax;
+            cz = az;
+        }
         p.X = cx;
         p.Z = cz;
     }
@@ -1273,6 +1366,9 @@ public partial class PlayerController : CharacterBody3D
             double dmg = (leapUpg ? 1.6 : 1.2) * ComputeMeleeDamage();
             float leapRadius = leapUpg ? 4.0f : 3.0f;
             FxRing.Spawn(_game.WorldRoot, _leapTarget, leapRadius, Palette.Hex("#7fb844"), 0.4f);
+            FxBurst.Spawn(_game.WorldRoot, _leapTarget, Vector3.Up, Palette.Hex("#c8d88a"), 14, 6.5f);
+            AddCameraShake(0.62f);
+            _game.RequestHitStop(0.05f);
             bool gotKill = false;
             foreach (Enemy e in _game.Enemies)
             {
@@ -1379,6 +1475,9 @@ public partial class PlayerController : CharacterBody3D
         {
             case MeleeOutcome.Hit:
                 ApplyDamage(res.Damage);
+                AddCameraShake(0.58f);
+                _game.RequestHitStop(0.05f);
+                FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), Vector3.Up, Palette.Hex("#ff7a5c"), 9, 4.6f);
                 if (_state != PlayerState.Dead)
                 {
                     _state = PlayerState.Stagger;
@@ -1391,8 +1490,14 @@ public partial class PlayerController : CharacterBody3D
                 _staminaIdle = 0f;
                 if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
                 _game.Hud.PushMessage("Блок", Palette.Hex("#b9c4cf"), 0.5f);
+                AddCameraShake(0.26f);
+                _game.RequestHitStop(0.03f);
+                FxRing.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.2f, 0f), 0.85f, Palette.Hex("#b9c4cf"), 0.16f);
                 break;
             case MeleeOutcome.Parried:
+                AddCameraShake(0.34f);
+                _game.RequestHitStop(0.075f);
+                FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.4f, 0f), Vector3.Up, Palette.Hex("#6fe3d0"), 12, 6.5f);
                 Stamina = Math.Min(MaxStamina, Stamina + res.DefenderStaminaDelta);
                 if (Derived.Mods.ParryDodgeCdRefund > 0)
                 {
@@ -1405,6 +1510,9 @@ public partial class PlayerController : CharacterBody3D
                 break;
             case MeleeOutcome.GuardBroken:
                 ApplyDamage(res.Damage);
+                AddCameraShake(0.68f);
+                _game.RequestHitStop(0.065f);
+                FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), Vector3.Up, Palette.Hex("#ffb347"), 12, 5.6f);
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 _staminaIdle = 0f;
                 if (_state != PlayerState.Dead)
@@ -1442,6 +1550,8 @@ public partial class PlayerController : CharacterBody3D
             if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
             _game.Hud.PushMessage(kind == "net" ? "Сеть отражена!" : "Стрела отражена!", Palette.Hex("#6fe3d0"), 0.9f);
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.4f, Palette.Hex("#6fe3d0"), 0.25f);
+            AddCameraShake(0.24f);
+            _game.RequestHitStop(0.025f);
             return ProjectileHitResult.Blocked;
         }
 
@@ -1449,6 +1559,8 @@ public partial class PlayerController : CharacterBody3D
         bool magic = kind == "enemy_magic" || kind == "holy_bolt";
         if (magic) dmg *= Math.Max(0.1, 1.0 - Derived.MagicResist);
         ApplyDamage(dmg);
+        AddCameraShake(magic ? 0.4f : 0.46f);
+        _game.RequestHitStop(0.035f);
         if (_state != PlayerState.Dead)
         {
             if (kind == "net")
@@ -1481,6 +1593,9 @@ public partial class PlayerController : CharacterBody3D
         if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return;
         double dmg = raw * Math.Max(0.1, 1.0 - Derived.MagicResist);
         ApplyDamage(dmg);
+        AddCameraShake(0.36f);
+        _game.RequestHitStop(0.03f);
+        FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.1f, Palette.Hex("#b681ff"), 0.2f);
         if (_state != PlayerState.Dead && stagger > 0f) ReceiveStagger(stagger, false);
     }
 

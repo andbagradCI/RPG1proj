@@ -992,6 +992,30 @@ public sealed class CharacterRig
         if (CenserPivot != null) CenserPivot.Rotation = new Vector3(0.45f * Mathf.Sin(_time * 8f), 0f, 0f);
     }
 
+    /// <summary>Отдача от попадания: корпус и голова дёргаются назад/в сторону, руки разлетаются, оружие запаздывает.</summary>
+    public void AnimateHitReact(AttackDirection dir, float progress)
+    {
+        float k = Mathf.Sin(Mathf.Clamp(progress, 0f, 1f) * Mathf.Pi);
+        RigPose p = CombatStancePose();
+        float side = dir == AttackDirection.Left ? -1f : dir == AttackDirection.Right ? 1f : 0f;
+        float over = dir == AttackDirection.Overhead ? 1f : 0f;
+        float thrust = dir == AttackDirection.Thrust ? 1f : 0f;
+        p.PelvisDY = -0.05f * k + (over > 0f ? -0.05f * k : 0f);
+        p.Spine = new Vector3(-(0.34f + 0.12f * over) * k, 0.42f * side * k, 0.16f * side * k);
+        p.Chest = new Vector3(-(0.24f + 0.10f * over) * k - 0.18f * thrust * k, 0.36f * side * k, 0.10f * side * k);
+        p.Head = new Vector3((0.26f + 0.14f * over) * k, -0.30f * side * k, -0.10f * side * k);
+        p.ThighL = new Vector3(0.26f + 0.10f * k, 0f, -0.08f);
+        p.ThighR = new Vector3(-0.18f - 0.08f * k, 0f, 0.08f);
+        p.ShinL = new Vector3(-0.34f - 0.10f * k, 0f, 0f);
+        p.ShinR = new Vector3(-0.22f, 0f, 0f);
+        p.ArmL = new Vector3(0.35f - 0.35f * k, 0.15f - 0.25f * side * k, -0.55f - 0.35f * k);
+        p.ForeL = new Vector3(0.85f - 0.25f * k, 0f, 0f);
+        p.ArmR = new Vector3(0.45f - 0.30f * k, -0.10f - 0.30f * side * k, 0.50f + 0.40f * k);
+        p.ForeR = new Vector3(0.85f + 0.25f * k, 0f, 0f);
+        p.WeaponR = new Vector3(-0.25f + 0.55f * k + 0.25f * over * k, 0f, 0f);
+        ApplyPose(p);
+    }
+
     public void AnimateDead()
     {
         RigPose p = new RigPose();

@@ -2,12 +2,14 @@ using System.Collections.Generic;
 
 namespace Rpg1.Core;
 
-/// <summary>Сериализуемое состояние одного региона: Nemesis-мир, флаги прогресса и вторичных точек.</summary>
+/// <summary>Сериализуемое состояние одного региона: Nemesis-мир, флаги прогресса, штурма и вторичных точек.</summary>
 public sealed class RegionSaveEntry
 {
     public string RegionId { get; set; } = "forest";
     public bool Visited { get; set; }
     public bool CommanderDefeated { get; set; }
+    /// <summary>План штурма цитадели активирован в пещере (нужен, чтобы «шов» открыл вход в цитадель).</summary>
+    public bool AssaultArmed { get; set; }
     public bool TrialDone { get; set; }
     public bool AltarDone { get; set; }
     public bool CacheDone { get; set; }

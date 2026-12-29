@@ -55,7 +55,7 @@ public static class EnemyArchetypes
         Id = "woodcutter", Name = "Ополченец-дровосек", ShortName = "Дровосек",
         Description = "Лесоруб с топором. Обычные удары сбоку и сверху, блокирует редко.",
         MaxHealth = 55, MoveSpeed = 3.3, Damage = 10, AttackRange = 2.2, Windup = 0.65, AttackCooldown = 1.4,
-        BlockChance = 0.10, BlockCycle = 0.9, XpReward = 30, ColorHex = "#a9744f",
+        BlockChance = 0.10, BlockCycle = 0.9, XpReward = 12, ColorHex = "#a9744f",
         Directions = new[] { AttackDirection.Left, AttackDirection.Right, AttackDirection.Overhead },
         TacticHint = "Блокирует редко. Хорошая цель для «Пожирания».",
     };
@@ -65,7 +65,7 @@ public static class EnemyArchetypes
         Id = "shieldman", Name = "Латник", ShortName = "Латник",
         Description = "Тяжёлый пехотинец с мечом и щитом. Часто держит блок и меняет его направление.",
         MaxHealth = 95, MoveSpeed = 2.6, Damage = 12, AttackRange = 2.2, Windup = 0.75, AttackCooldown = 1.6,
-        BlockChance = 0.65, BlockCycle = 1.0, XpReward = 40, MagicResist = 0.20, ColorHex = "#6f87a8",
+        BlockChance = 0.65, BlockCycle = 1.0, XpReward = 16, MagicResist = 0.20, ColorHex = "#6f87a8",
         Directions = new[] { AttackDirection.Left, AttackDirection.Right, AttackDirection.Overhead },
         TacticHint = "Часто блокирует. Бейте с направления, куда не смотрит щит, или ломайте защиту.",
     };
@@ -75,7 +75,7 @@ public static class EnemyArchetypes
         Id = "spearman", Name = "Копейщик", ShortName = "Копейщик",
         Description = "Держит дистанцию и колет «Уколом» с трёх метров.",
         MaxHealth = 65, MoveSpeed = 3.0, Damage = 13, AttackRange = 3.2, Windup = 0.7, AttackCooldown = 1.5,
-        BlockChance = 0.15, BlockCycle = 0.9, XpReward = 35, ColorHex = "#b58b3a",
+        BlockChance = 0.15, BlockCycle = 0.9, XpReward = 14, ColorHex = "#b58b3a",
         PreferredMinRange = 2.4, PreferredMaxRange = 3.0,
         Directions = new[] { AttackDirection.Thrust },
         TacticHint = "Достаёт уколом с 3 м. Уязвим после промаха.",
@@ -87,7 +87,7 @@ public static class EnemyArchetypes
         Description = "Стреляет издалека. Отступает, если тролль подходит слишком близко.",
         MaxHealth = 45, MoveSpeed = 3.0, Damage = 11, AttackRange = 14, Windup = 1.0, AttackCooldown = 2.0,
         IsRanged = true, ProjectileSpeed = 16, PreferredMinRange = 8, PreferredMaxRange = 11, RetreatRange = 4.5,
-        BlockChance = 0, XpReward = 32, ColorHex = "#6a9a5b",
+        BlockChance = 0, XpReward = 13, ColorHex = "#6a9a5b",
         Directions = new[] { AttackDirection.Thrust },
         TacticHint = "Стрела летит «Уколом». С нодой «Отражение» её можно отразить блоком.",
     };
@@ -99,7 +99,7 @@ public static class EnemyArchetypes
         MaxHealth = 55, MoveSpeed = 3.1, Damage = 7, AttackRange = 1.9, Windup = 0.8, AttackCooldown = 1.5,
         ThrowsNet = true, NetRange = 9, NetMinRange = 4, NetCooldown = 3.2, NetWindup = 0.8,
         IsRanged = false, ProjectileSpeed = 11, PreferredMinRange = 5, PreferredMaxRange = 8, RetreatRange = 3.0,
-        BlockChance = 0, XpReward = 32, ColorHex = "#8a6aa0",
+        BlockChance = 0, XpReward = 13, ColorHex = "#8a6aa0",
         Directions = new[] { AttackDirection.Left, AttackDirection.Right, AttackDirection.Thrust },
         TacticHint = "Сеть летит «Уколом» и обездвиживает. Рывок с неуязвимостью спасает от сети.",
     };
@@ -111,7 +111,7 @@ public static class EnemyArchetypes
         Description = "Слабый боевой маг: обстреливает магическими снарядами с 12 м и отходит от тролля.",
         MaxHealth = 40, MoveSpeed = 2.9, Damage = 9, AttackRange = 12, Windup = 1.1, AttackCooldown = 2.2,
         IsRanged = true, ProjectileKind = "enemy_magic", ProjectileSpeed = 12, PreferredMinRange = 7, PreferredMaxRange = 11, RetreatRange = 4.5,
-        BlockChance = 0, XpReward = 28, MagicResist = 0.25, ColorHex = "#7b63c9",
+        BlockChance = 0, XpReward = 11, MagicResist = 0.25, ColorHex = "#7b63c9",
         Directions = new[] { AttackDirection.Thrust },
         TacticHint = "Магический снаряд медленный, но больно бьёт. Сбивайте послушников первыми.",
     };
@@ -121,7 +121,7 @@ public static class EnemyArchetypes
         Id = "fanatic", Name = "Фанатик", ShortName = "Фанатик",
         Description = "Одержимый сектант с освящённым клинком: быстрые удары во все стороны, не отступает.",
         MaxHealth = 60, MoveSpeed = 3.4, Damage = 11, AttackRange = 2.2, Windup = 0.55, AttackCooldown = 1.25,
-        BlockChance = 0.1, BlockCycle = 0.9, XpReward = 34, MagicResist = 0.15, ColorHex = "#c8a34a",
+        BlockChance = 0.1, BlockCycle = 0.9, XpReward = 14, MagicResist = 0.15, ColorHex = "#c8a34a",
         Directions = AttackDirectionInfo.All,
         TacticHint = "Быстрый и злой. Хорош для парирования, но не для «Пожирания» в лоб.",
     };

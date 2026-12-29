@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -190,6 +190,23 @@ public partial class Enemy
 
     private static Vector3 FlatPerp(Vector3 dir) => new Vector3(-dir.Z, 0f, dir.X);
 
+    /// <summary>Во время штурма цитадели враги не привязаны к 27-метровому поводку и не теряют цель.</summary>
+    private float AssaultLeash(float normal) => InAssault ? 90f : normal;
+
+    /// <summary>Удерживает участника штурма внутри арены цитадели (за «швом»).</summary>
+    private void ClampToAssaultArena()
+    {
+        if (_game == null || !_game.IsAssaultActive || !InAssault) return;
+        Vector3 p = GlobalPosition;
+        var (x, z) = _game.ClampAssaultArena(p, 1.1f);
+        if (x != p.X || z != p.Z)
+        {
+            p.X = x;
+            p.Z = z;
+            GlobalPosition = p;
+        }
+    }
+
     private void GetTargetMetrics(CombatTarget t, out float dist, out Vector3 dir, out float dy, out bool sameLevel)
     {
         Vector3 pos = t.Pos;
@@ -198,8 +215,8 @@ public partial class Enemy
         dist = to.Length();
         dir = dist > 0.001f ? to / dist : Vector3.Zero;
         dy = pos.Y - GlobalPosition.Y;
-        bool selfUpper = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
-        bool targetUpper = InFort(pos) && pos.Y > 1.3f;
+        bool selfUpper = InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY;
+        bool targetUpper = InFort(pos) && pos.Y > UpperDeckY;
         sameLevel = selfUpper == targetUpper;
     }
 
@@ -462,8 +479,8 @@ public partial class Enemy
         Vector3 dir = _evadeDir;
         if (dir.LengthSquared() < 0.0001f) dir = -Forward();
         Vector3 mv = dir * speed * 1.35f;
-        if (!foeMode) mv = ClampMoveToHome(mv, 27f);
-        if (InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+        if (!foeMode) mv = ClampMoveToHome(mv, AssaultLeash(27f));
+        if (InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) mv = RestrictUpperDeckMove(mv);
         mv = AddSeparation(mv);
         FaceDirection(dir, dt, 9f);
         GravityAndSlide(mv, dt, true);
@@ -699,7 +716,7 @@ public partial class Enemy
             if (t != null && t.Foe != null && IsInstanceValid(t.Foe)) return t.Foe.GlobalPosition;
             return _home;
         }
-        radius = _camp != null ? 17f : 18f;
+        radius = InAssault ? 90f : (_camp != null ? 17f : 18f);
         return _home;
     }
 
@@ -822,7 +839,7 @@ public partial class Enemy
         move = AvoidArenaEdge(move, dir, speed);
         Vector3 anchor = LeashAnchor(t, foeMode, out float leash);
         move = ClampMoveToAnchor(move, anchor, leash);
-        if (InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) move = RestrictUpperDeckMove(move);
+        if (InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) move = RestrictUpperDeckMove(move);
         return move;
     }
 
@@ -883,7 +900,8 @@ public partial class Enemy
         p.X = cx;
         p.Z = cz;
         GlobalPosition = p;
-        if (InFort(old) && old.Y > 1.3f && _camp != null && !OnUpperDeckPoint(GlobalPosition)) GlobalPosition = old;
+        if (InFort(old) && old.Y > UpperDeckY && _camp != null && !OnUpperDeckPoint(GlobalPosition)) GlobalPosition = old;
+        ClampToAssaultArena();
     }
 
     private void PushBack(Vector3 dir, float distance)
@@ -899,11 +917,12 @@ public partial class Enemy
         p.X = cx;
         p.Z = cz;
         GlobalPosition = p;
-        if (InFort(old) && old.Y > 1.3f && _camp != null && !OnUpperDeckPoint(GlobalPosition))
+        if (InFort(old) && old.Y > UpperDeckY && _camp != null && !OnUpperDeckPoint(GlobalPosition))
         {
             var (ox, oz) = RegionLayouts.Current.ClampPlayable(old.X, old.Z, 0.8f);
             GlobalPosition = new Vector3(ox, old.Y, oz);
         }
+        ClampToAssaultArena();
     }
 
     private bool BlinkAwayFrom(Vector3 threatPos, float dist, float angleDeg, CombatTarget t, bool foeMode, Color color, float radius = 0.7f)
@@ -914,7 +933,7 @@ public partial class Enemy
         if (away.LengthSquared() < 0.01f) away = -Forward();
         away = away.Normalized();
         Vector3 anchor = LeashAnchor(t, foeMode, out float leash);
-        bool upper = InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null;
+        bool upper = InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null;
         float a0 = Mathf.Max(1f, Mathf.Abs(angleDeg));
         float[] angles = { 0f, a0, -a0, a0 * 1.4f, -a0 * 1.4f, 60f, -60f };
         Vector3 best = from;
@@ -938,6 +957,11 @@ public partial class Enemy
                 break;
             }
             var (cx, cz) = RegionLayouts.Current.ClampPlayable(cand.X, cand.Z, 1.8f);
+            if (_game != null && _game.IsAssaultActive && InAssault)
+            {
+                var (ax, az) = _game.ClampAssaultArena(new Vector3(cx, 0f, cz), 1.4f);
+                cx = ax; cz = az;
+            }
             if (RegionLayouts.Current.Height(cx, cz) < RegionLayouts.Current.WaterY + 0.3f) continue;
             Vector3 candGround = new Vector3(cx, RegionLayouts.Current.Height(cx, cz) + 0.08f, cz);
             if (candGround.DistanceTo(from) < 0.8f) continue;
@@ -964,6 +988,7 @@ public partial class Enemy
         }
         GlobalPosition = best;
         Velocity = Vector3.Zero;
+        ClampToAssaultArena();
         if (_game != null && _game.WorldRoot != null)
         {
             FxRing.Spawn(_game.WorldRoot, from, radius, color, 0.25f);
@@ -1058,8 +1083,8 @@ public partial class Enemy
             Vector3 mv = (-dir * _spacingBack + FlatPerp(dir) * _strafeDir * _spacingSide);
             if (mv.LengthSquared() < 0.0001f) mv = -dir;
             mv = mv.Normalized() * speed * 0.9f;
-            if (!foeMode) mv = ClampMoveToHome(mv, 27f);
-            if (sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+            if (!foeMode) mv = ClampMoveToHome(mv, AssaultLeash(27f));
+            if (sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) mv = RestrictUpperDeckMove(mv);
             mv = AddSeparation(mv);
             GravityAndSlide(mv, dt, true);
             return;
@@ -1114,8 +1139,8 @@ public partial class Enemy
             Vector3 mv = _withdrawDir;
             if (mv.LengthSquared() < 0.0001f) mv = -dir;
             mv = mv.Normalized() * speed * 1.05f;
-            if (!foeMode) mv = ClampMoveToHome(mv, 27f);
-            if (InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+            if (!foeMode) mv = ClampMoveToHome(mv, AssaultLeash(27f));
+            if (InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) mv = RestrictUpperDeckMove(mv);
             mv = AddSeparation(mv);
             GravityAndSlide(mv, dt, true);
             return;
@@ -1159,8 +1184,8 @@ public partial class Enemy
             {
                 mv = FlatPerp(dir) * _strafeDir * speed * 0.3f;
             }
-            if (!foeMode) mv = ClampMoveToHome(mv, 27f);
-            if (InFort(GlobalPosition) && GlobalPosition.Y > 1.3f && _camp != null) mv = RestrictUpperDeckMove(mv);
+            if (!foeMode) mv = ClampMoveToHome(mv, AssaultLeash(27f));
+            if (InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY && _camp != null) mv = RestrictUpperDeckMove(mv);
             mv = AddSeparation(mv);
             GravityAndSlide(mv, dt, mv.LengthSquared() > 0.01f);
             return;
@@ -1228,7 +1253,7 @@ public partial class Enemy
         float desired = (float)Def.AttackRange * 0.85f;
         float backBelow = id == "woodcutter" || id == "shieldman" ? 1.2f : 0.9f;
         Vector3 move = MoveMeleeToward(t, dist, dir, sameLevel, desired, speed, dt, foeMode, enraged, true, 0.55f, backBelow);
-        if (!foeMode) move = ClampMoveToHome(move, 27f);
+        if (!foeMode) move = ClampMoveToHome(move, AssaultLeash(27f));
         move = AddSeparation(move);
         GravityAndSlide(move, dt, move.LengthSquared() > 0.01f);
     }
@@ -1274,7 +1299,7 @@ public partial class Enemy
         bool isAcolyte = Def.Id == "acolyte";
         float retreatR = Def.RetreatRange > 0 ? (float)Def.RetreatRange : 4.5f;
         // РќР° РІРµСЂС…РЅРµРј СѓСЂРѕРІРЅРµ Р»Р°РіРµСЂСЏ Р»СѓС‡РЅРёРєРё/РїРѕСЃР»СѓС€РЅРёРєРё РѕСЃС‚Р°СЋС‚СЃСЏ Рё СЃС‚СЂРµР»СЏСЋС‚, РЅРµ СЃРїСѓСЃРєР°СЏСЃСЊ РІРЅРёР·.
-        bool stayUpper = !foeMode && !sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > 1.3f;
+        bool stayUpper = !foeMode && !sameLevel && InFort(GlobalPosition) && GlobalPosition.Y > UpperDeckY;
 
         if (!stayUpper && sameLevel && dist < retreatR && !enraged)
         {
@@ -1378,6 +1403,14 @@ public partial class Enemy
         }
         GravityAndSlide(Vector3.Zero, dt, true);
         if (_windupTimer < _windup) return;
+
+        if (!_windupIsRanged && !_windupIsNet && _game != null && _game.WorldRoot != null)
+        {
+            Vector3 f = Forward();
+            float yaw = Mathf.Atan2(-f.X, -f.Z);
+            Color slashCol = Def.Id == "fanatic" ? Palette.Hex("#ffd36a") : Palette.Hex("#ffb27a");
+            FxSlash.Spawn(_game.WorldRoot, GlobalPosition, yaw, _pendingDir, slashCol, Def.Id == "spearman" ? 3.0f : 2.2f, 0.2f);
+        }
 
         CombatTarget t = ResolveWindupTarget();
         GetTargetMetrics(t, out float dist, out Vector3 dir, out float dy, out bool sameLevel);

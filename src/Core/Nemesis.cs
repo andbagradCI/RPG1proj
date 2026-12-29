@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -348,7 +348,7 @@ public static class NemesisDefs
             {
                 new NemesisCampSlot { Id = "under_adit", NameRu = "Старая штольня", X = -46f, Z = -24f },
                 new NemesisCampSlot { Id = "under_barracks", NameRu = "Казармы", X = 40f, Z = -34f },
-                new NemesisCampSlot { Id = "under_forge", NameRu = "Кузня", X = 46f, Z = 38f },
+                new NemesisCampSlot { Id = "under_forge", NameRu = "Кузня", X = 36f, Z = 45f },
                 new NemesisCampSlot { Id = "under_crypt", NameRu = "Крипта", X = -44f, Z = 40f },
                 new NemesisCampSlot { Id = "under_bridge", NameRu = "Подземный мост", X = 6f, Z = 14f },
             },
@@ -357,7 +357,7 @@ public static class NemesisDefs
                 new NemesisPoiDef { Index = 0, Name = "Обвал", X = -17f, Z = -19f },
                 new NemesisPoiDef { Index = 1, Name = "Подземное озеро", X = 26f, Z = -45f },
                 new NemesisPoiDef { Index = 2, Name = "Забытый алтарь", X = 16f, Z = 20f },
-                new NemesisPoiDef { Index = 3, Name = "Затопленный штрек", X = 61f, Z = 55f },
+                new NemesisPoiDef { Index = 3, Name = "Затопленный штрек", X = 58f, Z = 58f },
                 new NemesisPoiDef { Index = 4, Name = "Кристальный грот", X = -54f, Z = 19f },
             },
             RemoteSpawns = new[]

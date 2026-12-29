@@ -2,7 +2,7 @@ using Godot;
 
 namespace Rpg1.Game;
 
-/// <summary>Палитра и фабрика простых материалов для серого бокса.</summary>
+/// <summary>Палитра и фабрика материалов окружения: цвета + процедурные текстуры (дерево, камень, ткань, листва).</summary>
 public static class Palette
 {
     public static Color Hex(string hex)
@@ -27,14 +27,24 @@ public static class Palette
 
     public static StandardMaterial3D Mat(string hex, float rough = 0.95f) => Mat(Hex(hex), rough);
 
+    private static readonly System.Collections.Generic.Dictionary<string, StandardMaterial3D> MatCache = new();
+
+    /// <summary>
+    /// Материал окружения: цвет умножается на процедурную текстуру (дерево/камень/ткань/листва и т. д.),
+    /// спроецированную трипланарно в мировых координатах. Материалы кэшируются по цвету и шероховатости.
+    /// </summary>
     public static StandardMaterial3D Mat(Color color, float rough = 0.95f)
     {
-        return new StandardMaterial3D
+        string key = $"{color.R:0.000},{color.G:0.000},{color.B:0.000},{color.A:0.000}|{rough:0.00}";
+        if (MatCache.TryGetValue(key, out StandardMaterial3D cached)) return cached;
+        var mat = new StandardMaterial3D
         {
-            AlbedoColor = color,
             Roughness = rough,
             Metallic = 0.0f,
         };
+        EnvTextures.Apply(mat, color, EnvTextures.KindFor(color));
+        MatCache[key] = mat;
+        return mat;
     }
 
     public static StandardMaterial3D Unshaded(string hex) => Unshaded(Hex(hex), 1f);

@@ -114,6 +114,7 @@ public partial class TestRunner : Node
         Run("RegionLayouts.CampsAndSecondaryPoints", RegionLayouts_CampsAndSecondaryPoints);
         Run("RegionFeatures.UniqueMechanics", RegionFeatures_UniqueMechanics);
         Run("Warlords.DefsAndCreateState", Warlords_DefsAndCreateState);
+        Run("Warlords.AbilitiesHordeAndCitadel", Warlords_AbilitiesHordeAndCitadel);
 
         // 9. AbilityDefs
         Run("AbilityDefs.AllValidAndUnique", AbilityDefs_AllValidAndUnique);
@@ -2787,12 +2788,12 @@ public partial class TestRunner : Node
     private static void EnemyArchetypes_XpRewards()
     {
         var xp = EnemyArchetypes.Regular.Select(a => a.XpReward).ToArray();
-        AssertEqual(string.Join(",", xp), "30,40,35,32,32", "XP награды Regular");
-        AssertEqual(EnemyArchetypes.Woodcutter.XpReward, 30, "Woodcutter XP");
-        AssertEqual(EnemyArchetypes.Shieldman.XpReward, 40, "Shieldman XP");
-        AssertEqual(EnemyArchetypes.Spearman.XpReward, 35, "Spearman XP");
-        AssertEqual(EnemyArchetypes.Archer.XpReward, 32, "Archer XP");
-        AssertEqual(EnemyArchetypes.Netter.XpReward, 32, "Netter XP");
+        AssertEqual(string.Join(",", xp), "12,16,14,13,13", "XP награды Regular");
+        AssertEqual(EnemyArchetypes.Woodcutter.XpReward, 12, "Woodcutter XP");
+        AssertEqual(EnemyArchetypes.Shieldman.XpReward, 16, "Shieldman XP");
+        AssertEqual(EnemyArchetypes.Spearman.XpReward, 14, "Spearman XP");
+        AssertEqual(EnemyArchetypes.Archer.XpReward, 13, "Archer XP");
+        AssertEqual(EnemyArchetypes.Netter.XpReward, 13, "Netter XP");
     }
 
     private static void EnemyArchetypes_SpecificStats()
@@ -2827,15 +2828,15 @@ public partial class TestRunner : Node
     private static void ForestLayout_CampsAndTotals()
     {
         AssertEqual(ForestLayout.Camps.Length, 5, "Camps.Length");
-        AssertEqual(ForestLayout.TotalEnemies, 21, "TotalEnemies");
-        AssertEqual(ForestLayout.TotalXp, 688, "TotalXp");
-        AssertEqual(ForestLayout.EnumerateSpawns().Count(), 21, "EnumerateSpawns().Count()");
+        AssertEqual(ForestLayout.TotalEnemies, 53, "TotalEnemies");
+        AssertEqual(ForestLayout.TotalXp, 698, "TotalXp");
+        AssertEqual(ForestLayout.EnumerateSpawns().Count(), 53, "EnumerateSpawns().Count()");
         AssertEqual(ForestLayout.Camps.Select(c => c.Id).Distinct().Count(), 5, "Id лагерей уникальны");
         AssertEqual(string.Join(",", ForestLayout.Camps.Select(c => c.Id)),
             "lumberjacks,shield_picket,archer_post,net_ambush,palisade", "Id и порядок лагерей сохранены");
-        AssertEqual(ForestLayout.Camps.Sum(c => c.XpReward), 688, "сумма XpReward лагерей");
+        AssertEqual(ForestLayout.Camps.Sum(c => c.XpReward), 698, "сумма XpReward лагерей");
         AssertTrue(ForestLayout.Camps.All(c => c.Spawns != null && c.Spawns.Length > 0), "у каждого лагеря есть спавны");
-        AssertEqual(ForestLayout.Camps.Sum(c => c.Spawns.Length), 21, "сумма спавнов");
+        AssertEqual(ForestLayout.Camps.Sum(c => c.Spawns.Length), 53, "сумма спавнов");
         foreach (var camp in ForestLayout.Camps)
         {
             AssertFalse(string.IsNullOrWhiteSpace(camp.Id), "Id лагеря непустой");
@@ -2878,10 +2879,10 @@ public partial class TestRunner : Node
     private static void ForestLayout_SpawnsInsidePlayable()
     {
         var spawns = ForestLayout.EnumerateSpawns().ToList();
-        AssertEqual(spawns.Count, 21, "EnumerateSpawns возвращает 21 запись");
+        AssertEqual(spawns.Count, 53, "EnumerateSpawns возвращает 53 записи");
 
         var campIds = new HashSet<string>(ForestLayout.Camps.Select(c => c.Id));
-        var archetypeIds = new HashSet<string>(EnemyArchetypes.Regular.Select(a => a.Id));
+        var archetypeIds = new HashSet<string>(EnemyArchetypes.Regular.Concat(EnemyArchetypes.Extra).Select(a => a.Id));
         foreach (var (campId, x, z, spawn) in spawns)
         {
             AssertTrue(campIds.Contains(campId), $"campId существует: {campId}");
@@ -2890,9 +2891,9 @@ public partial class TestRunner : Node
                 $"спавн {campId}/{spawn.ArchetypeId} внутри playable: ({x}, {z})");
         }
 
-        // Все лагеря имеют Camps.Length спавнов суммарно 21 и суммарный XP 688.
+        // Все лагеря имеют суммарно 53 спавна и суммарный XP 698.
         var campSpawnCount = ForestLayout.Camps.ToDictionary(c => c.Id, c => c.Spawns.Length);
-        AssertEqual(campSpawnCount.Values.Sum(), 21, "сумма спавнов по лагерям");
+        AssertEqual(campSpawnCount.Values.Sum(), 53, "сумма спавнов по лагерям");
         foreach (var camp in ForestLayout.Camps)
             AssertTrue(camp.XpReward > 0, $"{camp.Id}: XpReward > 0");
     }
@@ -3010,11 +3011,11 @@ public partial class TestRunner : Node
         foreach (var camp in ForestLayout.Camps)
             foreach (var spawn in camp.Spawns)
                 if (spawn.OffsetY > 1f) elevated++;
-        AssertEqual(elevated, 6, "врагов на верхнем уровне при спавне");
+        AssertEqual(elevated, 13, "врагов на верхнем уровне при спавне");
 
         var spawns2d = ForestLayout.EnumerateSpawns().ToList();
         var spawns3d = ForestLayout.EnumerateSpawns3D().ToList();
-        AssertEqual(spawns3d.Count, 21, "EnumerateSpawns3D: 21");
+        AssertEqual(spawns3d.Count, 53, "EnumerateSpawns3D: 53");
         for (int i = 0; i < spawns3d.Count; i++)
         {
             AssertNear(spawns3d[i].x, spawns2d[i].x, $"спавн {i}: x совпадает с 2D-вариантом", 1e-3);
@@ -3034,11 +3035,11 @@ public partial class TestRunner : Node
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.SpawnX, ForestLayout.SpawnZ)) < 0.02f, "старт у логова на y=0");
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.CaveMouthX, ForestLayout.CaveMouthZ)) < 0.02f, "вход в логово на y=0");
         // Площадка цитадели леса выровнена (центр 64,6).
-        AssertEqual(ForestLayout.Citadel.X, 64f, "Цитадель леса X");
-        AssertEqual(ForestLayout.Citadel.Z, 6f, "Цитадель леса Z");
-        AssertTrue(MathF.Abs(Terrain.Height(64f, 6f)) < 0.02f, "площадка цитадели леса на y=0");
+        AssertEqual(ForestLayout.Citadel.X, 48f, "Цитадель леса X");
+        AssertEqual(ForestLayout.Citadel.Z, 10f, "Цитадель леса Z");
+        AssertTrue(MathF.Abs(Terrain.Height(48f, 10f)) < 0.02f, "площадка цитадели леса на y=0");
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.Citadel.X, ForestLayout.Citadel.Z)) < 0.02f, "Height(Citadel) ≈ 0");
-        AssertTrue(MathF.Abs(Terrain.Height(64f + 12f, 6f)) < 0.02f, "площадка цитадели плоская в радиусе 12 м");
+        AssertTrue(MathF.Abs(Terrain.Height(48f + 12f, 10f)) < 0.02f, "площадка цитадели плоская в радиусе 12 м");
 
         // Есть выраженные холмы (положительные высоты в свободных зонах).
         float hillA = Terrain.Height(-24f, -58f);
@@ -3184,9 +3185,9 @@ public partial class TestRunner : Node
                 AssertNear(layout.GroundY(camp), h, $"{id}/{camp.Id}: GroundY == Height", 1e-4);
             }
 
-            // Все 21 враг региона на конечной высоте (в тоннелях нижние горизонты имеют отрицательную Y).
+            // Все 53 врага региона на конечной высоте (в тоннелях нижние горизонты имеют отрицательную Y).
             var spawns = layout.EnumerateSpawns3D().ToList();
-            AssertEqual(spawns.Count, 21, $"{id}: EnumerateSpawns3D даёт 21 врага");
+            AssertEqual(spawns.Count, 53, $"{id}: EnumerateSpawns3D даёт 53 врага");
             float minSpawnY = id == "underground" ? -9f : 0f;
             foreach (var sp in spawns)
             {
@@ -3412,6 +3413,56 @@ public partial class TestRunner : Node
             AssertTrue(state.Traits.Count == 2, $"{id}: 2 черты");
         }
         AssertEqual(WarlordDefs.CreateState("swamp", 1).Archetype, WarlordDefs.ForRegion("swamp").Archetype, "swamp: архетип состояния");
+    }
+
+    private static void Warlords_AbilitiesHordeAndCitadel()
+    {
+        var allIds = new HashSet<string>();
+        var allKinds = new HashSet<WarlordAbilityKind>();
+        foreach (WarlordDef def in WarlordDefs.All)
+        {
+            AssertTrue(def.Abilities.Length >= 5 && def.Abilities.Length <= 6, $"{def.RegionId}: 5–6 особых способностей ({def.Abilities.Length})");
+            var names = new HashSet<string>();
+            var kinds = new HashSet<WarlordAbilityKind>();
+            foreach (WarlordAbilityDef ab in def.Abilities)
+            {
+                AssertFalse(string.IsNullOrWhiteSpace(ab.Id), $"{def.RegionId}: id способности");
+                AssertTrue(allIds.Add(ab.Id), $"id способности уникален между полководцами: {ab.Id}");
+                AssertFalse(string.IsNullOrWhiteSpace(ab.NameRu), $"{ab.Id}: NameRu");
+                AssertFalse(string.IsNullOrWhiteSpace(ab.DescRu), $"{ab.Id}: DescRu");
+                AssertTrue(names.Add(ab.NameRu), $"{def.RegionId}: имя способности уникально: {ab.NameRu}");
+                AssertTrue(kinds.Add(ab.Kind), $"{def.RegionId}: вид способности уникален: {ab.Kind}");
+                AssertTrue(allKinds.Add(ab.Kind), $"вид способности уникален между полководцами: {ab.Kind}");
+                AssertTrue(ab.Cooldown >= 5f && ab.Cooldown <= 25f, $"{ab.Id}: перезарядка {ab.Cooldown}");
+            }
+            AssertEqual(def.Horde.Length, 30, $"{def.RegionId}: орда из 30 обычных врагов");
+            AssertTrue(def.Horde.All(id => EnemyArchetypes.Exists(id)), $"{def.RegionId}: все архетипы орды существуют");
+            AssertTrue(def.Horde.Distinct().Count() >= 6, $"{def.RegionId}: орда разношёрстная (≥6 типов)");
+            AssertTrue(def.Horde.Any(id => EnemyArchetypes.Extra.Any(e => e.Id == id)), $"{def.RegionId}: в орде есть и послушники/фанатики");
+        }
+        AssertTrue(allKinds.Count >= 20, $"уникальных видов способностей: {allKinds.Count}");
+        var archs = WarlordDefs.All.Select(w => w.Archetype).ToHashSet();
+        AssertTrue(archs.Contains(CaptainArchetype.Knight) && archs.Contains(CaptainArchetype.Ranger) && archs.Contains(CaptainArchetype.Mage) && archs.Contains(CaptainArchetype.Priest),
+            "полководцы: Рыцарь, Егерь, Магистр и Жрец (Дуэлянт — без полководца)");
+        AssertFalse(archs.Contains(CaptainArchetype.Duelist), "Дуэлянт не стал полководцем (4 из 5 архетипов)");
+
+        // Обширная цитадель: арена заметно больше лагеря, ровная площадка, «шов» на входе.
+        AssertTrue(RegionLayoutBase.CitadelRadius >= 24f, "радиус цитадели ≥ 24 м");
+        AssertTrue(RegionLayoutBase.CitadelRadius > RegionLayoutBase.PalisadeRadius + 6f, "цитадель заметно больше лагеря");
+        AssertTrue(RegionLayoutBase.CitadelArenaClamp < RegionLayoutBase.CitadelRadius, "круг арены внутри частокола");
+        AssertTrue(RegionLayoutBase.CitadelPadRadius > RegionLayoutBase.FortPadRadius + 5f, "площадка цитадели шире лагерной");
+        AssertTrue(RegionLayoutBase.CitadelGateZ >= RegionLayoutBase.CitadelRadius, "ворота/шов на границе цитадели");
+        foreach (RegionLayoutBase layout in RegionLayouts.All)
+        {
+            CampDef c = layout.Citadel;
+            AssertNotNull(c, $"{layout.RegionId}: цитадель");
+            float g = layout.GroundY(c);
+            AssertTrue(float.IsFinite(g), $"{layout.RegionId}: высота цитадели конечна");
+            AssertNear(layout.Height(c.X + 24f, c.Z), g, $"{layout.RegionId}: арена цитадели плоская в радиусе 24 м", 0.25f);
+        }
+        AssertTrue(UndergroundRegionLayout.Instance.TryGetTunnelFloor(58f + 24f, -2f, out float cfloor) && Math.Abs(cfloor + 3.2f) < 0.01f, "underground: пол цитадели просторный (24 м от центра)");
+        AssertFalse(UndergroundRegionLayout.Instance.TryGetTunnelFloor(58f + 34f, -2f, out _), "underground: за цитаделью — порода");
+        AssertTrue(RegionLayouts.All.All(l => l.Hazards != null && l.SecondaryPoints != null), "регионы не сломаны переносом кузни/убежища");
     }
 
     private static float Dist2D(float ax, float az, float bx, float bz)
@@ -4182,8 +4233,8 @@ public partial class TestRunner : Node
     private static void Nemesis_EnemyArchetypesExtras()
     {
         AssertEqual(EnemyArchetypes.Regular.Length, 5, "Пять обычных архетипов не изменились");
-        AssertEqual(ForestLayout.TotalXp, 688, "Опыт леса по-прежнему 688");
-        AssertEqual(EnemyArchetypes.Regular.Sum(a => a.XpReward), 169, "Сумма наград пяти обычных архетипов");
+        AssertEqual(ForestLayout.TotalXp, 698, "Опыт леса по-прежнему ~698 (2.5x врагов, XP /2.5)");
+        AssertEqual(EnemyArchetypes.Regular.Sum(a => a.XpReward), 68, "Сумма наград пяти обычных архетипов (снижена в 2.5 раза)");
         AssertEqual(EnemyArchetypes.Extra.Length, 2, "Два новых лёгких архетипа для свит");
         AssertTrue(EnemyArchetypes.Exists("acolyte") && EnemyArchetypes.Exists("fanatic"), "Послушник и Фанатик доступны по id");
         EnemyArchetypeDef acolyte = EnemyArchetypes.Get("acolyte");

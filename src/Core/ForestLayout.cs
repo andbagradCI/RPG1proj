@@ -99,6 +99,9 @@ public static class ForestLayout
     public const float TentMaxZ = -5.8f;
 
     // Все координаты лагерей — локальные; разносятся так, чтобы крепости не налезали друг на друга.
+    // В каждом лагере 2.5× больше обычных врагов (10/8/10/10/15 = 53 на регион), XP за обычного врага снижен в 2.5 раза.
+    private static CampSpawn Spawn(string id, float x, float z, float y = 0f) => new() { ArchetypeId = id, OffsetX = x, OffsetY = y, OffsetZ = z };
+
     public static readonly CampDef[] Camps =
     {
         new()
@@ -106,10 +109,10 @@ public static class ForestLayout
             Id = "lumberjacks", Name = "Лагерь дровосеков", X = -48f, Z = -26f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -2.6f, OffsetZ = 3.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 2.2f, OffsetZ = 2.0f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.0f, OffsetZ = 6.4f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 0.0f, OffsetY = 2.7f, OffsetZ = -3.6f },
+                Spawn("woodcutter", -2.6f, 3.6f), Spawn("woodcutter", 2.2f, 2.0f), Spawn("woodcutter", 1.0f, 6.4f),
+                Spawn("woodcutter", -2.8f, 2.4f), Spawn("woodcutter", 1.6f, 5.6f), Spawn("woodcutter", -4.2f, 5.2f),
+                Spawn("archer", -4.6f, -3.6f, 2.7f), Spawn("archer", 0.0f, -3.6f, 2.7f), Spawn("archer", 4.2f, -3.4f, 2.7f),
+                Spawn("netter", -1.0f, 6.4f),
             },
         },
         new()
@@ -117,9 +120,9 @@ public static class ForestLayout
             Id = "shield_picket", Name = "Пикет латников", X = 44f, Z = -24f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.4f, OffsetZ = 4.6f },
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = 2.6f, OffsetZ = 3.0f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 0.6f, OffsetZ = 6.8f },
+                Spawn("shieldman", -2.6f, 3.6f), Spawn("shieldman", 2.2f, 2.0f), Spawn("shieldman", 2.4f, 2.6f),
+                Spawn("spearman", 1.0f, 6.4f), Spawn("spearman", 0.6f, 6.8f), Spawn("spearman", -2.8f, 2.4f), Spawn("spearman", 1.6f, 5.6f),
+                Spawn("fanatic", -4.6f, 7.8f),
             },
         },
         new()
@@ -127,10 +130,10 @@ public static class ForestLayout
             Id = "archer_post", Name = "Лучный пост", X = 62f, Z = 42f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "archer", OffsetX = -13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.8f, OffsetZ = 2.4f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 1.6f, OffsetZ = 5.6f },
+                Spawn("archer", -13.1f, -5.6f, 2.7f), Spawn("archer", 13.1f, -5.6f, 2.7f), Spawn("archer", 0.0f, -3.5f, 2.7f), Spawn("archer", -4.8f, -3.6f, 2.7f),
+                Spawn("netter", -2.6f, 3.6f), Spawn("netter", 2.2f, 2.0f),
+                Spawn("woodcutter", 1.0f, 6.4f), Spawn("woodcutter", 1.6f, 5.6f), Spawn("woodcutter", -4.2f, 5.2f),
+                Spawn("acolyte", 4.8f, -3.4f, 2.7f),
             },
         },
         new()
@@ -138,10 +141,10 @@ public static class ForestLayout
             Id = "net_ambush", Name = "Сеточная засада", X = -44f, Z = 44f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "netter", OffsetX = -2.6f, OffsetZ = 3.2f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 2.4f, OffsetZ = 2.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -1.0f, OffsetZ = 6.4f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = 0.8f, OffsetZ = 7.0f },
+                Spawn("netter", -2.6f, 3.6f), Spawn("netter", 2.2f, 2.0f), Spawn("netter", -2.8f, 2.4f), Spawn("netter", 2.4f, 2.6f),
+                Spawn("woodcutter", 1.0f, 6.4f), Spawn("woodcutter", 0.6f, 6.8f), Spawn("woodcutter", 1.6f, 5.6f), Spawn("woodcutter", -1.0f, 6.4f),
+                Spawn("spearman", 0.8f, 7.0f),
+                Spawn("fanatic", -4.6f, 7.8f),
             },
         },
         new()
@@ -149,20 +152,21 @@ public static class ForestLayout
             Id = "palisade", Name = "Частокол", X = 0f, Z = 4f,
             Spawns = new[]
             {
-                new CampSpawn { ArchetypeId = "shieldman", OffsetX = -4.6f, OffsetY = 2.7f, OffsetZ = -3.6f },
-                new CampSpawn { ArchetypeId = "spearman", OffsetX = 2.4f, OffsetZ = 3.0f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 0.0f, OffsetY = 2.7f, OffsetZ = -3.4f },
-                new CampSpawn { ArchetypeId = "archer", OffsetX = 13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
-                new CampSpawn { ArchetypeId = "netter", OffsetX = 3.2f, OffsetZ = 1.6f },
-                new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -1.2f, OffsetZ = 6.2f },
+                Spawn("shieldman", -2.6f, 3.6f), Spawn("shieldman", 2.2f, 2.0f), Spawn("shieldman", -4.2f, 5.2f),
+                Spawn("spearman", 1.0f, 6.4f), Spawn("spearman", 1.6f, 5.6f),
+                Spawn("archer", -4.6f, -3.6f, 2.7f), Spawn("archer", 0.0f, -3.4f, 2.7f), Spawn("archer", 13.1f, -5.6f, 2.7f), Spawn("archer", -13.1f, -5.6f, 2.7f),
+                Spawn("netter", -2.8f, 2.4f), Spawn("netter", 2.4f, 2.6f),
+                Spawn("woodcutter", 0.6f, 6.8f), Spawn("woodcutter", -1.0f, 6.4f),
+                Spawn("fanatic", -4.6f, 7.8f),
+                Spawn("acolyte", 4.6f, -3.5f, 2.7f),
             },
         },
     };
 
-    /// <summary>Цитадель полководца (отдельная от 5 лагерей крепость-заготовка под надкапитана).</summary>
+    /// <summary>Цитадель полководца: обширная арена со «швом» на входе (отдельная от 5 лагерей крепость).</summary>
     public static readonly CampDef Citadel = new()
     {
-        Id = "forest_citadel", Name = "Цитадель лесного воеводы", X = 64f, Z = 6f,
+        Id = "forest_citadel", Name = "Цитадель лесного воеводы", X = 48f, Z = 10f,
         Spawns = Array.Empty<CampSpawn>(),
     };
 
@@ -179,7 +183,7 @@ public static class ForestLayout
     {
         new() { Id = "forest_waystone", Kind = StoryPointKind.Waystone, NameRu = "Родовой камень", DescriptionRu = "Старый камень у развилки: на нём ещё видны следы когтей.", ChoiceId = "forest_waystone", X = -11f, Z = -45f },
         new() { Id = "forest_offering", Kind = StoryPointKind.Offering, NameRu = "Старый идол", DescriptionRu = "Изрубленный идол лесного духа с надписью «учтено».", ChoiceId = "forest_offering", X = 18f, Z = -36f },
-        new() { Id = "forest_charter", Kind = StoryPointKind.Charter, NameRu = "Грамота лесного воеводы", DescriptionRu = "Прибитая к столбу грамота с печатью: лес пожалован в вечное владение.", ChoiceId = "", X = 42f, Z = 13f },
+        new() { Id = "forest_charter", Kind = StoryPointKind.Charter, NameRu = "Грамота лесного воеводы", DescriptionRu = "Прибитая к столбу грамота с печатью: лес пожалован в вечное владение.", ChoiceId = "", X = 21.5f, Z = -7.3f },
     };
 
     /// <summary>Топология троп леса: развилка у логова, кольцо лагерей, цитадель на востоке и три тропы к точкам.</summary>

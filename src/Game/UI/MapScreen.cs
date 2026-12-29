@@ -700,7 +700,7 @@ public partial class MapScreen : Control
             DrawLine(cp + new Vector2(-5f, -6f), cp + new Vector2(5f, 5f), Palette.Hex("#2a2010"), 1.8f, true);
             DrawLine(cp + new Vector2(5f, -6f), cp + new Vector2(-5f, 5f), Palette.Hex("#2a2010"), 1.8f, true);
         }
-        string label = $"Цитадель: {wdef.TitleRu}";
+        string label = _citadelCleared ? "Цитадель взята" : _game.AssaultArmed ? "Цитадель: штурм готов" : $"Цитадель: {wdef.TitleRu}";
         Color lc = col.Lerp(Colors.White, 0.2f);
         if (cit.X > 15f)
             Label(font, new Vector2(cp.X - 20f - 170f, cp.Y + 4f), label, 12, lc, HorizontalAlignment.Right, 170f);
@@ -1085,8 +1085,9 @@ public partial class MapScreen : Control
             title = $"Цитадель: {wdef.TitleRu}";
             accent = _citadelCleared ? Palette.Hex("#a7b0c2") : Palette.Hex("#ffd98a");
             lines.Add(($"Полководец: {wdef.FirstName} {wdef.Epithet} ({NemesisDefs.Captain(wdef.Archetype).NameRu})", Palette.Hex("#dfe5ee"), 11));
-            lines.Add((_citadelCleared ? "Полководец повержен, цитадель пуста." : "Полководец удерживает цитадель со стражей.",
+            lines.Add((_citadelCleared ? "Полководец повержен, цитадель пуста." : _game.AssaultArmed ? "Штурм подготовлен: начните его у «шва» на воротах (F)." : "Цитадель запечатана «швом». Активируйте «Штурм цитадели» в пещере.",
                 _citadelCleared ? Palette.Hex("#8fd88f") : Palette.Hex("#f0c070"), 11));
+            lines.Add(("В штурме: полководец, капитаны лагерей и орда; выход из арены запирает «шов».", Palette.Hex("#cfd6e2"), 10));
             lines.Add(($"Край: {_layout.NameRu}", Palette.Hex("#9aa6bb"), 10));
         }
         else if (hazHit != null)

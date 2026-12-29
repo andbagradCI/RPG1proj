@@ -60,18 +60,17 @@ public partial class ForestWorld : Node3D
     {
         BuildTerrainMesh();
 
-        // Река на юге: водная гладь в вырытой долине (рельеф опускается к руслу).
+        // Река на юге: водная гладь с анимированной текстурой ряби (рельеф опускается к руслу).
         float riverZ = ForestLayout.RiverCenterZ;
         float waterCenterY = Terrain.WaterY - 0.06f;
-        Palette.Box(V(210, 0.12f, ForestLayout.RiverHalfWidth * 2f + 2f), Palette.Hex("#3c6b99"), V(0, waterCenterY, riverZ), false, this);
-        var rng = new RandomNumberGenerator { Seed = 2024 };
-        for (int i = 0; i < 16; i++)
+        var water = new MeshInstance3D
         {
-            float x = rng.RandfRange(-96f, 96f);
-            float z = riverZ + rng.RandfRange(-3.4f, 3.4f);
-            float w = 8f + rng.Randf() * 16f;
-            Palette.Box(V(w, 0.03f, 0.3f), Palette.Hex("#79add6"), V(x, Terrain.WaterY + 0.015f, z), false, this);
-        }
+            Mesh = new BoxMesh { Size = V(210, 0.12f, ForestLayout.RiverHalfWidth * 2f + 2f) },
+            MaterialOverride = EnvTextures.MakeWaterMaterial(Palette.Hex("#2f5d8c"), Palette.Hex("#5f95c4"), 0.085f, 0.05f, 0.85f),
+            Position = V(0, waterCenterY, riverZ),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        AddChild(water);
     }
 
     /// <summary>Сетка рельефа с вершинами, нормалями и цветами + коллизия по тем же треугольникам.</summary>
@@ -124,17 +123,10 @@ public partial class ForestWorld : Node3D
         arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
-        var mat = new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            VertexColorIsSrgb = true,
-            Roughness = 0.96f,
-            Metallic = 0f,
-        };
         AddChild(new MeshInstance3D
         {
             Mesh = mesh,
-            MaterialOverride = mat,
+            MaterialOverride = EnvTextures.MakeTerrainMaterial(0.55f, 0.055f, 0.24f, 0.18f),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
         });
 
@@ -231,6 +223,10 @@ public partial class ForestWorld : Node3D
             VertexColorIsSrgb = true,
             Roughness = roughness,
             Metallic = 0f,
+            AlbedoTexture = EnvTextures.Get(roughness < 0.5f ? EnvTexKind.Water : EnvTexKind.Grain),
+            Uv1Triplanar = true,
+            Uv1WorldTriplanar = true,
+            Uv1Scale = new Vector3(0.35f, 0.35f, 0.35f),
         };
         AddChild(new MeshInstance3D
         {
@@ -353,7 +349,7 @@ public partial class ForestWorld : Node3D
     private void BuildCitadel()
     {
         if (ForestLayout.Citadel == null) return;
-        CampBuilder.Build(this, ForestLayout.Citadel, CampStyleKind.Forest, 0f, isCitadel: true);
+        CampBuilder.BuildCitadel(this, ForestLayout.Citadel, CampStyleKind.Forest, 0f);
     }
 
     /// <summary>Круг испытаний, алтарь духов леса и тайник скитальца (без коллизий).</summary>
@@ -464,7 +460,9 @@ public partial class ForestWorld : Node3D
         if (pathDist < halfWidth + 2.4f) return false;
         foreach (CampDef camp in ForestRegionLayout.Instance.Forts)
         {
-            if (new Vector2(x - camp.X, z - camp.Z).Length() < ForestLayout.PalisadeRadius + 2.2f + margin * 0.3f) return false;
+            bool citadel = camp.Id == ForestLayout.Citadel.Id;
+            float clearR = (citadel ? RegionLayoutBase.CitadelPadRadius + 2.4f : ForestLayout.PalisadeRadius + 2.2f) + margin * 0.3f;
+            if (new Vector2(x - camp.X, z - camp.Z).Length() < clearR) return false;
         }
         foreach (SecondaryPointDef sp in ForestLayout.SecondaryPoints)
         {
