@@ -14,6 +14,10 @@ obj/
 *.blend2
 *.blend3
 
+# Концепт-арт: тяжёлые исходники пересоздаются art/character_variants/build_variants.py
+art/character_variants/*.blend
+art/character_variants/*.glb
+
 # OS / editors
 Thumbs.db
 .DS_Store

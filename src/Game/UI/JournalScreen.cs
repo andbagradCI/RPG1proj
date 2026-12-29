@@ -231,7 +231,7 @@ public partial class JournalScreen : Control
         vp.AddChild(fill);
         var cam = new Camera3D { Fov = 30f, Current = true, Near = 0.05f, Far = 40f };
         vp.AddChild(cam);
-        cam.LookAtFromPosition(new Vector3(0.9f, 1.82f, 5.1f), new Vector3(0f, 1.36f, 0f), Vector3.Up);
+        cam.LookAtFromPosition(new Vector3(0.95f, 1.95f, 5.45f), new Vector3(0f, 1.42f, 0f), Vector3.Up);
         return vp;
     }
 

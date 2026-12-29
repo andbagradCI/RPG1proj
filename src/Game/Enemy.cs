@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using Godot;
 using Rpg1.Core;
@@ -111,6 +111,7 @@ public partial class Enemy : CharacterBody3D
     private Node3D _weaponPivot;
     private CollisionShape3D _collider;
     private MeshInstance3D _shieldMesh;
+    private CharacterRig _rig;
 
     public void Setup(GameRoot game, EnemyArchetypeDef def, string campId, Vector3 home, int seed)
     {
@@ -332,76 +333,9 @@ public partial class Enemy : CharacterBody3D
             BuildCaptainModel();
             return;
         }
-        Color cloth = Palette.Hex(Def.ColorHex);
-        Color skin = Palette.Hex("#d6a982");
-        Color dark = Palette.Hex("#3a3a40");
-
-        // Ноги и туловище
-        Palette.Capsule(0.17f, 0.85f, dark, new Vector3(-0.18f, 0.42f, 0), _model);
-        Palette.Capsule(0.17f, 0.85f, dark, new Vector3(0.18f, 0.42f, 0), _model);
-        Palette.Capsule(0.42f, 1.15f, cloth, new Vector3(0, 1.15f, 0), _model);
-        Palette.Sphere(0.26f, skin, new Vector3(0, 1.95f, -0.02f), false, _model);
-
-        // Правая рука с оружием
-        _weaponPivot = new Node3D { Position = new Vector3(0.52f, 1.55f, -0.05f) };
-        _model.AddChild(_weaponPivot);
-        Palette.Capsule(0.12f, 0.65f, cloth, new Vector3(0, -0.2f, 0), _weaponPivot);
-
-        switch (Def.Id)
-        {
-            case "woodcutter":
-                Palette.Cylinder(0.3f, 0.34f, 0.12f, Palette.Hex("#7a5c3a"), new Vector3(0, 2.16f, 0), 10, false, _model);
-                Palette.Cylinder(0.16f, 0.2f, 0.2f, Palette.Hex("#7a5c3a"), new Vector3(0, 2.27f, 0), 10, false, _model);
-                // топор
-                Palette.Box(new Vector3(0.07f, 0.07f, 1.15f), Palette.Hex("#6d4e34"), new Vector3(0, -0.35f, -0.55f), false, _weaponPivot);
-                Palette.Box(new Vector3(0.42f, 0.08f, 0.34f), Palette.Hex("#b9c2cc"), new Vector3(0.18f, -0.35f, -1.02f), false, _weaponPivot);
-                break;
-            case "shieldman":
-                Palette.Cylinder(0.28f, 0.3f, 0.28f, Palette.Hex("#8e99a6"), new Vector3(0, 2.08f, 0), 10, false, _model);
-                Palette.Box(new Vector3(0.06f, 0.06f, 0.2f), Palette.Hex("#8e99a6"), new Vector3(0, 2.2f, -0.06f), false, _model);
-                // меч
-                Palette.Box(new Vector3(0.09f, 0.09f, 1.1f), Palette.Hex("#d7dde4"), new Vector3(0, -0.35f, -0.62f), false, _weaponPivot);
-                Palette.Box(new Vector3(0.34f, 0.1f, 0.08f), Palette.Hex("#c9a64a"), new Vector3(0, -0.35f, -0.08f), false, _weaponPivot);
-                // щит слева
-                _shieldMesh = Palette.Box(new Vector3(0.12f, 1.05f, 0.8f), Palette.Hex("#4f6a8c"), new Vector3(-0.58f, 1.25f, -0.32f), false, _model);
-                Palette.Box(new Vector3(0.14f, 0.3f, 0.3f), Palette.Hex("#d0b155"), new Vector3(-0.64f, 1.32f, -0.36f), false, _model);
-                break;
-            case "spearman":
-                Palette.Sphere(0.28f, Palette.Hex("#8f7a4a"), new Vector3(0, 2.12f, 0), false, _model);
-                Palette.Cylinder(0.05f, 0.05f, 3.0f, Palette.Hex("#8a6a45"), new Vector3(0, -0.2f, -1.25f), 6, false, _weaponPivot).Rotation = new Vector3(Mathf.Pi / 2f, 0, 0);
-                var tip = Palette.Cylinder(0f, 0.12f, 0.4f, Palette.Hex("#d7dde4"), new Vector3(0, -0.2f, -2.85f), 6, false, _weaponPivot);
-                tip.Rotation = new Vector3(-Mathf.Pi / 2f, 0, 0);
-                break;
-            case "archer":
-                Palette.Cylinder(0.3f, 0.36f, 0.3f, Palette.Hex("#40613a"), new Vector3(0, 2.14f, 0.05f), 8, false, _model);
-                // лук в левой руке
-                var bow = new Node3D { Position = new Vector3(-0.52f, 1.45f, -0.25f) };
-                _model.AddChild(bow);
-                Palette.Capsule(0.1f, 0.65f, cloth, new Vector3(0, -0.15f, 0), bow);
-                var b1 = Palette.Box(new Vector3(0.06f, 0.08f, 1.15f), Palette.Hex("#7c5a3c"), new Vector3(0, 0, -0.45f), false, bow);
-                b1.Rotation = new Vector3(0.45f, 0, 0);
-                var b2 = Palette.Box(new Vector3(0.06f, 0.08f, 1.15f), Palette.Hex("#7c5a3c"), new Vector3(0, 0, -0.45f), false, bow);
-                b2.Rotation = new Vector3(-0.45f, 0, 0);
-                Palette.Box(new Vector3(0.02f, 1.0f, 0.02f), Palette.Hex("#e8e2d0"), new Vector3(0, 0, -0.9f), false, bow);
-                break;
-            case "netter":
-                Palette.Cylinder(0.3f, 0.36f, 0.28f, Palette.Hex("#5a4470"), new Vector3(0, 2.14f, 0.04f), 8, false, _model);
-                Palette.Box(new Vector3(0.45f, 0.5f, 0.3f), Palette.Hex("#cfd4de"), new Vector3(-0.58f, 1.25f, -0.28f), false, _model);
-                Palette.Box(new Vector3(0.25f, 0.25f, 0.35f), Palette.Hex("#8f96a6"), new Vector3(-0.66f, 1.25f, -0.36f), false, _model);
-                break;
-            case "acolyte":
-                Palette.Cylinder(0.3f, 0.36f, 0.42f, Palette.Hex("#4a3d78"), new Vector3(0, 2.18f, 0.02f), 8, false, _model);
-                Palette.Cylinder(0.32f, 0.46f, 0.95f, Palette.Hex("#3f3568"), new Vector3(0, 0.55f, 0), 8, false, _model);
-                Palette.Box(new Vector3(0.07f, 0.07f, 2.2f), Palette.Hex("#6d5a3a"), new Vector3(0, -0.25f, -0.95f), false, _weaponPivot);
-                Palette.Sphere(0.17f, Palette.Hex("#b070ff"), new Vector3(0, -0.25f, -2.08f), true, _weaponPivot);
-                break;
-            case "fanatic":
-                Palette.Cylinder(0.3f, 0.35f, 0.3f, Palette.Hex("#a8852f"), new Vector3(0, 2.15f, 0.02f), 8, false, _model);
-                Palette.Cylinder(0.25f, 0.36f, 0.62f, Palette.Hex("#d8c48e"), new Vector3(0, 0.42f, 0), 8, false, _model);
-                Palette.Box(new Vector3(0.09f, 0.09f, 1.05f), Palette.Hex("#e6d49a"), new Vector3(0, -0.35f, -0.6f), false, _weaponPivot);
-                Palette.Box(new Vector3(0.34f, 0.1f, 0.08f), Palette.Hex("#c9a64a"), new Vector3(0, -0.35f, -0.08f), false, _weaponPivot);
-                break;
-        }
+        _rig = FacetedCharacters.BuildEnemy(_model, Def);
+        _weaponPivot = _rig.WeaponR;
+        _shieldMesh = null;
     }
 
     public override void _PhysicsProcess(double delta)
@@ -894,6 +828,7 @@ public partial class Enemy : CharacterBody3D
         _deadTimer += dt;
         if (_model != null)
         {
+            _rig?.AnimateDead();
             _model.Rotation = new Vector3(_model.Rotation.X, _yaw, Mathf.Min(1.45f, _deadTimer * 5f));
             if (_deadTimer > 1.2f)
             {
@@ -912,24 +847,34 @@ public partial class Enemy : CharacterBody3D
         if (_state == EnemyState.Windup) targetRaise = WindupProgress;
         else if (_state == EnemyState.Recover) targetRaise = Mathf.Clamp(_recoverTimer / 0.38f, 0f, 1f);
         _animRaise = Mathf.Lerp(_animRaise, targetRaise, Mathf.Clamp(dt * 14f, 0f, 1f));
-        if (_weaponPivot != null)
+
+        if (_rig == null) return;
+        float planarSpeed = new Vector2(Velocity.X, Velocity.Z).Length();
+        switch (_state)
         {
-            if (Def.Id == "archer")
-                _weaponPivot.Rotation = new Vector3(-0.2f - _animRaise * 0.5f, _animRaise * 0.4f + 0.5f, 0f);
-            else if (Def.Id == "netter")
-                _weaponPivot.Rotation = new Vector3(-0.3f - _animRaise * 1.7f, 0, 0);
-            else if (Def.Id == "spearman")
-                _weaponPivot.Rotation = new Vector3(-0.1f - _animRaise * 0.15f, 0, 0);
-            else
-                _weaponPivot.Rotation = new Vector3(-0.35f - _animRaise * 1.85f, 0, 0);
-        }
-        if (_state == EnemyState.Blocking && _shieldMesh != null)
-        {
-            _shieldMesh.Position = new Vector3(-0.3f, 1.35f, -0.5f);
-        }
-        else if (_shieldMesh != null)
-        {
-            _shieldMesh.Position = new Vector3(-0.58f, 1.25f, -0.32f);
+            case EnemyState.Dead:
+                _rig.AnimateDead();
+                break;
+            case EnemyState.Windup:
+                _rig.AnimateEnemyWindup(_animRaise, false, dt);
+                break;
+            case EnemyState.Recover:
+                _rig.AnimateEnemyWindup(_animRaise, true, dt);
+                break;
+            case EnemyState.Stagger:
+                _rig.AnimateStagger(dt);
+                break;
+            case EnemyState.Blocking:
+                _rig.AnimateBlock(_blockDir, dt);
+                break;
+            case EnemyState.Chase:
+                if (planarSpeed > 0.25f) _rig.AnimateMove(dt, planarSpeed);
+                else _rig.AnimateIdle(dt);
+                break;
+            default:
+                if (planarSpeed > 0.25f) _rig.AnimateMove(dt, planarSpeed);
+                else _rig.AnimateIdle(dt);
+                break;
         }
     }
 }

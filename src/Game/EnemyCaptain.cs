@@ -147,6 +147,7 @@ public partial class Enemy
     private void BuildCaptainModel()
     {
         CaptainModels.Parts parts = CaptainModels.Build(_model, _captain);
+        _rig = parts.Rig;
         _weaponPivot = parts.WeaponPivot;
         _shieldMesh = parts.ShieldMesh;
     }

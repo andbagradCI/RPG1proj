@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Godot;
 using Rpg1.Core;
@@ -70,6 +70,8 @@ public partial class PlayerController : CharacterBody3D
     private MeshInstance3D _clubHead;
     private Node3D _equipRoot;
     private Node3D _weaponEquipRoot;
+    private CharacterRig _charRig;
+    private Node3D _eqHelmet, _eqChest, _eqBracerL, _eqBracerR, _eqShinL, _eqShinR, _eqCloak;
     private const string DefaultClubHex = "#7c5a3c";
     private const string DefaultClubHeadHex = "#6d4e34";
 
@@ -191,6 +193,14 @@ public partial class PlayerController : CharacterBody3D
         _model.AddChild(_equipRoot);
         _weaponEquipRoot = new Node3D { Name = "WeaponEquipment" };
         _armPivot.AddChild(_weaponEquipRoot);
+        // Якоря экипировки на суставах скелета: детали следуют за анимацией.
+        _eqHelmet = EquipAnchor(_charRig.Head, "EqHelmet");
+        _eqChest = EquipAnchor(_charRig.Chest, "EqChest");
+        _eqBracerL = EquipAnchor(_charRig.ForeL, "EqBracerL");
+        _eqBracerR = EquipAnchor(_charRig.ForeR, "EqBracerR");
+        _eqShinL = EquipAnchor(_charRig.ShinL, "EqShinL");
+        _eqShinR = EquipAnchor(_charRig.ShinR, "EqShinR");
+        _eqCloak = EquipAnchor(_charRig.Chest, "EqCloak");
 
         _rig = new Node3D();
         _game.WorldRoot.AddChild(_rig);
@@ -204,43 +214,52 @@ public partial class PlayerController : CharacterBody3D
 
     private void BuildModel()
     {
-        Color skin = Palette.Hex("#57734b");
-        Color skinDark = Palette.Hex("#43593a");
-
-        // Ноги
-        Palette.Capsule(0.24f, 0.95f, skinDark, new Vector3(-0.28f, 0.48f, 0), _model);
-        Palette.Capsule(0.24f, 0.95f, skinDark, new Vector3(0.28f, 0.48f, 0), _model);
-        // Туловище
-        Palette.Capsule(0.58f, 1.35f, skin, new Vector3(0, 1.25f, 0), _model);
-        Palette.Sphere(0.5f, Palette.Hex("#4c6442"), new Vector3(0, 1.05f, -0.12f), false, _model);
-        // Голова
-        Palette.Sphere(0.34f, skin, new Vector3(0, 2.05f, -0.05f), false, _model);
-        // Глаза
-        Palette.Sphere(0.055f, Palette.Hex("#ffcf4a"), new Vector3(-0.13f, 2.11f, -0.35f), true, _model);
-        Palette.Sphere(0.055f, Palette.Hex("#ffcf4a"), new Vector3(0.13f, 2.11f, -0.35f), true, _model);
-        // Клыки
-        Palette.Cylinder(0f, 0.045f, 0.16f, Palette.Hex("#e8dcc0"), new Vector3(-0.11f, 1.96f, -0.35f), 6, false, _model);
-        Palette.Cylinder(0f, 0.045f, 0.16f, Palette.Hex("#e8dcc0"), new Vector3(0.11f, 1.96f, -0.35f), 6, false, _model);
-
-        // Рука с дубиной
-        _armPivot = new Node3D { Position = new Vector3(0.72f, 1.55f, -0.05f) };
-        _model.AddChild(_armPivot);
-        Palette.Capsule(0.17f, 0.75f, skinDark, new Vector3(0, -0.2f, 0), _armPivot);
-        _club = Palette.Box(new Vector3(0.28f, 0.28f, 1.45f), Palette.Hex(DefaultClubHex), new Vector3(0, -0.35f, -0.72f), false, _armPivot);
-        _clubHead = Palette.Sphere(0.22f, Palette.Hex(DefaultClubHeadHex), new Vector3(0, -0.35f, -1.42f), false, _armPivot);
-        Palette.Box(new Vector3(0.36f, 0.1f, 0.3f), Palette.Hex("#9b7550"), new Vector3(0, -0.35f, -1.1f), false, _armPivot);
-        // Вторая рука
-        Palette.Capsule(0.16f, 0.7f, skinDark, new Vector3(-0.62f, 1.35f, -0.05f), _model);
+        // Стиль «Гранёный камень»: фасеточный тролль на скелете CharacterRig с процедурными анимациями.
+        _charRig = FacetedCharacters.BuildTroll(_model);
+        _armPivot = _charRig.WeaponR;
+        _club = _charRig.WeaponShaft;
+        _clubHead = _charRig.WeaponHead;
     }
 
-    /// <summary>Визуал надетой экипировки: детали на модели тролля, тонированные цветом редкого ресурса.</summary>
+    private static Node3D EquipAnchor(Node3D joint, string name)
+    {
+        var anchor = new Node3D { Name = name };
+        joint.AddChild(anchor);
+        return anchor;
+    }
+
+    private static MeshInstance3D EquipIco(Node3D parent, Vector3 pos, Vector3 scale, Color color, bool metal = false, float emission = 0f, Vector3 rot = default, int subdiv = 1)
+    {
+        return FacetedCharacters.Equip(parent, FacetedMeshes.Ico(subdiv), pos, scale, color, metal, emission, rot);
+    }
+
+    private static MeshInstance3D EquipBox(Node3D parent, Vector3 pos, Vector3 size, Color color, bool metal = false, float emission = 0f, Vector3 rot = default)
+    {
+        return FacetedCharacters.Equip(parent, FacetedMeshes.Box, pos, size, color, metal, emission, rot);
+    }
+
+    private static MeshInstance3D EquipCyl(Node3D parent, Vector3 pos, float radius, float height, Color color, int sides = 8, bool metal = false, float topRatio = 1f, float emission = 0f, Vector3 rot = default)
+    {
+        return FacetedCharacters.Equip(parent, FacetedMeshes.Cylinder(sides, topRatio), pos, new Vector3(radius, height, radius), color, metal, emission, rot);
+    }
+
+    private static MeshInstance3D EquipCrystal(Node3D parent, Vector3 pos, float radius, float halfHeight, Color color, float emission = 0f, Vector3 rot = default)
+    {
+        return FacetedCharacters.Equip(parent, FacetedMeshes.Crystal(), pos, new Vector3(radius, halfHeight, radius), color, emission <= 0f, emission, rot);
+    }
+
+    /// <summary>Визуал надетой экипировки: фасеточные детали на суставах тролля, тонированные цветом редкого ресурса.</summary>
     public void ApplyEquipmentVisuals(EquipmentState equipment, NemesisRegionDef region)
     {
-        if (_equipRoot == null || _weaponEquipRoot == null) return;
-        foreach (Node n in _equipRoot.GetChildren()) n.QueueFree();
-        foreach (Node n in _weaponEquipRoot.GetChildren()) n.QueueFree();
-        if (_club != null) _club.MaterialOverride = Palette.Mat(Palette.Hex(DefaultClubHex));
-        if (_clubHead != null) _clubHead.MaterialOverride = Palette.Mat(Palette.Hex(DefaultClubHeadHex));
+        if (_equipRoot == null || _weaponEquipRoot == null || _charRig == null) return;
+        Node3D[] anchors = { _equipRoot, _weaponEquipRoot, _eqHelmet, _eqChest, _eqBracerL, _eqBracerR, _eqShinL, _eqShinR, _eqCloak };
+        foreach (Node3D anchor in anchors)
+        {
+            if (anchor == null) continue;
+            foreach (Node n in anchor.GetChildren()) n.QueueFree();
+        }
+        if (_club != null) _club.MaterialOverride = FacetedPalette.Mat(FacetedPalette.Wood, 0f, 0.62f);
+        if (_clubHead != null) _clubHead.MaterialOverride = FacetedPalette.Mat(FacetedPalette.WoodDark, 0f, 0.62f);
         if (equipment == null || region == null) return;
 
         for (int s = 0; s < EquipmentSlots.Count; s++)
@@ -254,42 +273,104 @@ public partial class PlayerController : CharacterBody3D
             NemesisRegionDef itemRegion = NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier));
             RareResourceDef rare = CraftingDefs.RareForArchetype(itemRegion, arch);
             if (rare == null) continue;
-            Color col = Palette.Hex(rare.ColorHex);
-            Color accent = col.Lightened(0.15f);
-            Color dark = col.Darkened(0.3f);
+            Color col = FacetedPalette.C(rare.ColorHex);
+            Color accent = col.Lightened(0.10f);
+            Color dark = col.Darkened(0.32f);
             switch (slot)
             {
                 case EquipmentSlot.Weapon:
-                    if (_club != null) _club.MaterialOverride = Palette.Mat(dark);
-                    if (_clubHead != null) _clubHead.MaterialOverride = Palette.Mat(col);
-                    Palette.Box(new Vector3(0.36f, 0.34f, 0.16f), accent, new Vector3(0, -0.35f, -1.02f), false, _weaponEquipRoot);
-                    Palette.Box(new Vector3(0.34f, 0.34f, 0.1f), accent, new Vector3(0, -0.35f, -0.34f), false, _weaponEquipRoot);
+                    if (_club != null) _club.MaterialOverride = FacetedPalette.Mat(dark, 0.08f, 0.55f);
+                    if (_clubHead != null) _clubHead.MaterialOverride = FacetedPalette.Mat(col, 0.15f, 0.48f);
+                    EquipCyl(_weaponEquipRoot, new Vector3(0, .56f, 0), .116f, .085f, accent, 8, true);
+                    EquipCyl(_weaponEquipRoot, new Vector3(0, .50f, 0), .108f, .032f, dark, 8, true);
+                    EquipIco(_weaponEquipRoot, new Vector3(0, .56f, -.12f), new Vector3(.07f, .07f, .038f), accent, true);
+                    EquipIco(_weaponEquipRoot, new Vector3(0, .56f, -.145f), new Vector3(.034f, .034f, .024f), col, false, 0.55f);
+                    for (int i = 0; i < 4; i++) EquipCrystal(_weaponEquipRoot, new Vector3(0, .08f + i * .10f, -.092f), .032f, .075f, col, 0.75f, new Vector3(.1f, 0, i % 2 == 0 ? -.3f : .35f));
+                    EquipCrystal(_weaponEquipRoot, new Vector3(.27f, .95f, 0), .058f, .14f, accent, 0f, new Vector3(0, 0, -1.1f));
+                    EquipCrystal(_weaponEquipRoot, new Vector3(-.27f, .95f, 0), .058f, .14f, accent, 0f, new Vector3(0, 0, 1.1f));
+                    EquipCrystal(_weaponEquipRoot, new Vector3(0, 1.215f, 0), .055f, .125f, accent, 0f);
+                    EquipCrystal(_weaponEquipRoot, new Vector3(0, .95f, -.25f), .05f, .11f, col, 0.8f, new Vector3(1.15f, 0, 0));
+                    EquipIco(_weaponEquipRoot, new Vector3(0, -.16f, 0), new Vector3(.09f, .08f, .09f), accent, true);
                     break;
                 case EquipmentSlot.Helmet:
-                    Palette.Cylinder(0.27f, 0.36f, 0.24f, col, new Vector3(0, 2.33f, -0.04f), 10, false, _equipRoot);
-                    Palette.Box(new Vector3(0.07f, 0.17f, 0.36f), accent, new Vector3(0, 2.48f, -0.02f), false, _equipRoot);
-                    Palette.Box(new Vector3(0.5f, 0.06f, 0.08f), accent, new Vector3(0, 2.25f, -0.36f), false, _equipRoot);
+                    EquipCyl(_eqHelmet, new Vector3(0, .25f, -.01f), .325f, .075f, dark, 10, true);
+                    EquipIco(_eqHelmet, new Vector3(0, .355f, -.005f), new Vector3(.31f, .215f, .30f), col);
+                    EquipIco(_eqHelmet, new Vector3(0, .35f, -.03f), new Vector3(.27f, .195f, .285f), accent, true);
+                    EquipCyl(_eqHelmet, new Vector3(0, .265f, -.01f), .332f, .04f, accent, 10, true);
+                    EquipBox(_eqHelmet, new Vector3(0, .41f, 0), new Vector3(.06f, .15f, .46f), accent, true);
+                    EquipBox(_eqHelmet, new Vector3(0, .20f, -.30f), new Vector3(.075f, .22f, .05f), accent, true);
+                    EquipIco(_eqHelmet, new Vector3(0, .31f, -.305f), new Vector3(.085f, .085f, .05f), accent, true);
+                    EquipIco(_eqHelmet, new Vector3(0, .31f, -.335f), new Vector3(.045f, .045f, .028f), col, false, 0.65f);
+                    EquipCrystal(_eqHelmet, new Vector3(.345f, .385f, -.005f), .058f, .16f, accent, 0f, new Vector3(0, 0, -.85f));
+                    EquipCrystal(_eqHelmet, new Vector3(-.345f, .385f, -.005f), .058f, .16f, accent, 0f, new Vector3(0, 0, .85f));
+                    EquipIco(_eqHelmet, new Vector3(.305f, .30f, -.02f), new Vector3(.062f, .062f, .07f), col, true);
+                    EquipIco(_eqHelmet, new Vector3(-.305f, .30f, -.02f), new Vector3(.062f, .062f, .07f), col, true);
                     break;
                 case EquipmentSlot.Chest:
-                    Palette.Box(new Vector3(0.9f, 0.66f, 0.16f), col, new Vector3(0, 1.42f, -0.52f), false, _equipRoot);
-                    Palette.Box(new Vector3(1.0f, 0.11f, 0.86f), accent, new Vector3(0, 1.06f, 0f), false, _equipRoot);
-                    Palette.Sphere(0.2f, col, new Vector3(-0.64f, 1.7f, 0f), false, _equipRoot);
-                    Palette.Sphere(0.2f, col, new Vector3(0.64f, 1.7f, 0f), false, _equipRoot);
+                    EquipIco(_eqChest, new Vector3(0, .07f, -.18f), new Vector3(.46f, .28f, .24f), col);
+                    EquipIco(_eqChest, new Vector3(0, .09f, -.33f), new Vector3(.28f, .20f, .12f), accent, true);
+                    EquipIco(_eqChest, new Vector3(0, .10f, -.42f), new Vector3(.10f, .12f, .04f), accent, true);
+                    EquipIco(_eqChest, new Vector3(0, .10f, -.447f), new Vector3(.05f, .06f, .025f), col, false, 0.65f);
+                    EquipCyl(_eqChest, new Vector3(0, .40f, 0), .30f, .095f, dark, 8, true);
+                    EquipCyl(_eqChest, new Vector3(0, .45f, 0), .285f, .04f, accent, 8, true);
+                    EquipCyl(_eqChest, new Vector3(0, -.01f, 0), .49f, .085f, accent, 8, true);
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        EquipIco(_eqChest, new Vector3(sx * .36f, .34f, 0), new Vector3(.26f, .18f, .26f), col);
+                        EquipIco(_eqChest, new Vector3(sx * .39f, .41f, 0), new Vector3(.20f, .11f, .22f), accent, true);
+                        EquipIco(_eqChest, new Vector3(sx * .40f, .33f, 0), new Vector3(.075f, .075f, .075f), col, true);
+                        EquipCrystal(_eqChest, new Vector3(sx * .565f, .46f, 0f), .055f, .13f, accent, 0f, new Vector3(0, 0, -sx * .9f));
+                        EquipIco(_eqChest, new Vector3(sx * .33f, .35f, -.10f), new Vector3(.055f, .055f, .05f), col, true);
+                        EquipCrystal(_eqChest, new Vector3(sx * .19f, -.015f, -.44f), .028f, .06f, col, 0.7f, new Vector3(0, 0, -sx * .25f));
+                    }
+                    EquipBox(_eqChest, new Vector3(0, -.03f, -.485f), new Vector3(.13f, .12f, .045f), accent, true);
+                    EquipIco(_eqChest, new Vector3(0, -.03f, -.515f), new Vector3(.05f, .05f, .028f), col, false, 0.65f);
                     break;
                 case EquipmentSlot.Bracers:
-                    Palette.Cylinder(0.2f, 0.23f, 0.22f, col, new Vector3(0.72f, 1.26f, -0.07f), 8, false, _equipRoot);
-                    Palette.Cylinder(0.19f, 0.22f, 0.22f, col, new Vector3(-0.62f, 1.3f, -0.05f), 8, false, _equipRoot);
-                    Palette.Cylinder(0.21f, 0.24f, 0.05f, accent, new Vector3(0.72f, 1.33f, -0.07f), 8, false, _equipRoot);
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        Node3D anchor = sx < 0 ? _eqBracerL : _eqBracerR;
+                        EquipCyl(anchor, new Vector3(0, -.17f, 0), .175f, .26f, col, 8, true, .92f);
+                        EquipCyl(anchor, new Vector3(0, -.05f, 0), .185f, .045f, accent, 8, true);
+                        EquipCyl(anchor, new Vector3(0, -.29f, 0), .162f, .045f, accent, 8, true);
+                        EquipIco(anchor, new Vector3(0, -.17f, -.15f), new Vector3(.125f, .20f, .06f), accent, true);
+                        EquipIco(anchor, new Vector3(sx * .16f, -.17f, 0), new Vector3(.065f, .11f, .10f), accent, true);
+                        EquipCrystal(anchor, new Vector3(sx * .205f, -.17f, 0), .04f, .085f, accent, 2.1f, new Vector3(0, 0, -sx * .25f));
+                    }
                     break;
                 case EquipmentSlot.Greaves:
-                    Palette.Cylinder(0.27f, 0.29f, 0.36f, col, new Vector3(-0.28f, 0.34f, 0f), 8, false, _equipRoot);
-                    Palette.Cylinder(0.27f, 0.29f, 0.36f, col, new Vector3(0.28f, 0.34f, 0f), 8, false, _equipRoot);
-                    Palette.Box(new Vector3(0.2f, 0.08f, 0.1f), accent, new Vector3(-0.28f, 0.56f, -0.22f), false, _equipRoot);
-                    Palette.Box(new Vector3(0.2f, 0.08f, 0.1f), accent, new Vector3(0.28f, 0.56f, -0.22f), false, _equipRoot);
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        Node3D anchor = sx < 0 ? _eqShinL : _eqShinR;
+                        EquipIco(anchor, new Vector3(0, -.025f, -.11f), new Vector3(.165f, .155f, .11f), col);
+                        EquipIco(anchor, new Vector3(0, -.025f, -.17f), new Vector3(.115f, .115f, .06f), accent, true);
+                        EquipCrystal(anchor, new Vector3(0, -.025f, -.235f), .046f, .10f, accent, 0f, new Vector3(1.05f, 0, 0));
+                        EquipCyl(anchor, new Vector3(0, -.25f, 0), .176f, .32f, col, 8, true, .86f);
+                        EquipCyl(anchor, new Vector3(0, -.105f, 0), .186f, .045f, accent, 8, true);
+                        EquipCyl(anchor, new Vector3(0, -.40f, 0), .168f, .045f, accent, 8, true);
+                        EquipIco(anchor, new Vector3(0, -.25f, -.145f), new Vector3(.095f, .21f, .045f), accent, true);
+                        EquipIco(anchor, new Vector3(sx * .16f, -.24f, 0), new Vector3(.06f, .10f, .09f), accent, true);
+                        EquipCrystal(anchor, new Vector3(sx * .205f, -.24f, 0), .036f, .08f, accent, 2.1f, new Vector3(0, 0, -sx * .22f));
+                    }
                     break;
                 case EquipmentSlot.Cloak:
-                    Palette.Box(new Vector3(0.76f, 1.05f, 0.08f), col.Darkened(0.12f), new Vector3(0, 1.3f, 0.6f), false, _equipRoot);
-                    Palette.Box(new Vector3(0.94f, 0.12f, 0.3f), accent, new Vector3(0, 1.82f, 0.44f), false, _equipRoot);
+                    EquipBox(_eqCloak, new Vector3(0, -.15f, .50f), new Vector3(.96f, 1.02f, .055f), col, rot: new Vector3(-.08f, 0, 0));
+                    EquipBox(_eqCloak, new Vector3(0, -.15f, .535f), new Vector3(.38f, 0.97f, .045f), dark, rot: new Vector3(-.08f, 0, 0));
+                    EquipBox(_eqCloak, new Vector3(0, -.16f, .562f), new Vector3(.12f, .92f, .032f), accent, rot: new Vector3(-.08f, 0, 0));
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    {
+                        EquipBox(_eqCloak, new Vector3(sx * .34f, -.15f, .455f), new Vector3(.20f, 1.0f, .05f), col.Darkened(.12f), rot: new Vector3(-.08f, sx * -.08f, sx * .10f));
+                        EquipBox(_eqCloak, new Vector3(sx * .445f, -.15f, .45f), new Vector3(.045f, .96f, .045f), accent, rot: new Vector3(-.08f, sx * -.08f, sx * .10f));
+                        EquipIco(_eqCloak, new Vector3(sx * .36f, .34f, -.19f), new Vector3(.085f, .08f, .06f), accent, true);
+                        EquipIco(_eqCloak, new Vector3(sx * .36f, .34f, -.23f), new Vector3(.04f, .04f, .03f), accent, false, 2.0f);
+                    }
+                    EquipBox(_eqCloak, new Vector3(0, .40f, .18f), new Vector3(.78f, .13f, .32f), col.Darkened(.2f), rot: new Vector3(-.15f, 0, 0));
+                    EquipBox(_eqCloak, new Vector3(0, .44f, .17f), new Vector3(.80f, .045f, .34f), accent, rot: new Vector3(-.15f, 0, 0));
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float ox = (i - 1.5f) * .24f;
+                        EquipCrystal(_eqCloak, new Vector3(ox, -.70f - (i % 2) * .035f, .575f), .045f, .095f, i % 2 == 0 ? accent : dark, 0f, new Vector3(-.08f, 0, ox * .3f));
+                    }
                     break;
             }
         }
@@ -1594,80 +1675,51 @@ public partial class PlayerController : CharacterBody3D
 
     private void UpdateModelPose()
     {
-        if (_model == null) return;
+        if (_model == null || _charRig == null) return;
         Rotation = new Vector3(0f, _bodyYaw, 0f);
+        float dt = (float)GetPhysicsProcessDeltaTime();
+        _model.Rotation = Vector3.Zero;
 
-        // Наклон в рывке
-        _model.Rotation = new Vector3(_state == PlayerState.Dodge ? -0.5f : 0f, 0f, 0f);
         if (_state == PlayerState.Dead)
         {
+            _charRig.AnimateDead();
             _model.Rotation = new Vector3(0f, 0f, 1.35f);
-            _armPivot.Rotation = new Vector3(-0.3f, 0f, -0.5f);
             return;
         }
 
-        if (_state == PlayerState.Attack)
+        switch (_state)
         {
-            float total = _attackWindup + _attackActive + _attackRecovery;
-            float t = Mathf.Clamp(_attackTimer / total, 0f, 1f);
-            float hitPoint = _attackWindup / total;
-            Vector3 raised = _attackVisualDir switch
+            case PlayerState.Attack:
             {
-                AttackDirection.Left => new Vector3(-0.9f, -1.5f, 0.5f),
-                AttackDirection.Right => new Vector3(-0.9f, 1.5f, -0.5f),
-                AttackDirection.Overhead => new Vector3(1.1f, 0f, 0f),
-                _ => new Vector3(0.25f, 0f, 0f),
-            };
-            Vector3 struck = _attackVisualDir switch
-            {
-                AttackDirection.Left => new Vector3(-1.25f, 1.35f, -0.35f),
-                AttackDirection.Right => new Vector3(-1.25f, -1.35f, 0.35f),
-                AttackDirection.Overhead => new Vector3(-1.15f, 0f, 0f),
-                _ => new Vector3(-1.55f, 0f, 0f),
-            };
-            Vector3 idle = new(-0.35f, 0.25f, -0.55f);
-            if (t < hitPoint)
-            {
-                float k = Mathf.SmoothStep(0f, 1f, t / Mathf.Max(0.001f, hitPoint));
-                _armPivot.Rotation = idle.Lerp(raised, k);
+                float total = _attackWindup + _attackActive + _attackRecovery;
+                float t = Mathf.Clamp(_attackTimer / total, 0f, 1f);
+                float hitPoint = _attackWindup / total;
+                _charRig.AnimatePlayerAttack(_attackVisualDir, t, hitPoint, dt);
+                break;
             }
-            else
+            case PlayerState.Block:
+                _charRig.AnimateBlock(_blockDir, dt);
+                break;
+            case PlayerState.Flurry:
+                _charRig.AnimatePlayerFlurry(dt);
+                _bodyYaw += 0.18f;
+                break;
+            case PlayerState.Leap:
+                _charRig.AnimatePlayerLeap(dt);
+                break;
+            case PlayerState.Dodge:
+                _charRig.AnimatePlayerDodge(dt);
+                break;
+            case PlayerState.Stagger:
+                _charRig.AnimateStagger(dt);
+                break;
+            default:
             {
-                float k = Mathf.Clamp((t - hitPoint) / Mathf.Max(0.001f, 1f - hitPoint), 0f, 1f);
-                float swing = Mathf.Clamp(k * 2.2f, 0f, 1f);
-                float back = Mathf.Clamp((k - 0.55f) / 0.45f, 0f, 1f);
-                _armPivot.Rotation = raised.Lerp(struck, Mathf.SmoothStep(0f, 1f, swing)).Lerp(idle, back);
+                float speed = new Vector2(Velocity.X, Velocity.Z).Length();
+                if (speed > 0.35f) _charRig.AnimateMove(dt, speed);
+                else _charRig.AnimateIdle(dt);
+                break;
             }
-            return;
         }
-
-        if (_state == PlayerState.Block)
-        {
-            _armPivot.Rotation = _blockDir switch
-            {
-                AttackDirection.Left => new Vector3(-1.05f, -0.35f, -0.45f),
-                AttackDirection.Right => new Vector3(-1.05f, 0.35f, 0.45f),
-                AttackDirection.Overhead => new Vector3(-0.35f, 0.1f, 1.15f),
-                _ => new Vector3(-1.35f, 0.05f, 0.1f),
-            };
-            return;
-        }
-
-        if (_state == PlayerState.Flurry)
-        {
-            float spin = _flurryTimer * 22f;
-            _armPivot.Rotation = new Vector3(-1.1f, spin % (Mathf.Pi * 2f), 0f);
-            _bodyYaw += 0.18f;
-            return;
-        }
-
-        if (_state == PlayerState.Leap)
-        {
-            _armPivot.Rotation = new Vector3(0.8f, 0f, 0f);
-            return;
-        }
-
-        float idleSway = Mathf.Sin(Time.GetTicksMsec() * 0.002f) * 0.04f;
-        _armPivot.Rotation = new Vector3(-0.35f + idleSway, 0.25f, -0.55f);
     }
 }
