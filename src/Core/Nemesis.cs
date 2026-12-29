@@ -476,7 +476,7 @@ public static class NemesisDefs
     public static readonly AgendaDef[] Agendas =
     {
         new() { Agenda = AgendaType.ContestCamp, NameRu = "Схватка за лагерь", Description = "Два капитана без лагеря борются за опустевшую или чужую крепость." },
-        new() { Agenda = AgendaType.AmbushTroll, NameRu = "Засада на тролля", Description = "Капитан готовит засаду в глухой точке леса и после её завершения становится сильнее." },
+        new() { Agenda = AgendaType.AmbushTroll, NameRu = "Засада на тролля", Description = "Капитан готовит засаду в глухой точке края и после её завершения становится сильнее." },
         new() { Agenda = AgendaType.ChallengeHolder, NameRu = "Вызов держателю", Description = "Капитан из тени идёт отбивать лагерь у одного из держателей." },
         new() { Agenda = AgendaType.Feud, NameRu = "Распря", Description = "Капитан сводит счёты с другим капитаном из тени." },
         new() { Agenda = AgendaType.WarPrep, NameRu = "Военные приготовления", Description = "Капитан укрепляет лагерь и доспехи (+8% защиты за завершение)." },
@@ -910,7 +910,7 @@ public sealed class NemesisWorld
         if (!string.IsNullOrEmpty(ev.CampId)) return NemesisDefs.CampName(ev.CampId);
         if (ev.RemoteIndex >= 0 && ev.RemoteIndex < Region.RemoteSpawns.Length) return Region.RemoteSpawns[ev.RemoteIndex].Name;
         if (ev.PoiIndex >= 0 && ev.PoiIndex < Region.Pois.Length) return Region.Pois[ev.PoiIndex].Name;
-        return "Лес";
+        return Region.NameRu;
     }
 
     public NemesisEventState GetActiveEventForCaptain(int captainId)
@@ -1126,7 +1126,7 @@ public sealed class NemesisWorld
         if (AliveCount < MaxRoster)
         {
             CaptainState newbie = ReplenishOne();
-            news.Add($"В тени леса объявился новый капитан: {newbie.ArchetypeNameRu} ({newbie.RankRu}).");
+            news.Add($"{Region.NameRu}: в тени объявился новый капитан — {newbie.ArchetypeNameRu} ({newbie.RankRu}).");
         }
 
         // 3. Схватки за опустевшие лагеря.

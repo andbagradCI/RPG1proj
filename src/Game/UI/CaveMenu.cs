@@ -153,10 +153,10 @@ public partial class CaveMenu : Control
         const float px = 36f, py = 84f, pw = 408f;
         float lineY = py + 30f;
         var lines = new System.Collections.Generic.List<(string text, Color col)>();
-        string[] news = world.LastNews != null && world.LastNews.Count > 0 ? world.LastNews.ToArray() : new[] { "В лесу затишье. Люди не высовываются из лагерей." };
+        string[] news = world.LastNews != null && world.LastNews.Count > 0 ? world.LastNews.ToArray() : new[] { $"В краю «{_game.CurrentRegion.NameRu}» затишье. Люди не высовываются из лагерей." };
         int start = System.Math.Max(0, news.Length - 9);
         for (int i = start; i < news.Length; i++) lines.Add((news[i], Palette.Hex("#dfe5ee")));
-        lines.Add(($"{world.AliveCount} капитанов в лесу · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно", Palette.Hex("#c8b680")));
+        lines.Add(($"{world.AliveCount} капитанов в краю · {world.HolderCount} держат лагери · {world.CountKnownAlive()} известно", Palette.Hex("#c8b680")));
 
         // Оценка высоты.
         float h = 44f;
