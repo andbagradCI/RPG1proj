@@ -3024,12 +3024,12 @@ public partial class TestRunner : Node
         }
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.SpawnX, ForestLayout.SpawnZ)) < 0.02f, "старт у логова на y=0");
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.CaveMouthX, ForestLayout.CaveMouthZ)) < 0.02f, "вход в логово на y=0");
-        // Площадка цитадели леса выровнена (центр 64,-4).
+        // Площадка цитадели леса выровнена (центр 64,6).
         AssertEqual(ForestLayout.Citadel.X, 64f, "Цитадель леса X");
-        AssertEqual(ForestLayout.Citadel.Z, -4f, "Цитадель леса Z");
-        AssertTrue(MathF.Abs(Terrain.Height(64f, -4f)) < 0.02f, "площадка цитадели леса на y=0");
+        AssertEqual(ForestLayout.Citadel.Z, 6f, "Цитадель леса Z");
+        AssertTrue(MathF.Abs(Terrain.Height(64f, 6f)) < 0.02f, "площадка цитадели леса на y=0");
         AssertTrue(MathF.Abs(Terrain.Height(ForestLayout.Citadel.X, ForestLayout.Citadel.Z)) < 0.02f, "Height(Citadel) ≈ 0");
-        AssertTrue(MathF.Abs(Terrain.Height(64f + 12f, -4f)) < 0.02f, "площадка цитадели плоская в радиусе 12 м");
+        AssertTrue(MathF.Abs(Terrain.Height(64f + 12f, 6f)) < 0.02f, "площадка цитадели плоская в радиусе 12 м");
 
         // Есть выраженные холмы (положительные высоты в свободных зонах).
         float hillA = Terrain.Height(-24f, -58f);
@@ -3311,8 +3311,8 @@ public partial class TestRunner : Node
             AssertTrue(under.TryGetTunnelFloor(c.X, c.Z, out float fy) && Math.Abs(fy - under.GroundY(c)) < 1e-3f, $"underground/{c.Id}: лагерь на полу тоннеля");
         foreach (SecondaryPointDef p in under.SecondaryPoints)
             AssertTrue(under.TryGetTunnelFloor(p.X, p.Z, out _), $"underground/{p.Id}: точка на полу тоннеля");
-        AssertFalse(under.TryGetTunnelFloor(60f, -60f, out _), "underground: вне сети тоннелей — порода");
-        AssertTrue(under.Height(60f, -60f) > under.Height(0f, -66f) + 1f, "underground: вне сети порода выше пола тоннеля");
+        AssertFalse(under.TryGetTunnelFloor(0f, -20f, out _), "underground: вне сети тоннелей — порода");
+        AssertTrue(under.Height(0f, -20f) > under.Height(under.SpawnX, under.SpawnZ) + 1f, "underground: вне сети порода выше пола тоннеля");
         AssertNear(under.EnemyDepthMultAt(0f), 1.0, "underground: верхний горизонт ×1.0", 1e-4);
         AssertNear(under.EnemyDepthMultAt(-3.2f), 1.15, "underground: средний горизонт ×1.15", 1e-4);
         AssertNear(under.EnemyDepthMultAt(-6.4f), 1.30, "underground: нижний горизонт ×1.30", 1e-4);
@@ -3324,14 +3324,47 @@ public partial class TestRunner : Node
             AssertTrue(under.TryGetTunnelFloor(h.X, h.Z, out _), $"underground/{h.Id}: обвал на проходимом участке тоннеля");
         }
         // Навигация ИИ по сети: в одной комнате — напрямую; между горизонтами — через узлы сети, а не сквозь породу.
-        Vector3 direct = new Vector3(-40f - 0f, 0f, 36f - (-30f)).Normalized();
-        AssertTrue(under.GuideDirection(new Vector3(0, 0, -44), new Vector3(0, 0, -66), new Vector3(0, 0, -22).Normalized()).Length() > 0.9f, "underground: направление к цели — единичный вектор");
-        Vector3 across = under.GuideDirection(new Vector3(-40f, 0f, -30f), new Vector3(-40f, -6.4f, 36f), direct);
+        Vector3 direct = new Vector3(-44f - (-46f), 0f, 40f - (-24f)).Normalized();
+        AssertTrue(under.GuideDirection(new Vector3(-30f, 0f, -42f), new Vector3(-56f, 0f, -62f), new Vector3(-26f, 0f, -20f).Normalized()).Length() > 0.9f, "underground: направление к цели — единичный вектор");
+        Vector3 across = under.GuideDirection(new Vector3(-46f, 0f, -24f), new Vector3(-44f, -6.4f, 40f), direct);
         AssertTrue(across.Length() > 0.9f && across.Dot(direct) < 0.95f,
             $"underground: маршрут между горизонтами идёт через сеть тоннелей (dot={across.Dot(direct):0.00})");
         Vector3 sameRoomDir = new Vector3(1f, 0f, 0.2f).Normalized();
-        Vector3 sameRoom = under.GuideDirection(new Vector3(-40f, 0f, -30f), new Vector3(-34f, 0f, -30f), sameRoomDir);
+        Vector3 sameRoom = under.GuideDirection(new Vector3(-46f, 0f, -24f), new Vector3(-40f, 0f, -24f), sameRoomDir);
         AssertTrue(sameRoom.Dot(sameRoomDir) > 0.99f, "underground: внутри одной камеры ИИ идёт напрямую");
+        // Все POI и удалённые урочища тоннелей стоят на полу сети, а не в породе.
+        NemesisRegionDef underDef = NemesisDefs.Region("underground");
+        foreach (NemesisPoiDef poi in underDef.Pois)
+            AssertTrue(under.TryGetTunnelFloor(poi.X, poi.Z, out _), $"underground: POI {poi.Name} на полу тоннеля");
+        foreach (NemesisPoiDef poi in underDef.RemoteSpawns)
+            AssertTrue(under.TryGetTunnelFloor(poi.X, poi.Z, out _), $"underground: урочище {poi.Name} на полу тоннеля");
+
+        // Топологии карт различаются: наборы координат лагерей, вторичных точек и урочищ не совпадают между регионами,
+        // а наземные тропы заданы явными и разными графами.
+        var campSignatures = new HashSet<string>();
+        var secondarySignatures = new HashSet<string>();
+        var remoteSignatures = new HashSet<string>();
+        var trailSignatures = new HashSet<string>();
+        foreach (RegionLayoutBase layout in RegionLayouts.All)
+        {
+            campSignatures.Add(string.Join(";", layout.Camps.Select(c => $"{c.Id}:{c.X:0},{c.Z:0}")));
+            secondarySignatures.Add(string.Join(";", layout.SecondaryPoints.Select(p => $"{p.Kind}:{p.X:0},{p.Z:0}")));
+            NemesisRegionDef def = NemesisDefs.Region(layout.RegionId);
+            remoteSignatures.Add(string.Join(";", def.RemoteSpawns.Select(p => $"{p.X:0},{p.Z:0}")));
+            if (layout is UndergroundRegionLayout)
+            {
+                AssertEqual(layout.TrailLinks.Length, 0, "underground: тропы задаются коридорами сети, не TrailLinks");
+            }
+            else
+            {
+                AssertTrue(layout.TrailLinks.Length >= 10, $"{layout.RegionId}: явная топология троп ({layout.TrailLinks.Length} звеньев)");
+                trailSignatures.Add(string.Join(";", layout.TrailLinks.Select(t => $"{t.A}>{t.B}").OrderBy(x => x)));
+            }
+        }
+        AssertEqual(campSignatures.Count, 4, "у всех 4 регионов разные позиции лагерей");
+        AssertEqual(secondarySignatures.Count, 4, "у всех 4 регионов разные позиции вторичных точек");
+        AssertEqual(remoteSignatures.Count, 4, "у всех 4 регионов разные позиции удалённых урочищ");
+        AssertEqual(trailSignatures.Count, 3, "у леса, болота и нагорий разные графы троп");
     }
 
     private static void Warlords_DefsAndCreateState()

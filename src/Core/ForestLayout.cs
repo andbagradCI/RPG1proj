@@ -52,8 +52,8 @@ public static class ForestLayout
     public const float MaxZ = 73f;
 
     // Развилка троп, к которой обращены ворота лагерей.
-    public const float HubX = 0f;
-    public const float HubZ = -40f;
+    public const float HubX = -4f;
+    public const float HubZ = -42f;
 
     // Логово тролля в северной горе; старт — перед входом, лицом на юг (в лес).
     public const float CaveMouthX = 0f;
@@ -103,7 +103,7 @@ public static class ForestLayout
     {
         new()
         {
-            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -44f, Z = -34f,
+            Id = "lumberjacks", Name = "Лагерь дровосеков", X = -48f, Z = -26f,
             Spawns = new[]
             {
                 new CampSpawn { ArchetypeId = "woodcutter", OffsetX = -2.6f, OffsetZ = 3.6f },
@@ -114,7 +114,7 @@ public static class ForestLayout
         },
         new()
         {
-            Id = "shield_picket", Name = "Пикет латников", X = 42f, Z = -32f,
+            Id = "shield_picket", Name = "Пикет латников", X = 44f, Z = -24f,
             Spawns = new[]
             {
                 new CampSpawn { ArchetypeId = "shieldman", OffsetX = -2.4f, OffsetZ = 4.6f },
@@ -124,7 +124,7 @@ public static class ForestLayout
         },
         new()
         {
-            Id = "archer_post", Name = "Лучный пост", X = 52f, Z = 38f,
+            Id = "archer_post", Name = "Лучный пост", X = 62f, Z = 42f,
             Spawns = new[]
             {
                 new CampSpawn { ArchetypeId = "archer", OffsetX = -13.1f, OffsetY = 2.7f, OffsetZ = -5.6f },
@@ -135,7 +135,7 @@ public static class ForestLayout
         },
         new()
         {
-            Id = "net_ambush", Name = "Сеточная засада", X = -46f, Z = 40f,
+            Id = "net_ambush", Name = "Сеточная засада", X = -44f, Z = 44f,
             Spawns = new[]
             {
                 new CampSpawn { ArchetypeId = "netter", OffsetX = -2.6f, OffsetZ = 3.2f },
@@ -146,7 +146,7 @@ public static class ForestLayout
         },
         new()
         {
-            Id = "palisade", Name = "Частокол", X = 0f, Z = 8f,
+            Id = "palisade", Name = "Частокол", X = 0f, Z = 4f,
             Spawns = new[]
             {
                 new CampSpawn { ArchetypeId = "shieldman", OffsetX = -4.6f, OffsetY = 2.7f, OffsetZ = -3.6f },
@@ -162,16 +162,34 @@ public static class ForestLayout
     /// <summary>Цитадель полководца (отдельная от 5 лагерей крепость-заготовка под надкапитана).</summary>
     public static readonly CampDef Citadel = new()
     {
-        Id = "forest_citadel", Name = "Цитадель лесного воеводы", X = 64f, Z = -4f,
+        Id = "forest_citadel", Name = "Цитадель лесного воеводы", X = 64f, Z = 6f,
         Spawns = Array.Empty<CampSpawn>(),
     };
 
     /// <summary>Вторичные квестовые точки леса: испытание, алтарь и тайник.</summary>
     public static readonly SecondaryPointDef[] SecondaryPoints =
     {
-        new() { Id = "forest_trial", Kind = SecondaryKind.Trial, NameRu = "Круг испытаний", DescriptionRu = "Древний круг камней: пробуждение лесных стражей.", X = -62f, Z = 10f },
-        new() { Id = "forest_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь духов леса", DescriptionRu = "Алтарь у восточной горы, дарующий постоянную стойкость (+1 Выносливость).", X = 62f, Z = 58f },
-        new() { Id = "forest_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник скитальца", DescriptionRu = "Заброшенный схрон у южной тропы.", X = -4f, Z = 60f },
+        new() { Id = "forest_trial", Kind = SecondaryKind.Trial, NameRu = "Круг испытаний", DescriptionRu = "Древний круг камней: пробуждение лесных стражей.", X = -64f, Z = 8f },
+        new() { Id = "forest_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь духов леса", DescriptionRu = "Алтарь у восточной горы, дарующий постоянную стойкость (+1 Выносливость).", X = 0f, Z = 56f },
+        new() { Id = "forest_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник скитальца", DescriptionRu = "Заброшенный схрон у южной тропы.", X = 52f, Z = 66f },
+    };
+
+    /// <summary>Топология троп леса: развилка у логова, кольцо лагерей, цитадель на востоке и три тропы к точкам.</summary>
+    public static readonly TrailLinkDef[] TrailLinks =
+    {
+        new() { A = "spawn", B = "hub", Width = 4.4f },
+        new() { A = "hub", B = "lumberjacks", Width = 3.2f },
+        new() { A = "hub", B = "shield_picket", Width = 3.2f },
+        new() { A = "hub", B = "palisade", Width = 3.6f },
+        new() { A = "palisade", B = "net_ambush", Width = 3.0f },
+        new() { A = "palisade", B = "archer_post", Width = 3.0f },
+        new() { A = "lumberjacks", B = "net_ambush", Width = 2.6f },
+        new() { A = "shield_picket", B = "archer_post", Width = 2.6f },
+        new() { A = "net_ambush", B = "archer_post", Width = 2.8f },
+        new() { A = "palisade", B = "citadel", Width = 3.0f },
+        new() { A = "lumberjacks", B = "forest_trial", Width = 2.4f },
+        new() { A = "palisade", B = "forest_altar", Width = 2.6f },
+        new() { A = "archer_post", B = "forest_cache", Width = 2.4f },
     };
 
     static ForestLayout()

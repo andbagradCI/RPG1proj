@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -51,6 +51,14 @@ public sealed class TunnelRoomDef
     public float Z { get; init; }
     public float Y { get; init; }
     public float Radius { get; init; }
+}
+
+/// <summary>Звено наземной топологии троп: соединяет именованные точки региона.</summary>
+public sealed class TrailLinkDef
+{
+    public string A { get; init; }
+    public string B { get; init; }
+    public float Width { get; init; } = 2.8f;
 }
 
 /// <summary>Коридор подземной сети: соединяет две комнаты (плоский или наклонный пандус).</summary>
@@ -155,6 +163,37 @@ public abstract class RegionLayoutBase
     public virtual float EnemyDepthMultAt(float y) => 1f;
     /// <summary>Направление движения ИИ с учётом сети тоннелей (по умолчанию — прямо к цели).</summary>
     public virtual Vector3 GuideDirection(Vector3 from, Vector3 to, Vector3 directDir) => directDir;
+
+    /// <summary>Явная топология наземных троп региона (для миров, карты и тестов). В тоннелях пусто — там сеть коридоров.</summary>
+    public virtual TrailLinkDef[] TrailLinks => Array.Empty<TrailLinkDef>();
+
+    /// <summary>Мировая точка по имени узла топологии: spawn, hub, citadel, id лагеря или id вторичной точки.</summary>
+    public Vector3 TrailPoint(string key)
+    {
+        if (key == "spawn") return new Vector3(SpawnX, 0f, SpawnZ);
+        if (key == "hub") return new Vector3(HubX, 0f, HubZ);
+        if (key == "citadel" && Citadel != null) return new Vector3(Citadel.X, 0f, Citadel.Z);
+        CampDef camp = GetCamp(key);
+        if (camp != null) return new Vector3(camp.X, 0f, camp.Z);
+        foreach (SecondaryPointDef sp in SecondaryPoints)
+        {
+            if (sp.Id == key) return new Vector3(sp.X, 0f, sp.Z);
+        }
+        return new Vector3(SpawnX, 0f, SpawnZ);
+    }
+
+    public List<(Vector3 a, Vector3 b, float width)> GetTrails()
+    {
+        var list = new List<(Vector3 a, Vector3 b, float width)>();
+        foreach (TrailLinkDef link in TrailLinks)
+        {
+            if (link == null || string.IsNullOrEmpty(link.A) || string.IsNullOrEmpty(link.B)) continue;
+            list.Add((TrailPoint(link.A), TrailPoint(link.B), link.Width));
+        }
+        return list;
+    }
+
+    protected static TrailLinkDef LinkTrail(string a, string b, float width = 2.8f) => new() { A = a, B = b, Width = width };
 
     protected bool NearFort(Vector3 pos, float extra)
     {
@@ -286,6 +325,7 @@ public sealed class ForestRegionLayout : RegionLayoutBase
     public override SecondaryPointDef[] SecondaryPoints => ForestLayout.SecondaryPoints;
     public override float Height(float x, float z) => Terrain.Height(x, z);
     public override StatType AltarStat => StatType.Endurance;
+    public override TrailLinkDef[] TrailLinks => ForestLayout.TrailLinks;
 }
 
 /// <summary>Болото: низина с водой по краям, острова/кочки, деревянные гати; 5 лагерей + цитадель + 3 точки.</summary>
@@ -300,46 +340,62 @@ public sealed class SwampRegionLayout : RegionLayoutBase
     public override float MaxX => 82f;
     public override float MinZ => -72f;
     public override float MaxZ => 73f;
-    public override float SpawnX => 0f;
-    public override float SpawnZ => -66.5f;
+    public override float SpawnX => -64f;
+    public override float SpawnZ => -64f;
     public override float SpawnYaw => MathF.PI;
-    public override float ExitX => 0f;
-    public override float ExitZ => -68.5f;
-    public override float HubX => 0f;
-    public override float HubZ => -38f;
+    public override float ExitX => -64f;
+    public override float ExitZ => -66f;
+    public override float HubX => -56f;
+    public override float HubZ => -50f;
 
     private static readonly CampDef[] _camps =
     {
-        MakeCamp("swamp_stilts", "Деревня на сваях", -40f, -30f, ForestLayout.Camps[0].Spawns),
-        MakeCamp("swamp_dam", "Дамба", 36f, -26f, ForestLayout.Camps[1].Spawns),
-        MakeCamp("swamp_chapel", "Затонувшая часовня", 40f, 34f, ForestLayout.Camps[2].Spawns),
-        MakeCamp("swamp_camp", "Лагерь собирателей", -42f, 36f, ForestLayout.Camps[3].Spawns),
-        MakeCamp("swamp_crossing", "Переправа", 0f, 6f, ForestLayout.Camps[4].Spawns),
+        MakeCamp("swamp_stilts", "Деревня на сваях", -52f, -32f, ForestLayout.Camps[0].Spawns),
+        MakeCamp("swamp_dam", "Дамба", 48f, -42f, ForestLayout.Camps[1].Spawns),
+        MakeCamp("swamp_chapel", "Затонувшая часовня", 52f, 22f, ForestLayout.Camps[2].Spawns),
+        MakeCamp("swamp_camp", "Лагерь собирателей", -30f, 38f, ForestLayout.Camps[3].Spawns),
+        MakeCamp("swamp_crossing", "Переправа", 6f, -6f, ForestLayout.Camps[4].Spawns),
     };
-    private static readonly CampDef _citadel = MakeCamp("swamp_citadel", "Затонувшая цитадель", 64f, -4f, null);
+    private static readonly CampDef _citadel = MakeCamp("swamp_citadel", "Затонувшая цитадель", 0f, -52f, null);
     public override CampDef[] Camps => _camps;
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Wisdom;
     public override float EnemyAggroMult => 0.75f;
     public override RegionHazardDef[] Hazards { get; } =
     {
-        new() { Id = "swamp_bog_1", Kind = RegionHazardKind.PoisonBog, NameRu = "Омут", X = -22f, Z = -52f, Radius = 5.0f },
-        new() { Id = "swamp_bog_2", Kind = RegionHazardKind.PoisonBog, NameRu = "Гиблая лужа", X = 26f, Z = -8f, Radius = 4.5f },
-        new() { Id = "swamp_bog_3", Kind = RegionHazardKind.PoisonBog, NameRu = "Трясина", X = -26f, Z = 20f, Radius = 4.5f },
-        new() { Id = "swamp_bog_4", Kind = RegionHazardKind.PoisonBog, NameRu = "Пиявья заводь", X = 20f, Z = 58f, Radius = 4.5f },
-        new() { Id = "swamp_bog_5", Kind = RegionHazardKind.PoisonBog, NameRu = "Топкий плёс", X = 0f, Z = 30f, Radius = 5.0f },
+        new() { Id = "swamp_bog_1", Kind = RegionHazardKind.PoisonBog, NameRu = "Омут", X = -22f, Z = -60f, Radius = 5.0f },
+        new() { Id = "swamp_bog_2", Kind = RegionHazardKind.PoisonBog, NameRu = "Гиблая лужа", X = 26f, Z = -22f, Radius = 4.5f },
+        new() { Id = "swamp_bog_3", Kind = RegionHazardKind.PoisonBog, NameRu = "Трясина", X = -44f, Z = 2f, Radius = 4.5f },
+        new() { Id = "swamp_bog_4", Kind = RegionHazardKind.PoisonBog, NameRu = "Пиявья заводь", X = 30f, Z = 16f, Radius = 4.5f },
+        new() { Id = "swamp_bog_5", Kind = RegionHazardKind.PoisonBog, NameRu = "Топкий плёс", X = 0f, Z = 26f, Radius = 5.0f },
     };
 
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
-        new() { Id = "swamp_trial", Kind = SecondaryKind.Trial, NameRu = "Капище испытаний", DescriptionRu = "Древнее капище на кочке: пробуждение стражей трясины.", X = -62f, Z = 10f },
-        new() { Id = "swamp_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь трясины", DescriptionRu = "Каменный алтарь, дарующий постоянную стойкость духа (+1 Мудрость).", X = 62f, Z = 58f },
-        new() { Id = "swamp_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник контрабандистов", DescriptionRu = "Заброшенный схрон на краю топи.", X = -4f, Z = 60f },
+        new() { Id = "swamp_trial", Kind = SecondaryKind.Trial, NameRu = "Капище испытаний", DescriptionRu = "Древнее капище на кочке: пробуждение стражей трясины.", X = -72f, Z = -8f },
+        new() { Id = "swamp_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь трясины", DescriptionRu = "Каменный алтарь, дарующий постоянную стойкость духа (+1 Мудрость).", X = 72f, Z = 52f },
+        new() { Id = "swamp_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник контрабандистов", DescriptionRu = "Заброшенный схрон на краю топи.", X = 34f, Z = 48f },
+    };
+
+    public override TrailLinkDef[] TrailLinks { get; } =
+    {
+        LinkTrail("spawn", "hub", 4.4f),
+        LinkTrail("hub", "swamp_stilts", 3.2f),
+        LinkTrail("hub", "swamp_camp", 3.0f),
+        LinkTrail("swamp_camp", "swamp_stilts", 2.8f),
+        LinkTrail("swamp_camp", "swamp_crossing", 3.0f),
+        LinkTrail("swamp_crossing", "swamp_chapel", 3.2f),
+        LinkTrail("swamp_chapel", "swamp_dam", 3.2f),
+        LinkTrail("swamp_dam", "citadel", 3.0f),
+        LinkTrail("citadel", "swamp_stilts", 3.0f),
+        LinkTrail("hub", "swamp_trial", 2.4f),
+        LinkTrail("swamp_chapel", "swamp_altar", 2.4f),
+        LinkTrail("swamp_chapel", "swamp_cache", 2.4f),
     };
 
     static SwampRegionLayout()
     {
-        AssignYaw(_camps, _citadel, 0f, -38f);
+        AssignYaw(_camps, _citadel, -56f, -50f);
     }
 
     public override float Height(float x, float z)
@@ -374,27 +430,27 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
     public override float MaxX => 82f;
     public override float MinZ => -72f;
     public override float MaxZ => 73f;
-    public override float SpawnX => 0f;
-    public override float SpawnZ => -66.5f;
+    public override float SpawnX => 60f;
+    public override float SpawnZ => -64f;
     public override float SpawnYaw => MathF.PI;
-    public override float ExitX => 0f;
-    public override float ExitZ => -68.5f;
-    public override float HubX => 0f;
-    public override float HubZ => -38f;
+    public override float ExitX => 60f;
+    public override float ExitZ => -66f;
+    public override float HubX => 34f;
+    public override float HubZ => -50f;
 
-    // Высоты площадок лагерей (0..4): дозор, ворота, рудник, скит, перевал.
-    public static readonly float[] CampPadY = { 2.0f, 4.1f, 1.2f, 3.2f, 2.7f };
-    public const float CitadelPadY = 4.7f;
+    // Высоты площадок лагерей: дозор, ворота, рудник, скит, перевал.
+    public static readonly float[] CampPadY = { 1.8f, 4.4f, 0.8f, 3.6f, 2.8f };
+    public const float CitadelPadY = 5.4f;
 
     private static readonly CampDef[] _camps =
     {
-        MakeCamp("high_watch", "Верхний дозор", -40f, -30f, ForestLayout.Camps[0].Spawns),
-        MakeCamp("high_gate", "Горные ворота", 38f, -28f, ForestLayout.Camps[1].Spawns),
-        MakeCamp("high_mine", "Рудник", 40f, 34f, ForestLayout.Camps[2].Spawns),
-        MakeCamp("high_monastery", "Скит", -40f, 36f, ForestLayout.Camps[3].Spawns),
-        MakeCamp("high_pass", "Перевал", 0f, 6f, ForestLayout.Camps[4].Spawns),
+        MakeCamp("high_watch", "Верхний дозор", -46f, -38f, ForestLayout.Camps[0].Spawns),
+        MakeCamp("high_gate", "Горные ворота", 54f, 20f, ForestLayout.Camps[1].Spawns),
+        MakeCamp("high_mine", "Рудник", -2f, 44f, ForestLayout.Camps[2].Spawns),
+        MakeCamp("high_monastery", "Скит", -52f, 14f, ForestLayout.Camps[3].Spawns),
+        MakeCamp("high_pass", "Перевал", 46f, -34f, ForestLayout.Camps[4].Spawns),
     };
-    private static readonly CampDef _citadel = MakeCamp("high_citadel", "Горная цитадель", 64f, -4f, null);
+    private static readonly CampDef _citadel = MakeCamp("high_citadel", "Горная цитадель", 2f, 2f, null);
     public override CampDef[] Camps => _camps;
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Strength;
@@ -403,14 +459,30 @@ public sealed class HighlandsRegionLayout : RegionLayoutBase
 
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
-        new() { Id = "high_trial", Kind = SecondaryKind.Trial, NameRu = "Орлиный круг", DescriptionRu = "Каменный круг на утёсе: испытание горных стражей.", X = -62f, Z = 10f },
-        new() { Id = "high_altar", Kind = SecondaryKind.Altar, NameRu = "Горный алтарь", DescriptionRu = "Алтарь на ветру, дарующий постоянную мощь (+1 Сила).", X = 62f, Z = 58f },
-        new() { Id = "high_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник рудокопа", DescriptionRu = "Схрон старателей у старой выработки.", X = -4f, Z = 60f },
+        new() { Id = "high_trial", Kind = SecondaryKind.Trial, NameRu = "Орлиный круг", DescriptionRu = "Каменный круг на утёсе: испытание горных стражей.", X = -72f, Z = -12f },
+        new() { Id = "high_altar", Kind = SecondaryKind.Altar, NameRu = "Горный алтарь", DescriptionRu = "Алтарь на ветру, дарующий постоянную мощь (+1 Сила).", X = 24f, Z = 64f },
+        new() { Id = "high_cache", Kind = SecondaryKind.Cache, NameRu = "Тайник рудокопа", DescriptionRu = "Схрон старателей у старой выработки.", X = -24f, Z = -20f },
+    };
+
+    public override TrailLinkDef[] TrailLinks { get; } =
+    {
+        LinkTrail("spawn", "hub", 4.4f),
+        LinkTrail("hub", "high_pass", 3.2f),
+        LinkTrail("high_pass", "high_gate", 3.2f),
+        LinkTrail("high_pass", "high_watch", 3.0f),
+        LinkTrail("high_gate", "high_mine", 3.2f),
+        LinkTrail("high_mine", "high_monastery", 3.0f),
+        LinkTrail("high_monastery", "high_watch", 3.0f),
+        LinkTrail("high_gate", "citadel", 2.8f),
+        LinkTrail("high_mine", "citadel", 2.8f),
+        LinkTrail("high_watch", "high_trial", 2.4f),
+        LinkTrail("high_mine", "high_altar", 2.4f),
+        LinkTrail("high_watch", "high_cache", 2.4f),
     };
 
     static HighlandsRegionLayout()
     {
-        AssignYaw(_camps, _citadel, 0f, -38f);
+        AssignYaw(_camps, _citadel, 34f, -50f);
     }
 
     public override float Height(float x, float z)
@@ -457,11 +529,11 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     public override float MaxX => 82f;
     public override float MinZ => -72f;
     public override float MaxZ => 73f;
-    public override float SpawnX => 0f;
-    public override float SpawnZ => -66.5f;
+    public override float SpawnX => -56f;
+    public override float SpawnZ => -64f;
     public override float SpawnYaw => MathF.PI;
-    public override float ExitX => 0f;
-    public override float ExitZ => -68.5f;
+    public override float ExitX => -56f;
+    public override float ExitZ => -66f;
     public override float HubX => 0f;
     public override float HubZ => -38f;
     public const float CeilingY = 11.5f;
@@ -472,29 +544,29 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
 
     private static readonly CampDef[] _camps =
     {
-        MakeCamp("under_adit", "Старая штольня", -40f, -30f, ForestLayout.Camps[0].Spawns),
-        MakeCamp("under_barracks", "Казармы", 38f, -28f, ForestLayout.Camps[1].Spawns),
-        MakeCamp("under_forge", "Кузня", 40f, 34f, ForestLayout.Camps[2].Spawns),
-        MakeCamp("under_crypt", "Крипта", -40f, 36f, ForestLayout.Camps[3].Spawns),
-        MakeCamp("under_bridge", "Подземный мост", 0f, 6f, ForestLayout.Camps[4].Spawns),
+        MakeCamp("under_adit", "Старая штольня", -46f, -24f, ForestLayout.Camps[0].Spawns),
+        MakeCamp("under_barracks", "Казармы", 40f, -34f, ForestLayout.Camps[1].Spawns),
+        MakeCamp("under_forge", "Кузня", 46f, 38f, ForestLayout.Camps[2].Spawns),
+        MakeCamp("under_crypt", "Крипта", -44f, 40f, ForestLayout.Camps[3].Spawns),
+        MakeCamp("under_bridge", "Подземный мост", 6f, 14f, ForestLayout.Camps[4].Spawns),
     };
-    private static readonly CampDef _citadel = MakeCamp("under_citadel", "Древний зал", 64f, -4f, null);
+    private static readonly CampDef _citadel = MakeCamp("under_citadel", "Древний зал", 58f, -2f, null);
     public override CampDef[] Camps => _camps;
     public override CampDef Citadel => _citadel;
     public override StatType AltarStat => StatType.Intellect;
 
     public override RegionHazardDef[] Hazards { get; } =
     {
-        new() { Id = "under_rockfall_1", Kind = RegionHazardKind.Rockfall, NameRu = "Зыбкий свод", X = -3f, Z = -31f, Radius = 4.2f },
-        new() { Id = "under_rockfall_2", Kind = RegionHazardKind.Rockfall, NameRu = "Опасный забой", X = 31f, Z = 17f, Radius = 4.2f },
-        new() { Id = "under_rockfall_3", Kind = RegionHazardKind.Rockfall, NameRu = "Трещина", X = -33f, Z = 28f, Radius = 4.2f },
+        new() { Id = "under_rockfall_1", Kind = RegionHazardKind.Rockfall, NameRu = "Зыбкий свод", X = -20f, Z = -24f, Radius = 4.2f },
+        new() { Id = "under_rockfall_2", Kind = RegionHazardKind.Rockfall, NameRu = "Опасный забой", X = 26f, Z = 26f, Radius = 4.2f },
+        new() { Id = "under_rockfall_3", Kind = RegionHazardKind.Rockfall, NameRu = "Трещина", X = -44f, Z = 9f, Radius = 4.2f },
     };
 
     public override SecondaryPointDef[] SecondaryPoints { get; } =
     {
-        new() { Id = "under_trial", Kind = SecondaryKind.Trial, NameRu = "Яма глубин", DescriptionRu = "Обвал-арена в дальней выработке: испытание глубинных стражей.", X = -62f, Z = 10f },
-        new() { Id = "under_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь бездны", DescriptionRu = "Тёмный алтарь, дарующий постоянное знание (+1 Интеллект).", X = 62f, Z = 58f },
-        new() { Id = "under_cache", Kind = SecondaryKind.Cache, NameRu = "Забытый склад", DescriptionRu = "Захламлённый рудничный склад у старого штрека.", X = -4f, Z = 60f },
+        new() { Id = "under_trial", Kind = SecondaryKind.Trial, NameRu = "Яма глубин", DescriptionRu = "Обвал-арена в дальней выработке: испытание глубинных стражей.", X = -64f, Z = -2f },
+        new() { Id = "under_altar", Kind = SecondaryKind.Altar, NameRu = "Алтарь бездны", DescriptionRu = "Тёмный алтарь, дарующий постоянное знание (+1 Интеллект).", X = 68f, Z = 64f },
+        new() { Id = "under_cache", Kind = SecondaryKind.Cache, NameRu = "Забытый склад", DescriptionRu = "Захламлённый рудничный склад у старого штрека.", X = 12f, Z = -56f },
     };
 
     private static readonly List<TunnelRoomDef> _rooms = new();
@@ -508,58 +580,55 @@ public sealed class UndergroundRegionLayout : RegionLayoutBase
     static UndergroundRegionLayout()
     {
         AssignYaw(_camps, _citadel, 0f, -38f);
-        // Комнаты-камеры: лагеря, узлы, цитадель, вторичные точки, тупики-урочища.
-        AddRoom("spawn", 0f, -66f, Level0Y, 6f);
-        AddRoom("hub0", 0f, -44f, Level0Y, 8f);
-        AddRoom("stilts", -40f, -30f, Level0Y, 19.5f);
-        AddRoom("barracks", 38f, -28f, Level0Y, 19.5f);
-        AddRoom("hub1", -6f, -18f, Level1Y, 8f);
-        AddRoom("crossing", 0f, 6f, Level1Y, 19.5f);
-        AddRoom("e1", 22f, 0f, Level1Y, 7f);
-        AddRoom("citadel", 64f, -4f, Level1Y, 19.5f);
-        AddRoom("forge", 40f, 34f, Level1Y, 19.5f);
-        AddRoom("cache", -4f, 60f, Level1Y, 8f);
-        AddRoom("rampw", -28f, -8f, -4.8f, 1.5f);
-        AddRoom("hub2", -26f, 20f, Level2Y, 8f);
-        AddRoom("crypt", -40f, 36f, Level2Y, 19.5f);
-        AddRoom("trial", -62f, 10f, Level2Y, 8f);
-        AddRoom("altar", 62f, 58f, Level2Y, 8f);
-        AddRoom("remote0", -68f, -62f, Level0Y, 4.5f);
-        AddRoom("remote1", 68f, -60f, Level0Y, 4.5f);
-        AddRoom("remote2", -74f, 2f, Level2Y, 4.5f);
-        AddRoom("remote3", -76f, 18f, Level2Y, 4.5f);
-        AddRoom("remote4", -70f, 62f, Level2Y, 4.5f);
-        AddRoom("remote5", 74f, 62f, Level2Y, 4.5f);
-        AddRoom("remote6", -6f, 64f, Level1Y, 4.5f);
-        AddRoom("remote7", 72f, 12f, Level1Y, 4.5f);
+        // Новая топология сети: верхний горизонт — северо-западный вход, штольня и казармы;
+        // средний — переправа, кузня и цитадель; нижний — крипта, испытание и алтарь.
+        AddRoom("spawn", -56f, -62f, Level0Y, 6f);
+        AddRoom("hub0", -30f, -42f, Level0Y, 8f);
+        AddRoom("adit", -46f, -24f, Level0Y, 19.5f);
+        AddRoom("barracks", 40f, -34f, Level0Y, 19.5f);
+        AddRoom("cache", 12f, -56f, Level0Y, 8f);
+        AddRoom("hub1", -10f, -6f, Level1Y, 8f);
+        AddRoom("bridge", 6f, 14f, Level1Y, 19.5f);
+        AddRoom("citadel", 58f, -2f, Level1Y, 19.5f);
+        AddRoom("forge", 46f, 38f, Level1Y, 19.5f);
+        AddRoom("hub2", -24f, 20f, Level2Y, 8f);
+        AddRoom("crypt", -44f, 40f, Level2Y, 19.5f);
+        AddRoom("trial", -64f, -2f, Level2Y, 8f);
+        AddRoom("altar", 68f, 64f, Level2Y, 8f);
+        AddRoom("remote0", -74f, -64f, Level0Y, 4.5f);
+        AddRoom("remote1", 74f, -58f, Level0Y, 4.5f);
+        AddRoom("remote2", -76f, 14f, Level2Y, 4.5f);
+        AddRoom("remote3", -78f, 36f, Level2Y, 4.5f);
+        AddRoom("remote4", -70f, 68f, Level2Y, 4.5f);
+        AddRoom("remote5", 76f, 68f, Level2Y, 4.5f);
+        AddRoom("remote6", 12f, 64f, Level2Y, 4.5f);
+        AddRoom("remote7", 74f, 12f, Level1Y, 4.5f);
 
         _adj = new List<int>[_rooms.Count];
         for (int i = 0; i < _rooms.Count; i++) _adj[i] = new List<int>();
 
         // Коридоры: плоские (между комнатами одного горизонта) и наклонные пандусы между горизонтами.
         Link("spawn", "hub0", 8f);
-        Link("hub0", "stilts", 8f);
-        Link("hub0", "barracks", 8f);
+        Link("hub0", "adit", 8f);
+        Link("hub0", "cache", 7.5f);
+        Link("cache", "barracks", 7.5f);
         Link("hub0", "hub1", 7f);
-        Link("hub1", "crossing", 8f);
-        Link("hub1", "e1", 7f);
-        Link("e1", "citadel", 7.5f);
-        Link("e1", "forge", 8f);
-        Link("crossing", "cache", 7.5f);
-        Link("forge", "cache", 7f);
-        Link("hub1", "rampw", 6.5f);
-        Link("rampw", "hub2", 6.5f);
+        Link("hub1", "bridge", 8f);
+        Link("hub1", "citadel", 7.5f);
+        Link("citadel", "forge", 8f);
+        Link("bridge", "forge", 8f);
+        Link("hub1", "hub2", 7f);
         Link("hub2", "crypt", 8f);
         Link("hub2", "trial", 7.5f);
         Link("trial", "crypt", 7f);
         Link("forge", "altar", 7f);
-        Link("stilts", "remote0", 8f);
+        Link("adit", "remote0", 8f);
         Link("barracks", "remote1", 7.5f);
         Link("trial", "remote2", 7f);
-        Link("trial", "remote3", 7f);
+        Link("crypt", "remote3", 7f);
         Link("crypt", "remote4", 7f);
         Link("altar", "remote5", 7f);
-        Link("cache", "remote6", 7f);
+        Link("crypt", "remote6", 7f);
         Link("citadel", "remote7", 7f);
     }
 

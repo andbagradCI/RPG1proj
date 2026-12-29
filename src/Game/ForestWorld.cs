@@ -261,32 +261,10 @@ public partial class ForestWorld : Node3D
     private void BuildPaths()
     {
         _paths.Clear();
-        Vector3 mouth = V(ForestLayout.SpawnX, 0, ForestLayout.SpawnZ - 2.0f);
-        Vector3 hub = V(ForestLayout.HubX, 0, ForestLayout.HubZ);
-        Vector3 c1 = V(ForestLayout.Camps[0].X, 0, ForestLayout.Camps[0].Z);
-        Vector3 c2 = V(ForestLayout.Camps[1].X, 0, ForestLayout.Camps[1].Z);
-        Vector3 c3 = V(ForestLayout.Camps[2].X, 0, ForestLayout.Camps[2].Z);
-        Vector3 c4 = V(ForestLayout.Camps[3].X, 0, ForestLayout.Camps[3].Z);
-        Vector3 c5 = V(ForestLayout.Camps[4].X, 0, ForestLayout.Camps[4].Z);
-
-        _paths.Add((mouth, hub, 4.4f));
-        _paths.Add((hub, c5, 4.0f));
-        _paths.Add((hub, c1, 3.0f));
-        _paths.Add((hub, c2, 3.0f));
-        _paths.Add((c5, c4, 2.8f));
-        _paths.Add((c5, c3, 2.8f));
-        _paths.Add((c2, c3, 2.6f));
-        _paths.Add((c1, c4, 2.6f));
-        // Тропы к цитадели и вторичным точкам региона.
-        if (ForestLayout.Citadel != null)
+        foreach (var (a, b, width) in ForestRegionLayout.Instance.GetTrails())
         {
-            _paths.Add((hub, V(ForestLayout.Citadel.X, 0, ForestLayout.Citadel.Z), 3.0f));
+            _paths.Add((new Vector3(a.X, 0f, a.Z), new Vector3(b.X, 0f, b.Z), width));
         }
-        foreach (SecondaryPointDef sp in ForestLayout.SecondaryPoints)
-        {
-            _paths.Add((hub, V(sp.X, 0, sp.Z), 2.4f));
-        }
-
         BuildTrailRibbons();
     }
 

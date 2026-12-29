@@ -102,39 +102,10 @@ public partial class MapScreen : Control
             }
             return;
         }
-        Vector3 mouth = new(layout.SpawnX, 0f, layout.SpawnZ - 2f);
-        Vector3 hub = new(layout.HubX, 0f, layout.HubZ);
-        CampDef[] camps = layout.Camps;
-        if (layout.RegionId == "forest" && camps.Length >= 5)
+        foreach (var (a, b, _) in layout.GetTrails())
         {
-            Vector3 c1 = new(camps[0].X, 0f, camps[0].Z);
-            Vector3 c2 = new(camps[1].X, 0f, camps[1].Z);
-            Vector3 c3 = new(camps[2].X, 0f, camps[2].Z);
-            Vector3 c4 = new(camps[3].X, 0f, camps[3].Z);
-            Vector3 c5 = new(camps[4].X, 0f, camps[4].Z);
-            _trails.Add((mouth, hub));
-            _trails.Add((hub, c5));
-            _trails.Add((hub, c1));
-            _trails.Add((hub, c2));
-            _trails.Add((c5, c4));
-            _trails.Add((c5, c3));
-            _trails.Add((c2, c3));
-            _trails.Add((c1, c4));
+            _trails.Add((new Vector3(a.X, 0f, a.Z), new Vector3(b.X, 0f, b.Z)));
         }
-        else
-        {
-            _trails.Add((mouth, hub));
-            foreach (CampDef c in camps) _trails.Add((hub, new Vector3(c.X, 0f, c.Z)));
-            if (camps.Length >= 5)
-            {
-                _trails.Add((new Vector3(camps[4].X, 0f, camps[4].Z), new Vector3(camps[3].X, 0f, camps[3].Z)));
-                _trails.Add((new Vector3(camps[4].X, 0f, camps[4].Z), new Vector3(camps[2].X, 0f, camps[2].Z)));
-                _trails.Add((new Vector3(camps[1].X, 0f, camps[1].Z), new Vector3(camps[2].X, 0f, camps[2].Z)));
-                _trails.Add((new Vector3(camps[0].X, 0f, camps[0].Z), new Vector3(camps[3].X, 0f, camps[3].Z)));
-            }
-        }
-        if (layout.Citadel != null) _trails.Add((hub, new Vector3(layout.Citadel.X, 0f, layout.Citadel.Z)));
-        foreach (SecondaryPointDef sp in layout.SecondaryPoints) _trails.Add((hub, new Vector3(sp.X, 0f, sp.Z)));
     }
 
     private Vector2 ToMap(float x, float z)

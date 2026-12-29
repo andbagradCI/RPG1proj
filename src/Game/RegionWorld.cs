@@ -378,28 +378,9 @@ public partial class RegionWorld : Node3D
             BuildTrailRibbons();
             return;
         }
-        Vector3 mouth = V(_layout.SpawnX, 0, _layout.SpawnZ - 2.0f);
-        Vector3 hub = V(_layout.HubX, 0, _layout.HubZ);
-        CampDef[] camps = _layout.Camps;
-        _paths.Add((mouth, hub, 4.4f));
-        for (int i = 0; i < camps.Length; i++)
+        foreach (var (a, b, width) in _layout.GetTrails())
         {
-            _paths.Add((hub, V(camps[i].X, 0, camps[i].Z), 3.0f));
-        }
-        if (camps.Length >= 5)
-        {
-            _paths.Add((V(camps[4].X, 0, camps[4].Z), V(camps[3].X, 0, camps[3].Z), 2.8f));
-            _paths.Add((V(camps[4].X, 0, camps[4].Z), V(camps[2].X, 0, camps[2].Z), 2.8f));
-            _paths.Add((V(camps[1].X, 0, camps[1].Z), V(camps[2].X, 0, camps[2].Z), 2.6f));
-            _paths.Add((V(camps[0].X, 0, camps[0].Z), V(camps[3].X, 0, camps[3].Z), 2.6f));
-        }
-        if (_layout.Citadel != null)
-        {
-            _paths.Add((hub, V(_layout.Citadel.X, 0, _layout.Citadel.Z), 3.0f));
-        }
-        foreach (SecondaryPointDef sp in _layout.SecondaryPoints)
-        {
-            _paths.Add((hub, V(sp.X, 0, sp.Z), 2.4f));
+            _paths.Add((V(a.X, 0f, a.Z), V(b.X, 0f, b.Z), width));
         }
         BuildTrailRibbons();
     }

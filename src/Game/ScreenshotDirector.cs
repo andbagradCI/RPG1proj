@@ -409,8 +409,8 @@ public partial class ScreenshotDirector : Node
             await Frames(6);
             _game.OpenMap();
             await Frames(4);
-            // Метка держателя «Лагеря дровосеков»: мир (-44,-34) → карта (499, 221) + смещение метки (6,-17).
-            Input.WarpMouse(new Vector2(505f, 204f));
+            // Метка держателя «Лагеря дровосеков»: мир (-48,-26) → карта (486, 243) + смещение метки (6,-17).
+            Input.WarpMouse(new Vector2(492f, 226f));
             await Frames(4);
             await Shot("09_map.png");
             _game.CloseMap();
