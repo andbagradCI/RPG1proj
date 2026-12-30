@@ -963,13 +963,11 @@ public partial class RegionWorld : Node3D
             if (!IsFreeSpot(x, z, 1.6f, placed)) continue;
             if (added % 2 == 0)
             {
-                var bush = Palette.Sphere(0.5f + rng.Randf() * 0.45f, added % 4 == 0 ? Palette.Hex("#3f5236") : Palette.Hex("#4c5b3a"), V(x, h + 0.2f, z), false, this);
-                bush.Scale = new Vector3(1.35f, 0.62f, 1.15f);
+                EnvModels.AddBush(this, V(x, h, z), 0.8f + rng.Randf() * 0.35f, rng, 2);
             }
             else
             {
-                var tussock = Palette.Cylinder(0.32f + rng.Randf() * 0.25f, 0.5f + rng.Randf() * 0.3f, 0.28f, Palette.Hex("#4a5638"), V(x, h + 0.1f, z), 7, false, this);
-                tussock.Rotation = V(0, rng.Randf() * 3f, 0);
+                EnvModels.AddTussock(this, V(x, h, z), 0.8f + rng.Randf() * 0.45f, rng);
             }
             placed.Add(new Vector2(x, z));
             added++;
@@ -985,9 +983,8 @@ public partial class RegionWorld : Node3D
             if (!IsFreeSpot(x, z, 1.5f, placed)) continue;
             float h = _layout.Height(x, z);
             float s = 0.4f + rng.Randf() * 0.65f;
-            var rock = Palette.Sphere(s, added % 3 == 0 ? Palette.Hex("#5a615a") : Palette.Hex("#4c544e"), V(x, h + s * 0.22f, z), false, this);
-            rock.Scale = new Vector3(1.25f, 0.62f, 1.05f);
-            rock.Rotation = V(0, rng.Randf() * 3f, 0.12f);
+            Color rockCol = added % 3 == 0 ? Palette.Hex("#5a615a") : Palette.Hex("#4c544e");
+            EnvModels.AddBoulder(this, V(x, h + s * 0.16f, z), new Vector3(s * 1.2f, s * 0.62f, s * 1.0f), rng.Randf() * Mathf.Tau, rockCol, rng);
             placed.Add(new Vector2(x, z));
             added++;
         }
@@ -1061,8 +1058,7 @@ public partial class RegionWorld : Node3D
             float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
             if (!IsFreeSpot(x, z, 1.7f, placed)) continue;
             float h = _layout.Height(x, z);
-            var bush = Palette.Sphere(0.45f + rng.Randf() * 0.35f, added % 2 == 0 ? Palette.Hex("#4e6244") : Palette.Hex("#5a6d4a"), V(x, h + 0.22f, z), false, this);
-            bush.Scale = new Vector3(1.25f, 0.65f, 1.2f);
+            EnvModels.AddBush(this, V(x, h, z), 0.72f + rng.Randf() * 0.35f, rng, 1);
             placed.Add(new Vector2(x, z));
             added++;
         }
@@ -1078,14 +1074,12 @@ public partial class RegionWorld : Node3D
             float h = _layout.Height(x, z);
             float s = 0.55f + rng.Randf() * 0.95f;
             Color col = added % 3 == 0 ? Palette.Hex("#7b828c") : (added % 3 == 1 ? Palette.Hex("#6c737d") : Palette.Hex("#868c94"));
-            var rock = Palette.Sphere(s, col, V(x, h + s * 0.28f, z), false, this);
-            rock.Scale = new Vector3(1.2f, 0.78f, 1.0f);
-            rock.Rotation = V(rng.RandfRange(-0.2f, 0.2f), rng.Randf() * 3f, rng.RandfRange(-0.2f, 0.2f));
+            EnvModels.AddBoulder(this, V(x, h + s * 0.2f, z), new Vector3(s * 1.2f, s * 0.78f, s), rng.Randf() * Mathf.Tau, col, rng);
             placed.Add(new Vector2(x, z));
             added++;
         }
 
-        // Скальные выступы.
+        // Скальные выступы: высокий гранёный шпиль и приземистый спутник.
         added = 0; attempts = 0;
         while (added < 14 && attempts < 800)
         {
@@ -1096,13 +1090,14 @@ public partial class RegionWorld : Node3D
             float h = _layout.Height(x, z);
             float height = 1.8f + rng.Randf() * 2.4f;
             float rad = 0.7f + rng.Randf() * 0.7f;
-            var node = new Node3D { Position = V(x, h - 0.15f, z), Rotation = V(0, rng.Randf() * 3f, 0) };
-            AddChild(node);
-            Palette.Cylinder(rad * 0.55f, rad, height, added % 2 == 0 ? Palette.Hex("#6e757f") : Palette.Hex("#7a818b"), V(0, height * 0.5f, 0), 6, false, node);
-            Palette.Cylinder(rad * 0.75f, rad * 0.95f, 0.45f, Palette.Hex("#8d939b"), V(0, height * 0.3f, 0), 6, false, node).Rotation = V(0.1f, 0.3f, 0.08f);
+            Color rockCol = added % 2 == 0 ? Palette.Hex("#6e757f") : Palette.Hex("#7a818b");
+            EnvModels.AddBoulder(this, V(x, h + height * 0.32f, z), new Vector3(rad * 0.95f, height * 0.72f, rad * 0.82f), rng.Randf() * Mathf.Tau, rockCol, rng);
+            float a2 = rng.Randf() * Mathf.Tau;
+            EnvModels.AddBoulder(this, V(x + Mathf.Cos(a2) * rad * 0.9f, h + rad * 0.22f, z + Mathf.Sin(a2) * rad * 0.9f),
+                new Vector3(rad * 0.66f, rad * 0.48f, rad * 0.6f), rng.Randf() * Mathf.Tau, Palette.Hex("#858c95"), rng);
             if (height > 2.8f)
             {
-                Palette.Cylinder(0f, rad * 0.7f, 0.5f, Palette.Hex("#e8eef4"), V(0, height + 0.1f, 0), 6, false, node);
+                EnvModels.AddBoulder(this, V(x, h + height * 0.74f, z), new Vector3(rad * 0.5f, height * 0.16f, rad * 0.45f), rng.Randf() * Mathf.Tau, Palette.Hex("#e8eef4"), rng);
             }
             placed.Add(new Vector2(x, z));
             added++;
@@ -1240,9 +1235,8 @@ public partial class RegionWorld : Node3D
             float z = rng.RandfRange(_layout.MinZ + 2f, _layout.MaxZ - 2f);
             if (!IsRockSpot(x, z, 2.2f, placed)) continue;
             float s = 0.45f + rng.Randf() * 0.7f;
-            var rock = Palette.Sphere(s, rockCols[added % rockCols.Length], V(x, UndergroundRegionLayout.RockY + s * 0.25f, z), false, this);
-            rock.Scale = new Vector3(1.2f, 0.68f, 1.05f);
-            rock.Rotation = V(0, rng.Randf() * 3f, 0.1f);
+            EnvModels.AddBoulder(this, V(x, UndergroundRegionLayout.RockY + s * 0.18f, z), new Vector3(s * 1.2f, s * 0.68f, s * 1.05f),
+                rng.Randf() * Mathf.Tau, rockCols[added % rockCols.Length], rng);
             placed.Add(new Vector2(x, z));
             added++;
         }

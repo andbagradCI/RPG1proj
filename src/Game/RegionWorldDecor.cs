@@ -292,64 +292,17 @@ public static class RegionDecor
 {
     public static void AddPine(Node3D parent, Vector3 pos, float scale, RandomNumberGenerator rng, Color[] greens, Color trunk)
     {
-        var tree = new Node3D { Position = pos, Rotation = new Vector3(0, rng.Randf() * 6.28f, 0) };
-        parent.AddChild(tree);
-        Palette.Cylinder(0.17f * scale, 0.28f * scale, 2.4f * scale, trunk, new Vector3(0, 1.2f * scale, 0), 6, false, tree);
-        float[] ys = { 2.55f, 3.75f, 4.85f, 5.75f };
-        float[] radii = { 1.55f, 1.18f, 0.82f, 0.5f };
-        float[] hs = { 2.2f, 2.0f, 1.7f, 1.4f };
-        for (int i = 0; i < 4; i++)
-        {
-            Palette.Cylinder(0f, radii[i] * scale, hs[i] * scale, greens[i % greens.Length], new Vector3(0, ys[i] * scale, 0), 7, false, tree);
-        }
+        EnvModels.AddHighlandsPine(parent, pos, scale, rng);
     }
 
     public static void AddWillow(Node3D parent, Vector3 pos, float scale, RandomNumberGenerator rng)
     {
-        var tree = new Node3D { Position = pos, Rotation = new Vector3(0, rng.Randf() * 6.28f, 0) };
-        parent.AddChild(tree);
-        Color bark = Palette.Hex("#3a3226");
-        var trunk = Palette.Cylinder(0.16f * scale, 0.3f * scale, 2.7f * scale, bark, new Vector3(0, 1.35f * scale, 0), 6, false, tree);
-        trunk.Rotation = new Vector3(rng.RandfRange(-0.12f, 0.12f), 0f, rng.RandfRange(-0.12f, 0.12f));
-        for (int i = 0; i < 3; i++)
-        {
-            float a = i * 2.1f + rng.Randf() * 0.3f;
-            var branch = Palette.Cylinder(0.07f * scale, 0.11f * scale, 1.9f * scale, Palette.Hex("#40382a"),
-                new Vector3(Mathf.Cos(a) * 0.55f * scale, 2.55f * scale, Mathf.Sin(a) * 0.55f * scale), 5, false, tree);
-            branch.Rotation = new Vector3(Mathf.Sin(a) * 0.6f, 0f, -Mathf.Cos(a) * 0.6f);
-        }
-        Color[] greens = { Palette.Hex("#35492f"), Palette.Hex("#3e5334"), Palette.Hex("#2f422c") };
-        float[] ox = { 0f, 0.85f, -0.8f };
-        float[] oz = { 0.2f, -0.6f, 0.5f };
-        for (int i = 0; i < 3; i++)
-        {
-            float r = (1.35f - i * 0.15f) * scale;
-            var crown = Palette.Sphere(r, greens[i], new Vector3(ox[i] * scale, (2.9f + i * 0.28f) * scale, oz[i] * scale), false, tree);
-            crown.Scale = new Vector3(1.25f, 0.52f, 1.1f);
-        }
-        // Свисающие плети.
-        for (int i = 0; i < 4; i++)
-        {
-            float a = i * 1.6f + rng.Randf() * 0.4f;
-            Palette.Cylinder(0.025f * scale, 0.035f * scale, 1.5f * scale, Palette.Hex("#3e5535"),
-                new Vector3(Mathf.Cos(a) * 1.15f * scale, 2.05f * scale, Mathf.Sin(a) * 1.15f * scale), 4, false, tree);
-        }
+        EnvModels.AddWillow(parent, pos, scale, rng);
     }
 
     public static void AddDeadTree(Node3D parent, Vector3 pos, float scale, RandomNumberGenerator rng)
     {
-        var tree = new Node3D { Position = pos, Rotation = new Vector3(0, rng.Randf() * 6.28f, 0) };
-        parent.AddChild(tree);
-        Color bark = Palette.Hex("#3b352b");
-        var trunk = Palette.Cylinder(0.1f * scale, 0.24f * scale, 2.4f * scale, bark, new Vector3(0, 1.2f * scale, 0), 6, false, tree);
-        trunk.Rotation = new Vector3(rng.RandfRange(-0.18f, 0.18f), 0f, rng.RandfRange(-0.18f, 0.18f));
-        for (int i = 0; i < 2; i++)
-        {
-            float a = i * 2.4f + rng.Randf() * 0.5f;
-            var br = Palette.Cylinder(0.04f * scale, 0.08f * scale, 1.3f * scale, bark,
-                new Vector3(Mathf.Cos(a) * 0.35f * scale, (2.2f + i * 0.25f) * scale, Mathf.Sin(a) * 0.35f * scale), 5, false, tree);
-            br.Rotation = new Vector3(Mathf.Sin(a) * 0.9f, 0f, -Mathf.Cos(a) * 0.9f);
-        }
+        EnvModels.AddDeadTree(parent, pos, scale, rng);
     }
 
     public static void AddReedCluster(Node3D parent, Vector3 pos, float scale, RandomNumberGenerator rng)
@@ -439,11 +392,6 @@ public static class RegionDecor
 
     public static void AddMountain(Node3D parent, float x, float z, float baseRadius, float height, RandomNumberGenerator rng, Color[] rocks, Color snow, int colorIndex)
     {
-        float rot = rng.Randf() * Mathf.Pi;
-        var body = Palette.Cylinder(0f, baseRadius, height, rocks[colorIndex % rocks.Length], new Vector3(x, height * 0.5f - 0.3f, z), 6, false, parent);
-        body.Rotation = new Vector3(0, rot, 0);
-        float capH = height * 0.34f;
-        var cap = Palette.Cylinder(0f, baseRadius * 0.34f, capH, snow, new Vector3(x, height * 0.66f + capH * 0.5f, z), 6, false, parent);
-        cap.Rotation = new Vector3(0, rot, 0);
+        EnvModels.AddMountain(parent, x, z, baseRadius, height, rng, rocks, snow, colorIndex);
     }
 }

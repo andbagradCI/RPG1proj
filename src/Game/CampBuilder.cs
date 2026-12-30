@@ -430,7 +430,7 @@ public static class CampBuilder
         BuildRamps(root, body, s);
         BuildSideWalkways(root, body, s);
         BuildCourtyard(root, body, s, isCitadel);
-        BuildPalisade(root, body, s, isCitadel);
+        CampProps.BuildPalisade(root, body, s, isCitadel);
 
         if (s.Kind == CampStyleKind.Swamp)
         {
@@ -495,20 +495,6 @@ public static class CampBuilder
         });
     }
 
-    private static MeshInstance3D AddPrism(Node parent, Vector3 size, Color color, Vector3 pos, float rotY = 0f)
-    {
-        var mi = new MeshInstance3D
-        {
-            Mesh = new PrismMesh { Size = size, LeftToRight = 0.5f },
-            MaterialOverride = Palette.Mat(color),
-            Position = pos,
-            Rotation = V(0, rotY, 0),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        parent.AddChild(mi);
-        return mi;
-    }
-
     /// <summary>Приподнятый деревянный помост (16×9 м, верх на высоте 2.6 м) с командным шатром.</summary>
     private static void BuildDeck(Node3D root, StaticBody3D body, CampStyle s, bool isCitadel)
     {
@@ -531,12 +517,9 @@ public static class CampBuilder
         Palette.Box(V(16.2f, 0.4f, 0.28f), s.WoodDark, V(0, 2.42f, -1.44f), false, root);
         AddBoxShape(body, V(0, 2.45f, -6.0f), V(16f, 0.3f, 9f));
 
-        // Командный шатёр на помосте (с коллизией).
-        AddPrism(root, V(RegionLayoutBase.TentHalfWidth * 2f, 3.4f, 4.4f), s.TentMain, V(0, RegionLayoutBase.DeckTopY + 1.7f, -8.0f));
-        Palette.Box(V(1.4f, 2.2f, 0.09f), s.TentDoor, V(0, RegionLayoutBase.DeckTopY + 1.1f, -5.76f), false, root);
-        Palette.Box(V(2.4f, 0.35f, 0.09f), s.TentTrim, V(0, RegionLayoutBase.DeckTopY + 2.55f, -5.76f), false, root);
-        Palette.Cylinder(0.04f, 0.05f, 1.5f, s.TentPole, V(0, RegionLayoutBase.DeckTopY + 3.4f + 0.75f, -8.0f), 5, false, root);
-        Palette.Box(V(0.9f, 0.5f, 0.05f), s.TentPennant, V(0.45f, RegionLayoutBase.DeckTopY + 3.4f + 1.15f, -8.0f), false, root);
+        // Командный шатёр на помосте (с коллизией): богатое убранство, стражи-фонари и знамёна.
+        CampProps.BuildRidgeTent(root, s, V(0f, RegionLayoutBase.DeckTopY, -8.0f),
+            V(RegionLayoutBase.TentHalfWidth * 2f, 3.4f, 4.4f), s.TentMain, 0f, ornate: true, pennant: true, seed: 11);
         AddBoxShape(body, V(0, RegionLayoutBase.DeckTopY + 1.45f, -8.0f), V(RegionLayoutBase.TentHalfWidth * 2f - 0.2f, 2.9f, 4.2f));
 
         // Перила помоста (с коллизиями): проёмы под пандусы и мостки.
@@ -550,13 +533,13 @@ public static class CampBuilder
         RailZ(root, body, s, -1.58f, -4.05f, 4.05f, top);
         RailZ(root, body, s, -1.58f, 6.95f, 7.9f, top);
 
-        // Знамя на помосте.
-        BuildBanner(root, s, V(-7.4f, top, -9.6f));
-        BuildBanner(root, s, V(7.4f, top, -9.6f));
+        // Знамёна на помосте.
+        CampProps.BuildBanner(root, s, V(-7.4f, top, -9.6f), 0.88f, tattered: true, seed: 15);
+        CampProps.BuildBanner(root, s, V(7.4f, top, -9.6f), 0.88f, tattered: false, seed: 16);
         if (isCitadel)
         {
-            BuildBanner(root, s, V(-7.4f, top, -2.2f));
-            BuildBanner(root, s, V(7.4f, top, -2.2f));
+            CampProps.BuildBanner(root, s, V(-7.4f, top, -2.2f), 0.88f, tattered: true, seed: 17);
+            CampProps.BuildBanner(root, s, V(7.4f, top, -2.2f), 0.88f, tattered: false, seed: 18);
         }
     }
 
@@ -648,49 +631,32 @@ public static class CampBuilder
 
     private static void BuildCourtyard(Node3D root, StaticBody3D body, CampStyle s, bool isCitadel)
     {
-        // Кострище в центре двора.
-        Vector3 fire = V(0, 0, 3.8f);
-        for (int i = 0; i < 9; i++)
-        {
-            float a = i * Mathf.Pi * 2f / 9f;
-            Palette.Sphere(0.17f, s.FireStone, fire + V(Mathf.Cos(a) * 0.85f, 0.1f, Mathf.Sin(a) * 0.85f), false, root);
-        }
-        foreach (float rot in new[] { 0.3f, 1.4f, 2.5f })
-        {
-            Palette.Cylinder(0.09f, 0.1f, 1.3f, s.FireLog, fire + V(0, 0.16f, 0), 6, false, root).Rotation = V(Mathf.Pi / 2f, rot, 0);
-        }
-        Palette.Cylinder(0f, 0.44f, 1.0f, s.FireOuter, fire + V(0, 0.64f, 0), 8, true, root);
-        Palette.Cylinder(0f, 0.25f, 0.72f, s.FireInner, fire + V(0.03f, 0.54f, 0.02f), 8, true, root);
-        var light = new OmniLight3D
-        {
-            Position = fire + V(0, 1.35f, 0),
-            LightColor = s.FireLight,
-            LightEnergy = 1.6f,
-            OmniRange = 10f,
-        };
-        root.AddChild(light);
+        // Кострище в центре двора: каменный круг, тренога с котлом, пламя и тёплый свет.
+        CampProps.BuildCampfire(root, s, V(0f, 0f, 3.8f));
 
         // Палатки во дворе.
-        AddTent(root, s, V(-9.6f, 0, 4.4f), V(3.3f, 2.7f, 4.0f), s.TentSmallA, V(0, 0, 3.8f), withPennant: isCitadel);
-        AddTent(root, s, V(9.6f, 0, 4.4f), V(3.3f, 2.7f, 4.0f), s.TentSmallB, V(0, 0, 3.8f), withPennant: isCitadel);
-        // Навес-кухня.
-        BuildCanopy(root, s, V(-8.6f, 0, 11.4f), Mathf.Atan2(8.6f, -7.6f));
+        CampProps.BuildTentToward(root, s, V(-9.6f, 0f, 4.4f), V(3.3f, 2.7f, 4.0f), s.TentSmallA, V(0f, 0f, 3.8f), ornate: false, pennant: isCitadel, seed: 21);
+        CampProps.BuildTentToward(root, s, V(9.6f, 0f, 4.4f), V(3.3f, 2.7f, 4.0f), s.TentSmallB, V(0f, 0f, 3.8f), ornate: false, pennant: isCitadel, seed: 22);
+        // Навес-кухня с очагом, столом и снедью.
+        CampProps.BuildCanopy(root, s, V(-8.6f, 0f, 11.4f), Mathf.Atan2(8.6f, -7.6f));
         // Высокая сторожевая башня (декоративная, выше помоста).
-        BuildWatchtower(root, s, V(10.2f, 0, 12.0f));
-        // Телега, стойка с оружием, припасы, поленница.
-        BuildCart(root, s, V(3.6f, 0, 12.2f), 0.42f);
-        BuildWeaponRack(root, s, V(-3.6f, 0, 12.9f), 0.1f);
-        BuildSupplies(root, s, V(6.4f, 0, 9.4f));
-        BuildWoodpile(root, s, V(12.8f, 0, 7.0f), 0.25f);
-        BuildBanner(root, s, V(-13.0f, 0, 8.4f));
+        CampProps.BuildWatchtower(root, s, V(10.2f, 0f, 12.0f));
+        // Телега, стойка с оружием, припасы, поленница, знамя.
+        CampProps.BuildCart(root, s, V(3.6f, 0f, 12.2f), 0.42f);
+        CampProps.BuildWeaponRack(root, s, V(-3.6f, 0f, 12.9f), 0.1f);
+        CampProps.BuildSupplies(root, s, V(6.4f, 0f, 9.4f));
+        CampProps.BuildWoodpile(root, s, V(12.8f, 0f, 7.0f), 0.25f);
+        CampProps.BuildBanner(root, s, V(-13.0f, 0f, 8.4f), 0.95f, tattered: true, seed: 31);
+        // Мишень, тотем, лавка, сушилка для шкур и региональные детали у частокола.
+        CampProps.BuildCourtyardExtras(root, s, isCitadel);
 
         if (isCitadel)
         {
             // Дополнительные знамёна и вторая башня (только визуал, без коллизий).
-            BuildBanner(root, s, V(13.0f, 0, 8.4f));
-            BuildBanner(root, s, V(-12.2f, 0, 1.2f));
-            BuildBanner(root, s, V(12.2f, 0, 1.2f));
-            BuildWatchtower(root, s, V(-11.6f, 0, -9.6f));
+            CampProps.BuildBanner(root, s, V(13.0f, 0f, 8.4f), 0.95f, tattered: false, seed: 32);
+            CampProps.BuildBanner(root, s, V(-12.2f, 0f, 1.2f), 0.95f, tattered: true, seed: 33);
+            CampProps.BuildBanner(root, s, V(12.2f, 0f, 1.2f), 0.95f, tattered: false, seed: 34);
+            CampProps.BuildWatchtower(root, s, V(-11.6f, 0f, -9.6f));
         }
     }
 
@@ -726,181 +692,6 @@ public static class CampBuilder
             Palette.Box(V(0.13f, 1.06f, 0.13f), s.WoodDark, V(x, yBase + 0.53f, pz), false, root);
         }
         AddBoxShape(body, V(x, yBase + 0.53f, mid), V(0.2f, 1.06f, len));
-    }
-
-    private static void AddTent(Node3D root, CampStyle s, Vector3 localPos, Vector3 size, Color color, Vector3 towardLocal, bool withPennant)
-    {
-        Vector3 dir = towardLocal - localPos;
-        dir.Y = 0;
-        float yaw = Mathf.Atan2(dir.X, dir.Z);
-        var node = new Node3D { Position = localPos, Rotation = V(0, yaw, 0) };
-        root.AddChild(node);
-        AddPrism(node, size, color, V(0, size.Y / 2f, 0));
-        Palette.Box(V(size.X * 0.34f, size.Y * 0.55f, 0.08f), s.TentDoor, V(0, size.Y * 0.28f, size.Z * 0.5f + 0.05f), false, node);
-        Palette.Cylinder(0.03f, 0.03f, 0.9f, s.TentGuy, V(size.X * 0.42f, 0.45f, size.Z * 0.5f + 0.5f), 5, false, node).Rotation = V(0.6f, 0, 0);
-        Palette.Cylinder(0.03f, 0.03f, 0.9f, s.TentGuy, V(-size.X * 0.42f, 0.45f, size.Z * 0.5f + 0.5f), 5, false, node).Rotation = V(0.6f, 0, 0);
-        if (withPennant)
-        {
-            Palette.Cylinder(0.04f, 0.045f, 1.4f, s.TentPole, V(0, size.Y + 0.65f, 0), 5, false, node);
-            Palette.Box(V(0.75f, 0.45f, 0.04f), s.TentPennant, V(0.4f, size.Y + 1.05f, 0), false, node);
-        }
-    }
-
-    private static void BuildCanopy(Node3D root, CampStyle s, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        foreach (float dx in new[] { -1.8f, 1.8f })
-        {
-            foreach (float dz in new[] { -1.5f, 1.5f })
-                Palette.Cylinder(0.07f, 0.08f, 2.45f, s.CanopyWood, V(dx, 1.22f, dz), 6, false, node);
-        }
-        var roof = Palette.Box(V(4.2f, 0.12f, 3.6f), s.CanopyRoof, V(0, 2.52f, 0), false, node);
-        roof.Rotation = V(0, 0, 0.04f);
-        Palette.Box(V(2.0f, 0.1f, 0.9f), s.CanopyTable, V(0.2f, 0.86f, 0.25f), false, node);
-        Palette.Box(V(0.12f, 0.82f, 0.75f), s.CanopyWood, V(-0.6f, 0.42f, 0.25f), false, node);
-        Palette.Box(V(0.12f, 0.82f, 0.75f), s.CanopyWood, V(1.0f, 0.42f, 0.25f), false, node);
-        Palette.Cylinder(0.25f, 0.21f, 0.32f, s.CanopyPot, V(0.2f, 1.07f, 0.25f), 10, false, node);
-        Palette.Cylinder(0.4f, 0.4f, 0.5f, s.CanopySack, V(-1.1f, 0.25f, 0.9f), 9, false, node);
-    }
-
-    private static void BuildWatchtower(Node3D root, CampStyle s, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        foreach (float dx in new[] { -1.1f, 1.1f })
-        {
-            foreach (float dz in new[] { -1.1f, 1.1f })
-                Palette.Cylinder(0.1f, 0.14f, 6.2f, s.WatchPost, V(dx, 3.1f, dz), 6, false, node);
-        }
-        // Ярус-балкон на 3.2 м.
-        Palette.Box(V(3.4f, 0.2f, 3.4f), s.WatchWood, V(0, 3.25f, 0), false, node);
-        foreach (float side in new[] { -1.6f, 1.6f })
-        {
-            Palette.Box(V(3.3f, 0.12f, 0.12f), s.WatchPost, V(0, 3.85f, side), false, node);
-            Palette.Box(V(0.12f, 0.12f, 3.3f), s.WatchPost, V(side, 3.85f, 0), false, node);
-        }
-        // Верхняя площадка и крыша.
-        Palette.Box(V(2.6f, 0.16f, 2.6f), s.WatchWood, V(0, 5.55f, 0), false, node);
-        AddPrism(node, V(3.8f, 1.3f, 3.8f), s.WatchRoof, V(0, 6.85f, 0));
-        Palette.Cylinder(0.05f, 0.05f, 1.4f, s.BannerPole, V(0, 7.9f, 0), 5, false, node);
-        Palette.Box(V(0.9f, 0.5f, 0.05f), s.WatchFlag, V(0.45f, 8.4f, 0), false, node);
-        // Лестница-брус.
-        Palette.Box(V(0.55f, 0.12f, 4.2f), s.WatchLadder, V(0, 1.9f, 2.4f), false, node).Rotation = V(-1.08f, 0, 0);
-    }
-
-    private static void BuildCart(Node3D root, CampStyle s, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        Palette.Box(V(2.1f, 0.35f, 1.2f), s.CartWood, V(0, 0.72f, 0), false, node);
-        Palette.Box(V(2.1f, 0.32f, 0.08f), s.CartPlank, V(0, 0.98f, 0.58f), false, node);
-        Palette.Box(V(2.1f, 0.32f, 0.08f), s.CartPlank, V(0, 0.98f, -0.58f), false, node);
-        foreach (float sx in new[] { -0.58f, 0.58f })
-        {
-            foreach (float sz in new[] { -0.68f, 0.68f })
-            {
-                var wheel = Palette.Cylinder(0.46f, 0.46f, 0.13f, s.CartWheel, V(sx, 0.46f, sz), 12, false, node);
-                wheel.Rotation = V(Mathf.Pi / 2f, 0, 0);
-            }
-        }
-        Palette.Box(V(1.5f, 0.08f, 0.08f), s.CartShaft, V(1.75f, 0.7f, 0.36f), false, node);
-        Palette.Box(V(1.5f, 0.08f, 0.08f), s.CartShaft, V(1.75f, 0.7f, -0.36f), false, node);
-        Palette.Box(V(1.0f, 0.55f, 0.85f), s.CartCargo, V(-0.25f, 1.15f, 0), false, node).Rotation = V(0, 0.2f, 0);
-    }
-
-    private static void BuildWeaponRack(Node3D root, CampStyle s, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        Palette.Box(V(0.14f, 1.55f, 0.14f), s.RackWood, V(-1.0f, 0.77f, 0), false, node);
-        Palette.Box(V(0.14f, 1.55f, 0.14f), s.RackWood, V(1.0f, 0.77f, 0), false, node);
-        Palette.Box(V(2.2f, 0.12f, 0.14f), s.RackWood, V(0, 1.46f, 0), false, node);
-        foreach (float wx in new[] { -0.6f, 0.0f, 0.6f })
-        {
-            var weapon = Palette.Box(V(0.07f, 1.9f, 0.07f), s.Blade, V(wx, 0.95f, 0.12f), false, node);
-            weapon.Rotation = V(0.12f, 0, wx * 0.12f);
-        }
-    }
-
-    private static void BuildSupplies(Node3D root, CampStyle s, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        Palette.Box(V(0.95f, 0.95f, 0.95f), s.SupplyA, V(-0.45f, 0.48f, 0), false, node).Rotation = V(0, 0.25f, 0);
-        Palette.Box(V(0.8f, 0.8f, 0.8f), s.SupplyB, V(0.5f, 0.4f, 0.15f), false, node).Rotation = V(0, -0.2f, 0);
-        Palette.Box(V(0.7f, 0.7f, 0.7f), s.SupplyC, V(-0.35f, 1.32f, 0.05f), false, node).Rotation = V(0, 0.5f, 0);
-        Palette.Cylinder(0.34f, 0.34f, 0.9f, s.BarrelA, V(1.35f, 0.45f, 0.25f), 10, false, node);
-        Palette.Cylinder(0.34f, 0.34f, 0.9f, s.BarrelB, V(-1.25f, 0.45f, 0.35f), 10, false, node);
-    }
-
-    private static void BuildBanner(Node3D root, CampStyle s, Vector3 localPos)
-    {
-        var node = new Node3D { Position = localPos };
-        root.AddChild(node);
-        Palette.Cylinder(0.06f, 0.07f, 4.8f, s.BannerPole, V(0, 2.4f, 0), 6, false, node);
-        Palette.Box(V(1.6f, 1.0f, 0.06f), s.FlagCloth, V(0.8f, 3.95f, 0), false, node);
-        Palette.Box(V(0.3f, 0.3f, 0.08f), s.FlagEmblem, V(0.8f, 3.95f, 0), false, node);
-    }
-
-    private static void BuildWoodpile(Node3D root, CampStyle s, Vector3 localPos, float rot)
-    {
-        var node = new Node3D { Position = localPos, Rotation = V(0, rot, 0) };
-        root.AddChild(node);
-        float[] ys = { 0.17f, 0.17f, 0.48f };
-        int[] counts = { 2, 1, 2 };
-        for (int row = 0; row < 3; row++)
-        {
-            for (int i = 0; i < counts[row]; i++)
-            {
-                float z = (i - (counts[row] - 1) * 0.5f) * 0.34f;
-                var log = Palette.Cylinder(0.16f, 0.16f, 1.7f, row == 2 ? s.WoodpileB : s.WoodpileA, V(0, ys[row], z), 8, false, node);
-                log.Rotation = V(0, 0, Mathf.Pi / 2f);
-            }
-        }
-    }
-
-    private static void BuildPalisade(Node3D root, StaticBody3D body, CampStyle s, bool isCitadel)
-    {
-        const int posts = 36;
-        float radius = RegionLayoutBase.PalisadeRadius;
-        const float gapAngle = Mathf.Pi * 0.5f; // локальная +Z (ворота)
-        for (int i = 0; i < posts; i++)
-        {
-            float a = i * Mathf.Tau / posts;
-            if (Mathf.Abs(Mathf.AngleDifference(a, gapAngle)) < 0.2f) continue;
-            float x = Mathf.Cos(a) * radius;
-            float z = Mathf.Sin(a) * radius;
-            float h = 3.1f + (i % 3) * 0.25f;
-            Palette.Cylinder(0.16f, 0.23f, h, s.PalisadePost, V(x, h / 2f, z), 6, false, root);
-            Palette.Cylinder(0f, 0.21f, 0.46f, s.PalisadeCap, V(x, h + 0.23f, z), 6, false, root);
-        }
-        // Воротные башни-столбы и перекладина.
-        foreach (float side in new[] { -1f, 1f })
-        {
-            float gx = side * 3.35f;
-            float gz = 16.55f;
-            Palette.Box(V(0.75f, 5.2f, 0.75f), s.GatePost, V(gx, 2.6f, gz), false, root);
-            Palette.Box(V(1.05f, 0.45f, 1.05f), s.GateCap, V(gx, 5.35f, gz), false, root);
-            AddPrism(root, V(1.4f, 0.7f, 1.4f), s.GateRoof, V(gx, 5.95f, gz));
-            AddBoxShape(body, V(gx, 2.6f, gz), V(0.75f, 5.2f, 0.75f));
-            if (isCitadel)
-            {
-                // Золотое знамя на воротной башне.
-                Palette.Cylinder(0.05f, 0.06f, 2.0f, s.BannerPole, V(gx, 7.2f, gz), 6, false, root);
-                Palette.Box(V(0.95f, 0.55f, 0.05f), s.FlagCloth, V(gx + 0.48f, 7.85f, gz), false, root);
-                Palette.Box(V(0.26f, 0.26f, 0.07f), s.FlagEmblem, V(gx + 0.48f, 7.85f, gz), false, root);
-            }
-        }
-        Palette.Box(V(7.6f, 0.55f, 0.6f), s.GateBeam, V(0, 5.0f, 16.55f), false, root);
-        Palette.Box(V(2.8f, 0.5f, 0.06f), s.GateCloth, V(0, 4.4f, 16.22f), false, root);
-        Palette.Box(V(0.45f, 0.45f, 0.08f), s.GateEmblem, V(0, 4.4f, 16.18f), false, root);
-        // Фонари на перекладине (свет у ворот даёт OmniLight в Build).
-        foreach (float lx in new[] { -2.1f, 2.1f })
-        {
-            Palette.Box(V(0.22f, 0.32f, 0.22f), s.LanternGlow, V(lx, 4.62f, 16.28f), true, root);
-            Palette.Box(V(0.28f, 0.06f, 0.28f), s.GatePost, V(lx, 4.83f, 16.28f), false, root);
-        }
     }
 
     // ===== Цитадель полководца: обширная арена со «швом» на входе =====
@@ -953,96 +744,66 @@ public static class CampBuilder
         }
 
         // Частокол по кругу (64 столба), с проёмом под ворота и кольцом коллизий.
-        const int posts = 64;
-        for (int i = 0; i < posts; i++)
-        {
-            float a = i * Mathf.Tau / posts;
-            if (Mathf.Abs(Mathf.AngleDifference(a, Mathf.Pi * 0.5f)) < 0.135f) continue;
-            float x = Mathf.Cos(a) * R;
-            float z = Mathf.Sin(a) * R;
-            float h = 4.0f + (i % 3) * 0.3f;
-            Palette.Cylinder(0.22f, 0.32f, h, s.PalisadePost, V(x, h / 2f, z), 6, false, root);
-            Palette.Cylinder(0f, 0.28f, 0.62f, s.PalisadeCap, V(x, h + 0.31f, z), 6, false, root);
-            AddRotatedBoxShape(body, V(x * 0.985f, 2.2f, z * 0.985f), V(2.72f, 4.4f, 0.55f), a + Mathf.Pi * 0.5f);
-            // Верхняя обвязка (визуально стягивает частокол).
-            if (i % 2 == 0)
-            {
-                var beam = Palette.Box(V(2.7f, 0.16f, 0.18f), s.RailTop, V(x * 0.985f, 2.85f, z * 0.985f), false, root);
-                beam.Rotation = V(0, a + Mathf.Pi * 0.5f, 0);
-            }
-        }
+        CampProps.BuildPalisade(root, body, s, isCitadel: true);
 
-        // Ворота: две высокие башни, перекладина, знамёна и фонари.
-        foreach (float side in new[] { -1f, 1f })
-        {
-            float gx = side * (RegionLayoutBase.CitadelGateHalfWidth + 0.55f);
-            Palette.Box(V(1.15f, 6.6f, 1.15f), s.GatePost, V(gx, 3.3f, gateZ), false, root);
-            Palette.Box(V(1.55f, 0.5f, 1.55f), s.GateCap, V(gx, 6.85f, gateZ), false, root);
-            AddPrism(root, V(1.9f, 0.95f, 1.9f), s.GateRoof, V(gx, 7.55f, gateZ));
-            AddBoxShape(body, V(gx, 3.3f, gateZ), V(1.15f, 6.6f, 1.15f));
-            Palette.Cylinder(0.055f, 0.07f, 2.3f, s.BannerPole, V(gx, 8.6f, gateZ), 6, false, root);
-            Palette.Box(V(1.15f, 0.66f, 0.05f), s.FlagCloth, V(gx + 0.58f, 9.35f, gateZ), false, root);
-            Palette.Box(V(0.3f, 0.3f, 0.07f), s.FlagEmblem, V(gx + 0.58f, 9.35f, gateZ), false, root);
-            // Створка-пилон у самого проёма.
-            Palette.Box(V(0.5f, 5.2f, 0.5f), s.GatePost, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 2.6f, gateZ + 0.15f), false, root);
-            Palette.Box(V(0.62f, 0.22f, 0.62f), s.GateCap, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 5.3f, gateZ + 0.15f), false, root);
-            AddBoxShape(body, V(side * (RegionLayoutBase.CitadelGateHalfWidth + 0.05f), 2.6f, gateZ + 0.15f), V(0.5f, 5.2f, 0.5f));
-        }
-        Palette.Box(V(RegionLayoutBase.CitadelGateHalfWidth * 2f + 2.6f, 0.75f, 0.75f), s.GateBeam, V(0, 6.15f, gateZ), false, root);
-        Palette.Box(V(5.0f, 0.62f, 0.06f), s.GateCloth, V(0, 5.35f, gateZ - 0.42f), false, root);
-        Palette.Box(V(0.7f, 0.7f, 0.08f), s.GateEmblem, V(0, 5.35f, gateZ - 0.48f), false, root);
-        foreach (float lx in new[] { -2.9f, 2.9f })
-        {
-            Palette.Box(V(0.3f, 0.42f, 0.3f), s.LanternGlow, V(lx, 5.42f, gateZ + 0.42f), true, root);
-            Palette.Box(V(0.38f, 0.08f, 0.38f), s.GatePost, V(lx, 5.68f, gateZ + 0.42f), false, root);
-        }
+        // Ворота: две высокие башни, перекладина, знамёна, фонари и щиты.
+        CampProps.BuildCitadelGate(root, body, s);
 
-        // Командный шатёр-ставка в глубине арены.
-        AddPrism(root, V(7.4f, 4.4f, 5.2f), s.TentMain, V(0, 2.2f, -24.0f));
-        Palette.Box(V(1.7f, 2.5f, 0.1f), s.TentDoor, V(0, 1.25f, -21.36f), false, root);
-        Palette.Box(V(2.8f, 0.4f, 0.1f), s.TentTrim, V(0, 3.0f, -21.36f), false, root);
-        Palette.Cylinder(0.05f, 0.06f, 1.8f, s.TentPole, V(0, 5.3f, -24.0f), 5, false, root);
-        Palette.Box(V(1.1f, 0.58f, 0.05f), s.TentPennant, V(0.55f, 5.85f, -24.0f), false, root);
+        // Командный шатёр-ставка в глубине арены (богатое убранство, стражи-фонари, знамёна).
+        CampProps.BuildRidgeTent(root, s, V(0f, 0f, -24.0f), V(7.4f, 4.4f, 5.2f), s.TentMain, 0f, ornate: true, pennant: true, seed: 41, warlord: true);
         AddBoxShape(body, V(0, 2.0f, -24.0f), V(6.9f, 4.0f, 4.7f));
-        // Ступени-помост перед ставкой (без коллизий, низкие).
+        // Ступени-помост перед ставкой (без коллизий, низкие) с досками и бортиками.
         Palette.Box(V(6.2f, 0.14f, 1.2f), s.EarthInner, V(0, 0.08f, -21.2f), false, root);
         Palette.Box(V(4.6f, 0.12f, 0.9f), s.EarthInner, V(0, 0.16f, -21.7f), false, root);
+        for (int i = 0; i < 4; i++)
+        {
+            Color plank = i % 2 == 0 ? s.PlankA : s.PlankB;
+            Palette.Box(V(1.5f, 0.055f, 1.24f), plank, V(-2.25f + i * 1.5f, 0.16f, -21.2f), false, root);
+            Palette.Box(V(1.1f, 0.05f, 0.94f), plank, V(-1.65f + i * 1.1f, 0.23f, -21.7f), false, root);
+        }
+        foreach (float sx in new[] { -1f, 1f })
+        {
+            Palette.Box(V(0.22f, 0.2f, 1.25f), s.WoodDark, V(sx * 3.02f, 0.1f, -21.2f), false, root);
+            Palette.Box(V(0.18f, 0.16f, 0.95f), s.WoodDark, V(sx * 2.3f, 0.08f, -21.7f), false, root);
+        }
 
         // Боковые шатры и укрытия у частокола (оставляют центр свободным).
-        AddTent(root, s, V(-17.6f, 0, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallA, V(0, 0, -8f), withPennant: true);
-        AddTent(root, s, V(17.6f, 0, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallB, V(0, 0, -8f), withPennant: true);
+        CampProps.BuildTentToward(root, s, V(-17.6f, 0f, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallA, V(0f, 0f, -8f), ornate: true, pennant: true, seed: 42);
+        CampProps.BuildTentToward(root, s, V(17.6f, 0f, -14.6f), V(4.4f, 3.1f, 5.0f), s.TentSmallB, V(0f, 0f, -8f), ornate: true, pennant: true, seed: 43);
         AddRotatedBoxShape(body, V(-17.6f, 1.5f, -14.6f), V(3.8f, 2.8f, 4.4f), 0.32f);
         AddRotatedBoxShape(body, V(17.6f, 1.5f, -14.6f), V(3.8f, 2.8f, 4.4f), -0.32f);
-        AddTent(root, s, V(-18.8f, 0, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallB, V(0, 0, 2f), withPennant: false);
-        AddTent(root, s, V(18.8f, 0, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallA, V(0, 0, 2f), withPennant: false);
+        CampProps.BuildTentToward(root, s, V(-18.8f, 0f, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallB, V(0f, 0f, 2f), ornate: false, pennant: false, seed: 44);
+        CampProps.BuildTentToward(root, s, V(18.8f, 0f, 12.6f), V(3.8f, 2.8f, 4.4f), s.TentSmallA, V(0f, 0f, 2f), ornate: false, pennant: false, seed: 45);
         AddRotatedBoxShape(body, V(-18.8f, 1.4f, 12.6f), V(3.3f, 2.6f, 3.9f), -0.45f);
         AddRotatedBoxShape(body, V(18.8f, 1.4f, 12.6f), V(3.3f, 2.6f, 3.9f), 0.45f);
 
         // Башни и знамёна по краю арены.
-        BuildWatchtower(root, s, V(-19.8f, 0, 6.8f));
-        BuildWatchtower(root, s, V(19.8f, 0, 6.8f));
+        CampProps.BuildWatchtower(root, s, V(-19.8f, 0f, 6.8f));
+        CampProps.BuildWatchtower(root, s, V(19.8f, 0f, 6.8f));
         foreach (float sx in new[] { -1f, 1f })
         {
-            BuildBanner(root, s, V(sx * 8.6f, 0, 20.6f));
-            BuildBanner(root, s, V(sx * 21.2f, 0, -5.4f));
-            BuildBanner(root, s, V(sx * 5.6f, 0, -19.4f));
+            CampProps.BuildBanner(root, s, V(sx * 8.6f, 0f, 20.6f), 1.0f, tattered: sx < 0f, seed: 51);
+            CampProps.BuildBanner(root, s, V(sx * 21.2f, 0f, -5.4f), 1.0f, tattered: sx > 0f, seed: 52);
+            CampProps.BuildBanner(root, s, V(sx * 5.6f, 0f, -19.4f), 1.0f, tattered: sx < 0f, seed: 53);
         }
 
         // Жаровни-костры по диагоналям арены (свет и ориентиры для кайта).
         foreach (var (bx, bz) in new[] { (-11.8f, 10.2f), (11.8f, 10.2f), (-11.8f, -10.2f), (11.8f, -10.2f) })
         {
-            AddBrazier(root, s, V(bx, 0, bz));
+            CampProps.BuildBrazier(root, s, V(bx, 0f, bz));
         }
 
         // Припасы, телеги, стойки с оружием и поленницы у частокола.
-        BuildCanopy(root, s, V(-20.2f, 0, -3.4f), Mathf.Atan2(20.2f, -5.0f));
-        BuildCart(root, s, V(15.8f, 0, 17.2f), 0.6f);
-        BuildCart(root, s, V(-15.6f, 0, -18.2f), -0.4f);
-        BuildWeaponRack(root, s, V(7.2f, 0, -19.0f), 0.15f);
-        BuildSupplies(root, s, V(20.6f, 0, 2.6f));
-        BuildSupplies(root, s, V(-20.4f, 0, 1.8f));
-        BuildWoodpile(root, s, V(-15.6f, 0, 18.2f), 0.25f);
-        BuildWoodpile(root, s, V(20.4f, 0, -8.4f), 1.1f);
+        CampProps.BuildCanopy(root, s, V(-20.2f, 0f, -3.4f), Mathf.Atan2(20.2f, -5.0f));
+        CampProps.BuildCart(root, s, V(15.8f, 0f, 17.2f), 0.6f);
+        CampProps.BuildCart(root, s, V(-15.6f, 0f, -18.2f), -0.4f);
+        CampProps.BuildWeaponRack(root, s, V(7.2f, 0f, -19.0f), 0.15f);
+        CampProps.BuildSupplies(root, s, V(20.6f, 0f, 2.6f));
+        CampProps.BuildSupplies(root, s, V(-20.4f, 0f, 1.8f));
+        CampProps.BuildWoodpile(root, s, V(-15.6f, 0f, 18.2f), 0.25f);
+        CampProps.BuildWoodpile(root, s, V(20.4f, 0f, -8.4f), 1.1f);
+        // Барабаны, тотемы, вторая стойка с оружием, сушилки для шкур и чаши у ставки.
+        CampProps.BuildCourtyardExtras(root, s, isCitadel: true);
 
         if (s.Kind == CampStyleKind.Underground)
         {
@@ -1077,28 +838,4 @@ public static class CampBuilder
         return root;
     }
 
-    private static void AddBrazier(Node3D root, CampStyle s, Vector3 pos)
-    {
-        for (int i = 0; i < 7; i++)
-        {
-            float a = i * Mathf.Tau / 7f;
-            Palette.Sphere(0.2f, s.FireStone, pos + V(Mathf.Cos(a) * 0.72f, 0.12f, Mathf.Sin(a) * 0.72f), false, root);
-        }
-        foreach (float rot in new[] { 0.2f, 1.25f, 2.3f })
-        {
-            Palette.Cylinder(0.1f, 0.11f, 1.15f, s.FireLog, pos + V(0, 0.16f, 0), 6, false, root).Rotation = V(Mathf.Pi / 2f, rot, 0);
-        }
-        // Каменная чаша-жаровня.
-        Palette.Cylinder(0.95f, 0.72f, 0.55f, s.FireStone, pos + V(0, 0.42f, 0), 10, false, root);
-        Palette.Cylinder(0.82f, 0.82f, 0.12f, s.FireStone.Darkened(0.2f), pos + V(0, 0.72f, 0), 10, false, root);
-        Palette.Cylinder(0f, 0.42f, 1.15f, s.FireOuter, pos + V(0, 1.32f, 0), 8, true, root);
-        Palette.Cylinder(0f, 0.24f, 0.82f, s.FireInner, pos + V(0.03f, 1.2f, 0.02f), 8, true, root);
-        root.AddChild(new OmniLight3D
-        {
-            Position = pos + V(0, 1.9f, 0),
-            LightColor = s.FireLight,
-            LightEnergy = 1.15f,
-            OmniRange = 9.5f,
-        });
-    }
 }

@@ -400,12 +400,7 @@ public partial class ForestWorld : Node3D
 
     private void AddMountain(float x, float z, float baseRadius, float height, RandomNumberGenerator rng, Color[] rocks, Color snow, int colorIndex)
     {
-        float rot = rng.Randf() * Mathf.Pi;
-        var body = Palette.Cylinder(0f, baseRadius, height, rocks[colorIndex % rocks.Length], V(x, height / 2f - 0.3f, z), 6, false, this);
-        body.Rotation = V(0, rot, 0);
-        float capH = height * 0.34f;
-        var cap = Palette.Cylinder(0f, baseRadius * 0.34f, capH, snow, V(x, height * 0.66f + capH / 2f, z), 6, false, this);
-        cap.Rotation = V(0, rot, 0);
+        EnvModels.AddMountain(this, x, z, baseRadius, height, rng, rocks, snow, colorIndex);
     }
 
     // ===== Деревья, кусты, камни =====
@@ -432,8 +427,7 @@ public partial class ForestWorld : Node3D
             float x = rng.RandfRange(ForestLayout.MinX + 2f, ForestLayout.MaxX - 2f);
             float z = rng.RandfRange(ForestLayout.MinZ + 2f, ForestLayout.MaxZ - 2f);
             if (!IsFreeSpot(x, z, 1.9f, placed)) continue;
-            var bush = Palette.Sphere(0.55f + rng.Randf() * 0.45f, i % 2 == 0 ? Palette.Hex("#4a6b3c") : Palette.Hex("#547a42"), V(x, Terrain.Height(x, z) + 0.28f, z), false, this);
-            bush.Scale = new Vector3(1.25f, 0.7f, 1.25f);
+            EnvModels.AddBush(this, V(x, Terrain.Height(x, z), z), 0.85f + rng.Randf() * 0.45f, rng, 0);
             placed.Add(new Vector2(x, z));
         }
 
@@ -443,9 +437,8 @@ public partial class ForestWorld : Node3D
             float z = rng.RandfRange(ForestLayout.MinZ + 2f, ForestLayout.MaxZ - 2f);
             if (!IsFreeSpot(x, z, 1.6f, placed)) continue;
             float s = 0.45f + rng.Randf() * 0.7f;
-            var rock = Palette.Sphere(s, Palette.Hex("#7d7f82"), V(x, Terrain.Height(x, z) + s * 0.25f, z), false, this);
-            rock.Scale = new Vector3(1.2f, 0.7f, 1.0f);
-            rock.Rotation = V(0, rng.Randf() * 3f, 0.2f);
+            Color rockCol = i % 3 == 0 ? Palette.Hex("#7d7f82") : (i % 3 == 1 ? Palette.Hex("#707478") : Palette.Hex("#868a8d"));
+            EnvModels.AddBoulder(this, V(x, Terrain.Height(x, z) + s * 0.18f, z), new Vector3(s * 1.2f, s * 0.74f, s), rng.Randf() * Mathf.Tau, rockCol, rng);
             placed.Add(new Vector2(x, z));
         }
     }
@@ -481,17 +474,6 @@ public partial class ForestWorld : Node3D
 
     private void AddTree(float x, float z, float scale, RandomNumberGenerator rng, bool backdrop = false)
     {
-        var tree = new Node3D { Position = V(x, Terrain.Height(x, z) - 0.06f, z), Rotation = V(0, rng.Randf() * 6.28f, 0) };
-        AddChild(tree);
-        Palette.Cylinder(0.22f * scale, 0.34f * scale, 2.6f * scale, backdrop ? Palette.Hex("#4c4034") : Palette.Hex("#5c4631"), V(0, 1.3f * scale, 0), 6, false, tree);
-        Color[] greens = backdrop
-            ? new[] { Palette.Hex("#34513a"), Palette.Hex("#3b5a3e"), Palette.Hex("#2f4a35") }
-            : new[] { Palette.Hex("#3c5e35"), Palette.Hex("#44693b"), Palette.Hex("#36562f") };
-        float[] ys = { 2.7f, 3.9f, 5.0f };
-        float[] radii = { 1.65f, 1.3f, 0.9f };
-        for (int i = 0; i < 3; i++)
-        {
-            Palette.Cylinder(0f, radii[i] * scale, 2.2f * scale, greens[i], V(0, ys[i] * scale, 0), 7, false, tree);
-        }
+        EnvModels.AddForestTree(this, V(x, Terrain.Height(x, z) - 0.06f, z), scale, rng, backdrop);
     }
 }
