@@ -83,6 +83,8 @@ public sealed class StoryState
     public List<string> ChoiceNotes { get; set; } = new();
     public List<string> CompletedQuests { get; set; } = new();
     public bool FinaleSeen { get; set; }
+    /// <summary>Финальная катсцена «Право клыка» уже показана (не проигрывать повторно).</summary>
+    public bool FinaleCutsceneSeen { get; set; }
     public string EpilogueVariant { get; set; } = "";
 
     public bool HasFlag(string flag)

@@ -75,6 +75,10 @@ public partial class GameRoot : Node
         public bool TrialDone;
         public bool AltarDone;
         public bool CacheDone;
+        /// <summary>Вступительная катсцена первого выхода в регион уже показана.</summary>
+        public bool IntroCutsceneSeen;
+        /// <summary>Катсцена штурма цитадели региона уже показана.</summary>
+        public bool AssaultCutsceneSeen;
     }
     private string _regionId = "forest";
     private readonly Dictionary<string, RegionRuntime> _regions = new();
@@ -143,6 +147,10 @@ public partial class GameRoot : Node
     private bool _storySmokeDone;
     private bool _storySmokeOk = true;
     private string _storySmokeFail = "";
+    private bool _smokeCutscenes;
+    private bool _cutscenesSmokeDone;
+    private bool _cutscenesSmokeOk = true;
+    private string _cutscenesSmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -175,9 +183,10 @@ public partial class GameRoot : Node
             if (a == "--smoke-craft") _smokeCraft = true;
             if (a == "--smoke-regions") _smokeRegions = true;
             if (a == "--smoke-story") _smokeStory = true;
+            if (a == "--smoke-cutscenes") _smokeCutscenes = true;
         }
         ScreenshotModeActive = ScreenshotMode;
-        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -210,12 +219,22 @@ public partial class GameRoot : Node
         CraftScreen.Setup(this);
         _uiLayer.AddChild(CraftScreen);
 
+        CutsceneOverlay = new CutsceneOverlay();
+        _uiLayer.AddChild(CutsceneOverlay);
+        Cutscene = new CutsceneController(this, CutsceneOverlay);
+
         InitializeRegions(FixedSeed);
         RecomputeBuild();
-        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory;
+        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes;
+        bool hadSave = FileAccess.FileExists(SavePath);
         if (!ScreenshotMode && !isSmoke) LoadProgress();
         RecomputeBuild();
         EnterCave("", true);
+        if (!ScreenshotMode && !isSmoke && !hadSave && AutoCutscenesEnabled)
+        {
+            // Первый запуск без сохранения: короткий пролог в пещере.
+            StartCutscene(CutsceneDefs.Prologue);
+        }
 
         if (ScreenshotMode)
         {
@@ -251,6 +270,10 @@ public partial class GameRoot : Node
         if (_smokeStory)
         {
             CallDeferred(nameof(RunStorySmoke));
+        }
+        if (_smokeCutscenes)
+        {
+            CallDeferred(nameof(RunCutscenesSmoke));
         }
     }
 
@@ -1062,6 +1085,16 @@ public partial class GameRoot : Node
             }
             return;
         }
+        if (_smokeCutscenes)
+        {
+            if (_cutscenesSmokeDone)
+            {
+                _cutscenesSmokeDone = false;
+                GD.Print($"[smoke] cutscenes ok={_cutscenesSmokeOk}{(_cutscenesSmokeOk ? "" : " fail=" + _cutscenesSmokeFail)}");
+                GetTree().Quit(_cutscenesSmokeOk ? 0 : 1);
+            }
+            return;
+        }
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
@@ -1108,6 +1141,23 @@ public partial class GameRoot : Node
             return;
         }
         if (ScreenshotMode) return;
+
+        if (IsCutsceneActive)
+        {
+            bool skipHeld = Input.IsKeyPressed(Key.Space) || Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.Escape);
+            bool skip = skipHeld && !_prevCutsceneSkipHeld;
+            _prevCutsceneSkipHeld = skipHeld;
+            // Сглаживаем края клавиш, чтобы после катсцены не сработало удержание (Esc/F/M/...).
+            _prevEsc = Input.IsKeyPressed(Key.Escape);
+            _prevF = Input.IsKeyPressed(Key.F);
+            _prevM = Input.IsKeyPressed(Key.M);
+            _prevK = Input.IsKeyPressed(Key.K);
+            _prevN = Input.IsKeyPressed(Key.N);
+            _prevL = Input.IsKeyPressed(Key.L);
+            Cutscene.Tick(DeltaF, skip);
+            return;
+        }
+        _prevCutsceneSkipHeld = false;
 
         bool esc = Input.IsKeyPressed(Key.Escape);
         bool f = Input.IsKeyPressed(Key.F);
@@ -1353,6 +1403,7 @@ public partial class GameRoot : Node
         RecomputeBuild();
         SaveProgress();
         EnterCave("Новая игра. Лес людей снова ждёт своего хозяина.");
+        if (AutoCutscenesEnabled) StartCutscene(CutsceneDefs.Prologue);
     }
 
     private int NextSeed()
@@ -1410,6 +1461,7 @@ public partial class GameRoot : Node
         _dialoguePostEscape = false;
         DialogueClosed?.Invoke();
         Hud.QueueRedraw();
+        TryStartPendingFinaleCutscene();
     }
 
     private void HandleDialogueInput(bool escPressed)
@@ -1675,7 +1727,7 @@ public partial class GameRoot : Node
             {
                 cfg.SetValue("nemesis", "json", JsonSerializer.Serialize(Nemesis.ToSnapshot()));
             }
-            var regionsSnap = new RegionWorldsSnapshot { CurrentRegionId = _regionId };
+            var regionsSnap = new RegionWorldsSnapshot { CurrentRegionId = _regionId, CutsceneVersion = CutsceneDefs.SaveVersion };
             foreach (RegionRuntime rt in _regions.Values)
             {
                 regionsSnap.Regions.Add(new RegionSaveEntry
@@ -1687,6 +1739,8 @@ public partial class GameRoot : Node
                     TrialDone = rt.TrialDone,
                     AltarDone = rt.AltarDone,
                     CacheDone = rt.CacheDone,
+                    IntroCutsceneSeen = rt.IntroCutsceneSeen,
+                    AssaultCutsceneSeen = rt.AssaultCutsceneSeen,
                     SpawnDay = rt.SpawnDay,
                     DeadSpawnKeys = rt.DeadSpawnKeys.ToList(),
                     TalkedCaptains = rt.TalkedCaptains.ToList(),
@@ -1738,6 +1792,9 @@ public partial class GameRoot : Node
                     {
                         _regionId = regionsSnap.CurrentRegionId;
                     }
+                    // Старые сейвы без CutsceneVersion не должны заново проигрывать вступления уже посещённых регионов
+                    // и штурмы уже взятых цитаделей.
+                    bool legacyCutsceneSave = regionsSnap.CutsceneVersion < CutsceneDefs.SaveVersion;
                     foreach (RegionSaveEntry entry in regionsSnap.Regions ?? new List<RegionSaveEntry>())
                     {
                         if (entry == null || string.IsNullOrEmpty(entry.RegionId) || !_regions.TryGetValue(entry.RegionId, out RegionRuntime rt)) continue;
@@ -1747,6 +1804,8 @@ public partial class GameRoot : Node
                         rt.TrialDone = entry.TrialDone;
                         rt.AltarDone = entry.AltarDone;
                         rt.CacheDone = entry.CacheDone;
+                        rt.IntroCutsceneSeen = legacyCutsceneSave ? entry.Visited : entry.IntroCutsceneSeen;
+                        rt.AssaultCutsceneSeen = legacyCutsceneSave ? entry.CommanderDefeated : entry.AssaultCutsceneSeen;
                         rt.SpawnDay = entry.SpawnDay;
                         rt.DeadSpawnKeys.Clear();
                         if (entry.DeadSpawnKeys != null) foreach (int k in entry.DeadSpawnKeys) rt.DeadSpawnKeys.Add(k);
@@ -2001,6 +2060,11 @@ public partial class GameRoot : Node
         Hud.PushMessage($"ШТУРМ ЦИТАДЕЛИ! {warlord.Captain.Name} и свита ждут.", Palette.Hex("#ffd98a"), 4.0f);
         Hud.PushMessage($"Капитанов в свите: {_assaultCaptains.Count} · Орда: {_assaultHorde.Count} · Выход из арены запечатан «швом».", Palette.Hex("#c8d2e0"), 4.0f);
         SaveProgress();
+        // Катсцена штурма — один раз на цитадель региона (при повторных попытках не мешает бою).
+        if (AutoCutscenesEnabled && !CurrentRuntime.AssaultCutsceneSeen && !IsCutsceneActive)
+        {
+            StartCutscene(CutsceneDefs.Assault(_regionId));
+        }
         return true;
     }
 
@@ -2095,6 +2159,8 @@ public partial class GameRoot : Node
         _seam = null;
         _activeBattles.Clear();
         _trialEnemies.Clear();
+        _pendingFinaleCutscene = false;
+        AbortCutsceneOnWorldClear();
         CloseDialogue();
     }
 
@@ -2178,6 +2244,11 @@ public partial class GameRoot : Node
         Hud.PushMessage(RegionIntro(regionId), Palette.Hex("#ffd98a"), 3.0f);
         NotifyStory(StoryRules.RegionFlag(regionId));
         SaveProgress();
+        // Первый выход в локацию: вступительная катсцена (один раз на регион).
+        if (AutoCutscenesEnabled && !CurrentRuntime.IntroCutsceneSeen && !IsCutsceneActive)
+        {
+            StartCutscene(CutsceneDefs.RegionIntro(regionId));
+        }
     }
 
     private static string RegionIntro(string regionId) => regionId switch
@@ -2880,7 +2951,15 @@ public partial class GameRoot : Node
     private void HandleStoryUpdate(StoryUpdate update, bool toasts)
     {
         if (update == null) return;
-        if (update.FinaleNow && Story != null) StoryRules.MarkFinale(Story);
+        if (update.FinaleNow && Story != null)
+        {
+            StoryRules.MarkFinale(Story);
+            if (!Story.FinaleCutsceneSeen && AutoCutscenesEnabled && !IsCutsceneActive)
+            {
+                _pendingFinaleCutscene = true;
+                if (_dialogueScene == null) TryStartPendingFinaleCutscene();
+            }
+        }
         if (!toasts || Hud == null) return;
         foreach (StoryStageDef stage in update.CompletedStages)
         {

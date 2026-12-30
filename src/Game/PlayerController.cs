@@ -382,6 +382,7 @@ public partial class PlayerController : CharacterBody3D
 
     public override void _Input(InputEvent @event)
     {
+        if (_game != null && _game.IsCutsceneActive) return;
         if (@event is InputEventMouseMotion mm && Input.MouseMode == Input.MouseModeEnum.Captured && _state != PlayerState.Dead)
         {
             _mouseFrame += mm.Relative;
@@ -389,10 +390,31 @@ public partial class PlayerController : CharacterBody3D
         }
     }
 
+    /// <summary>После катсцены сбрасывает накопленный обзор и «удержания» клавиш, чтобы не сработал случайный рывок/атака.</summary>
+    public void ClearInputAfterCutscene()
+    {
+        _mouseFrame = Vector2.Zero;
+        _flickBuffer = Vector2.Zero;
+        _prevLmb = Input.IsMouseButtonPressed(MouseButton.Left);
+        _prevRmb = Input.IsMouseButtonPressed(MouseButton.Right);
+        _prevSpace = Input.IsKeyPressed(Key.Space);
+        _prevTab = Input.IsKeyPressed(Key.Tab);
+        _prevQ = Input.IsKeyPressed(Key.Q);
+        _prevE = Input.IsKeyPressed(Key.E);
+        _prevR = Input.IsKeyPressed(Key.R);
+    }
+
     public override void _PhysicsProcess(double delta)
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
+        if (_game.IsCutsceneActive)
+        {
+            // Катсцена ведёт отдельная кинокамера; тролль замирает и не крутит камеру.
+            Velocity = Vector3.Zero;
+            UpdateModelPose();
+            return;
+        }
         if (_game.IsMapOpen || _game.IsDialogueOpen)
         {
             Velocity = Vector3.Zero;

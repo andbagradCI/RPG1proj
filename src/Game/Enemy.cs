@@ -491,7 +491,7 @@ public partial class Enemy : CharacterBody3D
     {
         float dt = (float)delta;
         if (_game == null || !_game.IsForestPlaying) return;
-        if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen || _game.IsDialogueOpen) return;
+        if (GameRoot.ScreenshotFreezeEnemies || _game.IsMapOpen || _game.IsDialogueOpen || _game.IsCutsceneActive) return;
         if (Dormant) return;
 
         _attackCd = Mathf.Max(0f, _attackCd - dt);

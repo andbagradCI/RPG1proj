@@ -149,6 +149,7 @@ public partial class TestRunner : Node
         Run("Story.ChoicesQuestsAndEpilogue", Story_ChoicesQuestsAndEpilogue);
         Run("Story.SnapshotMigrationAndNormalize", Story_SnapshotMigrationAndNormalize);
         Run("Story.LayoutsAndScenes", Story_LayoutsAndScenes);
+        Run("Cutscenes.DefsAndState", Cutscenes_DefsAndState);
 
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
@@ -5845,5 +5846,71 @@ public partial class TestRunner : Node
         AssertFalse(string.IsNullOrWhiteSpace(StoryDefs.UnlockToast("swamp", 20)), "UnlockToast с уровнем");
         AssertEqual(StoryDefs.ToneName(StoryTone.Fang), "Клык", "ToneName Fang");
         AssertEqual(StoryDefs.ToneName(StoryTone.Root), "Корни", "ToneName Root");
+    }
+    private static void Cutscenes_DefsAndState()
+    {
+        AssertEqual(CutsceneDefs.All.Count, 10, "катсцен: 4 вступления + 4 штурма + пролог + финал");
+        var ids = new HashSet<string>();
+        foreach (CutsceneDef d in CutsceneDefs.All)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(d.Id), "id катсцены");
+            AssertTrue(ids.Add(d.Id), "id катсцены уникален: " + d.Id);
+            AssertFalse(string.IsNullOrWhiteSpace(d.Overline), d.Id + ": надзаголовок");
+            AssertFalse(string.IsNullOrWhiteSpace(d.Title), d.Id + ": заголовок");
+            AssertFalse(string.IsNullOrWhiteSpace(d.Summary), d.Id + ": описание");
+            AssertFalse(string.IsNullOrWhiteSpace(d.AccentHex), d.Id + ": акцентный цвет");
+            AssertTrue(d.AccentHex.StartsWith("#") && d.AccentHex.Length == 7, d.Id + ": hex-цвет");
+        }
+        foreach (string rid in CutsceneDefs.RegionIds)
+        {
+            CutsceneDef intro = CutsceneDefs.RegionIntro(rid);
+            CutsceneDef assault = CutsceneDefs.Assault(rid);
+            AssertNotNull(intro, "вступление " + rid);
+            AssertNotNull(assault, "штурм " + rid);
+            AssertEqual(intro?.Id, "region_" + rid, "id вступления " + rid);
+            AssertEqual(assault?.Id, "assault_" + rid, "id штурма " + rid);
+            AssertEqual(intro?.Kind, CutsceneDefs.KindRegion, "вид вступления " + rid);
+            AssertEqual(assault?.Kind, CutsceneDefs.KindAssault, "вид штурма " + rid);
+            WarlordDef wd = WarlordDefs.ForRegion(rid);
+            AssertTrue((assault?.Title ?? "").Contains(wd.FirstName), "в титрах штурма имя полководца " + rid);
+            AssertTrue(wd != null && wd.Abilities.Length >= 5, "у полководца штурма есть способности " + rid);
+        }
+        AssertNotNull(CutsceneDefs.Prologue, "пролог");
+        AssertNotNull(CutsceneDefs.Finale, "финал");
+        AssertEqual(CutsceneDefs.Prologue.Kind, CutsceneDefs.KindStory, "вид пролога");
+        AssertEqual(CutsceneDefs.Finale.Kind, CutsceneDefs.KindStory, "вид финала");
+        AssertNull(CutsceneDefs.Find("нет_такой"), "неизвестная катсцена не найдена");
+        AssertTrue(CutsceneDefs.IsRegionIntro("region_forest") && CutsceneDefs.IsAssault("assault_swamp"), "классификация id");
+
+        // Флаги просмотра и миграция старого сейва (CutsceneVersion=0).
+        var rt = new RegionSaveEntry();
+        AssertFalse(rt.IntroCutsceneSeen, "по умолчанию вступление не просмотрено");
+        AssertFalse(rt.AssaultCutsceneSeen, "по умолчанию штурм не просмотрен");
+        var snap = new RegionWorldsSnapshot();
+        AssertEqual(snap.CutsceneVersion, 0, "старый снимок без версии катсцен");
+        var fresh = new RegionWorldsSnapshot { CutsceneVersion = CutsceneDefs.SaveVersion };
+        fresh.Regions.Add(new RegionSaveEntry { RegionId = "forest", Visited = true, IntroCutsceneSeen = true });
+        string json = System.Text.Json.JsonSerializer.Serialize(fresh);
+        RegionWorldsSnapshot back = System.Text.Json.JsonSerializer.Deserialize<RegionWorldsSnapshot>(json);
+        AssertEqual(back?.CutsceneVersion, CutsceneDefs.SaveVersion, "версия катсцен в снимке");
+        AssertTrue(back != null && back.Regions[0].IntroCutsceneSeen, "флаг вступления сохраняется");
+        AssertFalse(back != null && back.Regions[0].AssaultCutsceneSeen, "флаг штурма по умолчанию false");
+        string legacyJson = System.Text.Json.JsonSerializer.Serialize(new RegionWorldsSnapshot
+        {
+            Regions = new List<RegionSaveEntry> { new RegionSaveEntry { RegionId = "swamp", Visited = true, CommanderDefeated = true } }
+        });
+        RegionWorldsSnapshot legacy = System.Text.Json.JsonSerializer.Deserialize<RegionWorldsSnapshot>(legacyJson);
+        AssertEqual(legacy?.CutsceneVersion, 0, "старый сейв: версия катсцен 0 (миграция)");
+        AssertTrue(legacy != null && legacy.Regions[0].Visited && legacy.Regions[0].CommanderDefeated, "старый сейв: регион посещён и взят");
+
+        // Финальная катсцена в StoryState.
+        var st = new StoryState();
+        AssertFalse(st.FinaleCutsceneSeen, "финальная катсцена по умолчанию не просмотрена");
+        st.FinaleSeen = true;
+        st.FinaleCutsceneSeen = true;
+        StoryState stBack = System.Text.Json.JsonSerializer.Deserialize<StoryState>(System.Text.Json.JsonSerializer.Serialize(st));
+        AssertTrue(stBack != null && stBack.FinaleSeen && stBack.FinaleCutsceneSeen, "StoryState: флаг финальной катсцены сохраняется");
+        StoryState legacyStory = System.Text.Json.JsonSerializer.Deserialize<StoryState>("{\"Stage\":3}");
+        AssertFalse(legacyStory != null && legacyStory.FinaleCutsceneSeen, "старый StoryState без поля — катсцена не отмечена");
     }
 }

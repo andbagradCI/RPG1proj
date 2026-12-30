@@ -70,3 +70,6 @@ jobs:
 
       - name: Story smoke (main chain, story points, choices, quests, region gates, finale, journal, save migration)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-story'
+
+      - name: Cutscene smoke (region intros, citadel assaults, prologue, finale, skip/restore, new game)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-cutscenes'

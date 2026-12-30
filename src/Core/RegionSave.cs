@@ -13,6 +13,10 @@ public sealed class RegionSaveEntry
     public bool TrialDone { get; set; }
     public bool AltarDone { get; set; }
     public bool CacheDone { get; set; }
+    /// <summary>Вступительная катсцена первого выхода в регион показана.</summary>
+    public bool IntroCutsceneSeen { get; set; }
+    /// <summary>Катсцена штурма цитадели региона показана.</summary>
+    public bool AssaultCutsceneSeen { get; set; }
     public int SpawnDay { get; set; }
     public List<int> DeadSpawnKeys { get; set; } = new();
     public List<int> TalkedCaptains { get; set; } = new();
@@ -23,6 +27,8 @@ public sealed class RegionSaveEntry
 public sealed class RegionWorldsSnapshot
 {
     public string CurrentRegionId { get; set; } = "forest";
+    /// <summary>Версия полей катсцен: 0 — старый сейв без флагов (мигрируется по Visited/CommanderDefeated).</summary>
+    public int CutsceneVersion { get; set; }
     public List<RegionSaveEntry> Regions { get; set; } = new();
 }
 

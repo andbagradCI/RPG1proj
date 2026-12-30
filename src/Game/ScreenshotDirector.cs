@@ -198,6 +198,13 @@ public partial class ScreenshotDirector : Node
             await Frames(8);
             await Shot("01_cave_hub.png");
 
+            // 30. Катсцена-пролог в пещере (предпросмотр на 1.6 с): плашки, титры, субтитр.
+            _game.DebugStartCutscenePreview(CutsceneDefs.PrologueId, 1.6f);
+            await Frames(4);
+            await Shot("30_cutscene_prologue.png");
+            _game.DebugStopCutscenePreview();
+            await Frames(2);
+
             // 02. Древо (187 нод): полная ветка Силы с крыльями и великим финалом + расширенное пересечение Сила+Ловкость.
             string[] strBuild = BranchGrand("strength").Concat(BranchPartial("agility", 4)).Concat(InterFull(1)).ToArray();
             SetBuild(40, Progression.TotalXpForLevel(40), strBuild);
@@ -231,6 +238,13 @@ public partial class ScreenshotDirector : Node
             p.DebugSetState(PlayerState.Idle, AttackDirection.Overhead);
             await Frames(6);
             await Shot("04_forest_explore.png");
+
+            // 28. Катсцена первого выхода в лес (предпросмотр на 1.7 с): кинокамера, плашки, титул «Лес людей».
+            _game.DebugStartCutscenePreview(CutsceneDefs.RegionIntro("forest").Id, 1.7f);
+            await Frames(4);
+            await Shot("28_cutscene_forest.png");
+            _game.DebugStopCutscenePreview();
+            await Frames(2);
 
             // 10. Рельеф: вид с холма на холмистый лес (добавочный кадр к 04).
             float hillY = Terrain.Height(26f, -56f);
@@ -482,6 +496,12 @@ public partial class ScreenshotDirector : Node
                 _game.Hud.ClearMessages();
                 await Frames(8);
                 await Shot("27_warlord_assault.png");
+                // 29. Катсцена штурма (предпросмотр на 6.2 с): крупный план полководца и его реплика.
+                _game.DebugStartCutscenePreview(CutsceneDefs.Assault("forest").Id, 6.2f);
+                await Frames(4);
+                await Shot("29_cutscene_assault.png");
+                _game.DebugStopCutscenePreview();
+                await Frames(2);
                 p2.DebugSetLock(null);
                 await Frames(2);
             }

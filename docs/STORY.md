@@ -54,7 +54,8 @@
 
 ## 4. Сохранение
 
-- В `user://save.cfg` добавлена секция `story/json` — сериализованный `StoryState`: `Version`, `Stage`, `Flags`, `Choices`, `Chronicle`, `ChoiceNotes`, `CompletedQuests`, `FinaleSeen`, `EpilogueVariant`.
+- В `user://save.cfg` добавлена секция `story/json` — сериализованный `StoryState`: `Version`, `Stage`, `Flags`, `Choices`, `Chronicle`, `ChoiceNotes`, `CompletedQuests`, `FinaleSeen`, `FinaleCutsceneSeen` (M7.7 — финальная катсцена показана), `EpilogueVariant`.
+- С M7.7 сюжетные вехи сопровождаются катсценами на движке: пролог при новой игре/первом запуске без сейва и финал «Право клыка» после закрытия сцены последней печати (`under_throne`); см. [CUTSCENES.md](CUTSCENES.md).
 - `StoryRules.Normalize` при загрузке: чинит коллекции, убирает неизвестные выборы/линии и их флаги, восстанавливает хронику и флаги печатей по текущему шагу, ограничивает `Stage`, доигрывает готовые шаги и фиксирует эпилог при завершённой цепи.
 - `LoadProgress` синхронизирует сюжет с флагами регионов (`Visited`, `CommanderDefeated`, `TrialDone`, `AltarDone`, `CacheDone`) и при необходимости применяет легаси-открытия (`StoryRules.ApplyLegacyUnlocks`).
 - «Новая игра» создаёт чистое `StoryState` (в `InitializeRegions`).
