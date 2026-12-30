@@ -23,7 +23,7 @@ public partial class GameRoot
 
     /// <summary>Автозапуск катсен: в обычной игре и в профильном смоуке; в остальных смоуках/скриншотах выключен.</summary>
     private bool AutoCutscenesEnabled =>
-        !ScreenshotMode && !_smokeForest && !_smokeNemesis && !_smokeCraft && !_smokeRegions && !_smokeStory;
+        !ScreenshotMode && !_smokeForest && !_smokeNemesis && !_smokeCraft && !_smokeRegions && !_smokeStory && !_smokeAudio;
 
     /// <summary>Запуск катсцены по определению (если сцена и мир к ней готовы).</summary>
     public bool StartCutscene(CutsceneDef def)
@@ -41,12 +41,14 @@ public partial class GameRoot
         if (Hud != null) Hud.Visible = false;
         if (CaveMenu != null) CaveMenu.Visible = false;
         _prevCutsceneSkipHeld = Input.IsKeyPressed(Key.Space) || Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.Escape);
+        Sfx.SetCutscene(true);
         Cutscene.Start(def, shots, () => OnCutsceneFinished(def.Id));
         return true;
     }
 
     private void OnCutsceneFinished(string id)
     {
+        Sfx.SetCutscene(false);
         if (Hud != null)
         {
             Hud.Visible = Screen == GameScreen.Forest;
@@ -99,6 +101,7 @@ public partial class GameRoot
     private void AbortCutsceneOnWorldClear()
     {
         _pendingFinaleCutscene = false;
+        Sfx.SetCutscene(false);
         if (Cutscene != null && Cutscene.Active) Cutscene.StopPreview();
         if (CutsceneOverlay != null) CutsceneOverlay.Visible = false;
     }

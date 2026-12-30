@@ -656,6 +656,7 @@ public partial class Enemy
         string line = NemesisDialogue.InFightLine(_captain, "low_hp");
         _game.Hud.PushMessage($"{_captain.Name}: «{line}»", Palette.Hex("#ffd98a"), 2.2f);
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.0f, Palette.Hex("#ff8a5c"), 0.35f);
+        Sfx.PlayAt("boss_enrage", GlobalPosition + new Vector3(0f, 1.2f, 0f), _captain.IsWarlord ? 0f : -3f, 1f);
         CleanseNegative();
         if (_captain.IsWarlord)
         {
@@ -728,13 +729,13 @@ public partial class Enemy
             case TacticNet: DoCaptainNet(t, dir); break;
             case TacticRangerJump: DoRangerJump(t, dir); break;
             case TacticMageBolt: DoMageBolt(t, dir, 1.4); break;
-            case TacticRuneCircle: DoRuneCircle(t); break;
+            case TacticRuneCircle: DoRuneCircle(t); Sfx.PlayAt("ward_shimmer", GlobalPosition + new Vector3(0f, 1.2f, 0f), -3f, 1.15f); break;
             case TacticBlink: DoBlink(t, dir); break;
-            case TacticMageShield: DoMageShield(); break;
+            case TacticMageShield: DoMageShield(); Sfx.PlayAt("ward_shimmer", GlobalPosition + new Vector3(0f, 1.2f, 0f), -2f, 1.05f); break;
             case TacticSmite: DoSmite(t, dir); break;
-            case TacticHeal: DoHeal(); break;
-            case TacticBless: DoBless(); break;
-            case TacticExorcism: DoExorcism(t); break;
+            case TacticHeal: DoHeal(); Sfx.PlayAt("heal_swell", GlobalPosition + new Vector3(0f, 1.2f, 0f), -2f, 1f); break;
+            case TacticBless: DoBless(); Sfx.PlayAt("heal_swell", GlobalPosition + new Vector3(0f, 1.2f, 0f), -4f, 0.88f); break;
+            case TacticExorcism: DoExorcism(t); Sfx.PlayAt("aoe_burst", GlobalPosition + new Vector3(0f, 0.8f, 0f), -2f, 1.1f); break;
         }
         if (_state == EnemyState.Dead || _retreating || _captainFightOver || _state == EnemyState.Stagger) return;
 
@@ -792,6 +793,7 @@ public partial class Enemy
         {
             FxSlash.Spawn(_game.WorldRoot, GlobalPosition, ForwardYaw(), _pendingDir, Palette.Hex("#ffcf8a"), 2.6f, 0.22f);
         }
+        Sfx.PlayAt("swing_heavy", GlobalPosition + new Vector3(0f, 1.3f, 0f), -1f, 1f);
         double dmg = CaptainDamage(dmgMult);
         if (t.IsPlayer)
         {
@@ -824,6 +826,7 @@ public partial class Enemy
         _game.Hud.PushMessage($"{_captain.Name}: таран щитом!", Palette.Hex("#9fb6d8"), 1.2f);
         Vector3 center = GlobalPosition + dirToTarget * 1.3f;
         FxRing.Spawn(_game.WorldRoot, center, 2.2f, Palette.Hex("#9fb6d8"), 0.3f);
+        Sfx.PlayAt("captain_bash", center + new Vector3(0f, 0.9f, 0f), 0f, 1f);
         if (t.IsPlayer)
         {
             PlayerController player = t.Player;
@@ -857,6 +860,7 @@ public partial class Enemy
             Vector3 from = GlobalPosition;
             DashShift(dirToTarget, step);
             FxRing.Spawn(_game.WorldRoot, from, 0.9f, Palette.Hex("#d8c07a"), 0.2f);
+            Sfx.PlayAt("swing_enemy", GlobalPosition + new Vector3(0f, 1.1f, 0f), 0f, 0.9f);
         }
         GetTargetMetrics(t, out float nd, out Vector3 ndir, out float ndy, out _);
         DoCaptainMelee(t, nd, ndir, ndy, 1.5, 0.35f, 1.6f, 1.2);
@@ -1103,11 +1107,13 @@ public partial class Enemy
                 _shieldTimer = 8f;
                 _hasteTimer = 4f;
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.2f, col, 0.4f);
+                Sfx.PlayAt("ward_shimmer", GlobalPosition + new Vector3(0f, 1.3f, 0f), 0f, 1f);
                 break;
             case WarlordAbilityKind.MirrorShield:
                 _shieldHp = (float)(_captainMaxHealth * 0.26);
                 _shieldTimer = 9f;
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.2f, col, 0.4f);
+                Sfx.PlayAt("ward_shimmer", GlobalPosition + new Vector3(0f, 1.3f, 0f), 0f, 1.06f);
                 break;
             case WarlordAbilityKind.Unyielding:
                 _shieldHp = Mathf.Max(_shieldHp, (float)(_captainMaxHealth * 0.18));
@@ -1115,6 +1121,7 @@ public partial class Enemy
                 _warlordUnyielding = 8f;
                 _hasteTimer = 5f;
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.6f, col, 0.45f);
+                Sfx.PlayAt("ward_shimmer", GlobalPosition + new Vector3(0f, 1.3f, 0f), 0f, 0.94f);
                 _game.Hud.PushMessage($"{_captain.Name}: не сбить с ног!", col, 1.6f);
                 break;
             case WarlordAbilityKind.RamCharge:
@@ -1126,6 +1133,8 @@ public partial class Enemy
                     FxSlash.Spawn(_game.WorldRoot, from, Mathf.Atan2(-dir.X, -dir.Z), AttackDirection.Thrust, col, 3.0f, 0.24f);
                     FxRing.Spawn(_game.WorldRoot, from, 1.3f, col, 0.22f);
                     FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.5f, col, 0.28f);
+                    Sfx.PlayAt("captain_bash", from + new Vector3(0f, 1.0f, 0f), 0f, 1.06f);
+                    Sfx.PlayAt("swing_heavy", GlobalPosition + new Vector3(0f, 1.3f, 0f), 0f, 1f);
                     if (_game.Player != null) _game.Player.AddCameraShake(0.55f);
                     GetTargetMetrics(t, out float nd, out Vector3 ndir, out float ndy, out _);
                     DoCaptainMelee(t, nd, ndir, ndy, 1.65, 0.7f, 1.3f, 1.25);
@@ -1150,6 +1159,7 @@ public partial class Enemy
                     ally.HealFraction(0.16);
                 }
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.8f, col, 0.5f);
+                Sfx.PlayAt("war_horn", GlobalPosition + new Vector3(0f, 1.4f, 0f), 0f, 1f);
                 _game.Hud.PushMessage($"{_captain.Name}: свита воспрянула духом!", col, 1.5f);
                 break;
             case WarlordAbilityKind.HealingLight:
@@ -1162,6 +1172,7 @@ public partial class Enemy
                     FxRing.Spawn(_game.WorldRoot, ally.GlobalPosition, 1.0f, col, 0.3f);
                 }
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, col, 0.45f);
+                Sfx.PlayAt("heal_swell", GlobalPosition + new Vector3(0f, 1.3f, 0f), 0f, 1f);
                 break;
             case WarlordAbilityKind.ChainsOfFaith:
                 SpawnWarlordAoe(t.Pos, 2.9f, 0.85f, 0.5, col, "Цепи веры", root: 1.7f);
@@ -1179,6 +1190,7 @@ public partial class Enemy
                 _shieldTimer = Mathf.Max(_shieldTimer, 9f);
                 _damageBuffTimer = 8f;
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 2.4f, col, 0.45f);
+                Sfx.PlayAt("boss_enrage", GlobalPosition + new Vector3(0f, 1.3f, 0f), -2f, 1.06f);
                 SpawnWarlordMinions(new[] { "fanatic", "fanatic", "fanatic" }, col);
                 break;
             case WarlordAbilityKind.ArrowVolley:
@@ -1242,6 +1254,7 @@ public partial class Enemy
 
     private void RadialWarlordSlam(CombatTarget t, bool playerMode, float radius, double dmgMult, float stagger, float push, Color col, AttackDirection dir, string label)
     {
+        Sfx.PlayAt(label != null && label.Contains("экзорцизм") ? "aoe_burst" : "ground_slam", GlobalPosition + new Vector3(0f, 0.5f, 0f), 0f, 1f);
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, radius, col, 0.4f);
         FxSlash.Spawn(_game.WorldRoot, GlobalPosition, ForwardYaw(), AttackDirection.Overhead, col, radius * 1.25f, 0.28f);
         if (_game.Player != null) _game.Player.AddCameraShake(0.6f);
@@ -1327,7 +1340,11 @@ public partial class Enemy
             spawned++;
             FxRing.Spawn(_game.WorldRoot, minion.GlobalPosition, 0.9f, col, 0.32f);
         }
-        if (spawned > 0) _game.Hud.PushMessage($"{_captain.Name}: подкрепление ({spawned})!", col, 1.3f);
+        if (spawned > 0)
+        {
+            Sfx.PlayAt("summon_call", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
+            _game.Hud.PushMessage($"{_captain.Name}: подкрепление ({spawned})!", col, 1.3f);
+        }
     }
 
     private void Speak(string trigger)
@@ -1345,6 +1362,7 @@ public partial class Enemy
             if (aoe.Timer > 0f) continue;
             _aoes.RemoveAt(i);
             FxRing.Spawn(_game.WorldRoot, aoe.Pos, aoe.Radius, aoe.Color, 0.4f);
+            Sfx.PlayAt("aoe_burst", aoe.Pos + new Vector3(0f, 0.5f, 0f), 0f, 1f);
             if (aoe.HitsPlayer)
             {
                 if (player != null && player.State != PlayerState.Dead)

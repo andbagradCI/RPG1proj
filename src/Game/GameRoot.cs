@@ -151,6 +151,10 @@ public partial class GameRoot : Node
     private bool _cutscenesSmokeDone;
     private bool _cutscenesSmokeOk = true;
     private string _cutscenesSmokeFail = "";
+    private bool _smokeAudio;
+    private bool _audioSmokeDone;
+    private bool _audioSmokeOk = true;
+    private string _audioSmokeFail = "";
     private float _smokeTimer;
     private int _smokeStage;
     private bool _smokeTerrainChecked;
@@ -184,9 +188,10 @@ public partial class GameRoot : Node
             if (a == "--smoke-regions") _smokeRegions = true;
             if (a == "--smoke-story") _smokeStory = true;
             if (a == "--smoke-cutscenes") _smokeCutscenes = true;
+            if (a == "--smoke-audio") _smokeAudio = true;
         }
         ScreenshotModeActive = ScreenshotMode;
-        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes) SuppressSave = true;
+        if (_smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes || _smokeAudio) SuppressSave = true;
 
         _uiLayer = new CanvasLayer { Layer = 10 };
         AddChild(_uiLayer);
@@ -223,9 +228,11 @@ public partial class GameRoot : Node
         _uiLayer.AddChild(CutsceneOverlay);
         Cutscene = new CutsceneController(this, CutsceneOverlay);
 
+        AddChild(new AudioDirector { Name = "Audio" });
+
         InitializeRegions(FixedSeed);
         RecomputeBuild();
-        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes;
+        bool isSmoke = _smokeForest || _smokeNemesis || _smokeCraft || _smokeRegions || _smokeStory || _smokeCutscenes || _smokeAudio;
         bool hadSave = FileAccess.FileExists(SavePath);
         if (!ScreenshotMode && !isSmoke) LoadProgress();
         RecomputeBuild();
@@ -274,6 +281,10 @@ public partial class GameRoot : Node
         if (_smokeCutscenes)
         {
             CallDeferred(nameof(RunCutscenesSmoke));
+        }
+        if (_smokeAudio)
+        {
+            CallDeferred(nameof(RunAudioSmoke));
         }
     }
 
@@ -1095,6 +1106,16 @@ public partial class GameRoot : Node
             }
             return;
         }
+        if (_smokeAudio)
+        {
+            if (_audioSmokeDone)
+            {
+                _audioSmokeDone = false;
+                GD.Print($"[smoke] audio ok={_audioSmokeOk}{(_audioSmokeOk ? "" : " fail=" + _audioSmokeFail)}");
+                GetTree().Quit(_audioSmokeOk ? 0 : 1);
+            }
+            return;
+        }
         if (_smokeForest)
         {
             _smokeTimer += DeltaF;
@@ -1443,6 +1464,7 @@ public partial class GameRoot : Node
         _dialogueScene = scene;
         _dialogueSpeaker = speaker;
         _dialoguePostEscape = postEscape;
+        Sfx.Play2D("ui_open", -2f);
         DialogueHover = -1;
         _postEscapeAutoTimer = 0f;
         if (speaker != null && speaker.Captain != null && Nemesis != null)
@@ -1459,6 +1481,7 @@ public partial class GameRoot : Node
         _dialogueScene = null;
         _dialogueSpeaker = null;
         _dialoguePostEscape = false;
+        Sfx.Play2D("ui_close", -3f);
         DialogueClosed?.Invoke();
         Hud.QueueRedraw();
         TryStartPendingFinaleCutscene();
@@ -1505,6 +1528,7 @@ public partial class GameRoot : Node
     public void ChooseDialogueOption(DialogueOption option)
     {
         if (option == null || _dialogueScene == null) return;
+        Sfx.Play2D("ui_click", -2f);
         Enemy speaker = _dialogueSpeaker;
         DialogueAction action = option.Action;
         CaptainState cap = speaker != null ? speaker.Captain : null;
@@ -1636,10 +1660,18 @@ public partial class GameRoot : Node
     public bool TryCraftItem(int tier, EquipmentSlot slot, CaptainArchetype arch)
     {
         NemesisRegionDef region = NemesisDefs.Region(CraftingDefs.RegionIdOfTier(tier));
-        if (!CraftingRules.Craft(Wallet, Equipment, region, slot, arch)) return false;
+        if (!CraftingRules.Craft(Wallet, Equipment, region, slot, arch))
+        {
+            if (CraftScreen != null && CraftScreen.Visible) Sfx.Play2D("ui_deny", -2f);
+            return false;
+        }
         RecomputeBuild();
         SaveProgress();
-        if (CraftScreen != null && CraftScreen.Visible) CraftScreen.QueueRedraw();
+        if (CraftScreen != null && CraftScreen.Visible)
+        {
+            Sfx.Play2D("ui_craft");
+            CraftScreen.QueueRedraw();
+        }
         return true;
     }
 
@@ -1944,6 +1976,7 @@ public partial class GameRoot : Node
             return false;
         }
         rt.AssaultArmed = !rt.AssaultArmed;
+        Sfx.Play2D("ui_confirm", -2f);
         WarlordDef def = WarlordDefs.ForRegion(_regionId);
         CaveMenu.Note = rt.AssaultArmed
             ? $"План штурма готов: идите к цитадели ({def.FirstName} «{def.Epithet}»), коснитесь «шва» у ворот и начните штурм (F)."
@@ -2187,11 +2220,22 @@ public partial class GameRoot : Node
         Input.MouseMode = Input.MouseModeEnum.Visible;
 
         RecomputeBuild();
+        Sfx.SetCutscene(false);
+        Sfx.StopOneShots();
+        Sfx.SetAmbience("amb_cave");
         SaveProgress();
     }
 
     /// <summary>Выход в текущий выбранный регион (совместимость для F/Enter и smoke-прогонов).</summary>
     public void EnterForest() => EnterRegion(_regionId);
+
+    private static string AmbienceForRegion(string regionId) => regionId switch
+    {
+        "swamp" => "amb_swamp",
+        "highlands" => "amb_highlands",
+        "underground" => "amb_underground",
+        _ => "amb_forest",
+    };
 
     public void EnterRegion(string regionId)
     {
@@ -2242,6 +2286,9 @@ public partial class GameRoot : Node
         MapScreen.Close();
         Input.MouseMode = Input.MouseModeEnum.Captured;
         Hud.PushMessage(RegionIntro(regionId), Palette.Hex("#ffd98a"), 3.0f);
+        Sfx.SetCutscene(false);
+        Sfx.StopOneShots();
+        Sfx.SetAmbience(AmbienceForRegion(regionId));
         NotifyStory(StoryRules.RegionFlag(regionId));
         SaveProgress();
         // Первый выход в локацию: вступительная катсцена (один раз на регион).
@@ -2602,12 +2649,14 @@ public partial class GameRoot : Node
         if (Screen != GameScreen.Cave) return;
         CaveMenu.Visible = false;
         TreeScreen.Open();
+        Sfx.Play2D("ui_open");
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
     public void CloseTree()
     {
         TreeScreen.Close();
+        Sfx.Play2D("ui_close");
         if (Screen == GameScreen.Cave)
         {
             CaveMenu.Visible = true;
@@ -2620,12 +2669,14 @@ public partial class GameRoot : Node
         if (Screen != GameScreen.Cave) return;
         CaveMenu.Visible = false;
         JournalScreen.Open();
+        Sfx.Play2D("ui_open");
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
     public void CloseJournal()
     {
         JournalScreen.Close();
+        Sfx.Play2D("ui_close");
         if (Screen == GameScreen.Cave)
         {
             CaveMenu.Visible = true;
@@ -2638,12 +2689,14 @@ public partial class GameRoot : Node
         if (Screen != GameScreen.Cave) return;
         CaveMenu.Visible = false;
         StoryScreen.Open();
+        Sfx.Play2D("ui_open");
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
     public void CloseStory()
     {
         StoryScreen.Close();
+        Sfx.Play2D("ui_close");
         if (Screen == GameScreen.Cave)
         {
             CaveMenu.Visible = true;
@@ -2686,12 +2739,14 @@ public partial class GameRoot : Node
         if (Screen != GameScreen.Cave) return;
         CaveMenu.Visible = false;
         CraftScreen.Open();
+        Sfx.Play2D("ui_open");
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
     public void CloseCraft()
     {
         CraftScreen.Close();
+        Sfx.Play2D("ui_close");
         if (Screen == GameScreen.Cave)
         {
             CaveMenu.Visible = true;
@@ -2703,12 +2758,14 @@ public partial class GameRoot : Node
     {
         if (Screen != GameScreen.Forest || Player == null || Player.State == PlayerState.Dead) return;
         MapScreen.Open();
+        Sfx.Play2D("ui_open", -2f);
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
     public void CloseMap()
     {
         MapScreen.Close();
+        Sfx.Play2D("ui_close", -2f);
         Input.MouseMode = Input.MouseModeEnum.Captured;
     }
 
@@ -2965,6 +3022,7 @@ public partial class GameRoot : Node
         {
             Hud.PushMessage(StoryDefs.StageToast(stage), Palette.Hex("#e6d6a8"), 2.4f);
         }
+        if (update.UnlockedRegions.Count > 0) Sfx.Play2D("seal_break", -2f);
         foreach (string regionId in update.UnlockedRegions)
         {
             bool hasLevel = Progress.Level >= RegionUnlock.RequiredLevel(regionId);
@@ -3003,6 +3061,7 @@ public partial class GameRoot : Node
                 rt.AltarDone = true;
                 RecomputeBuild();
                 if (Player != null) Player.RefreshDerived(Build.Derived);
+                Sfx.PlayAt("altar_activate", new Vector3(p.X, RegionLayouts.Current.Height(p.X, p.Z) + 1.2f, p.Z), 0f, 0.95f);
                 {
                     StatType st = RegionLayouts.Current.AltarStat;
                     Hud.PushMessage($"{p.NameRu}: +1 {StatInfo.RuName(st)} навсегда!", Palette.Hex("#f0e0a8"), 3.0f);
@@ -3017,6 +3076,8 @@ public partial class GameRoot : Node
                     return;
                 }
                 rt.CacheDone = true;
+                Sfx.PlayAt("altar_activate", new Vector3(p.X, RegionLayouts.Current.Height(p.X, p.Z) + 0.9f, p.Z), -3f, 1.25f);
+                Sfx.Play2D("ui_open", -4f);
                 {
                     NemesisRegionDef region = CurrentRegion;
                     for (int i = 0; i < 2 && i < region.CampResources.Length; i++)
@@ -3051,6 +3112,8 @@ public partial class GameRoot : Node
             e.Alert();
             _trialEnemies.Add(e);
         }
+        Sfx.PlayAt("summon_call", center + new Vector3(0f, 1.2f, 0f), -2f, 1.05f);
+        Sfx.PlayAt("seal_break", center + new Vector3(0f, 1.0f, 0f), -4f, 1.1f);
         Hud.PushMessage($"{p.NameRu}: стражи пробудились! ({ids.Length})", Palette.Hex("#ff9a5c"), 2.4f);
     }
 

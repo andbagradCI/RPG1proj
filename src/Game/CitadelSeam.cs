@@ -24,6 +24,7 @@ public partial class CitadelSeam : Node3D
     private ShaderMaterial _mat;
     private OmniLight3D _light;
     private Node3D _frame;
+    private AudioStreamPlayer3D _hum;
     private MeshInstance3D[] _crystals = System.Array.Empty<MeshInstance3D>();
 
     public void Place(CampDef citadel, float groundY, Color color)
@@ -105,6 +106,7 @@ public partial class CitadelSeam : Node3D
             OmniRange = 9f,
         };
         AddChild(_light);
+        _hum = Sfx.AttachLoop3D(this, "seam_hum", V(0f, 2.6f, 0f), 0f, 1f);
     }
 
     private static void AddFacet(Node3D parent, Mesh mesh, Vector3 pos, Vector3 scale, Material mat)
@@ -184,6 +186,19 @@ void fragment() {
         if (_shape != null) _shape.SetDeferred(CollisionShape3D.PropertyName.Disabled, !sealedNow);
         bool open = !sealedNow;
         Visible = !open;
+        if (_hum != null && IsInstanceValid(_hum))
+        {
+            if (open)
+            {
+                _hum.Stop();
+            }
+            else
+            {
+                _hum.VolumeDb = AssaultActive ? -14f : -17f;
+                _hum.PitchScale = AssaultActive ? 1.14f : 1f;
+                if (!_hum.Playing) _hum.Play();
+            }
+        }
         if (open) return;
         _mat?.SetShaderParameter("intensity", AssaultActive ? 1.9f : 0.95f);
         _mat?.SetShaderParameter("seal_mix", AssaultActive ? 1.0f : 0.12f);

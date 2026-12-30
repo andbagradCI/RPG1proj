@@ -104,6 +104,7 @@ public partial class CraftScreen : Control
         else if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
         {
             _mouse = mb.Position;
+            Sfx.Play2D("ui_click", -3f);
             HandleClick(mb.Position);
         }
     }

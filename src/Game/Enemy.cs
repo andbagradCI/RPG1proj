@@ -816,6 +816,13 @@ public partial class Enemy : CharacterBody3D
         {
             case MeleeOutcome.Hit:
             {
+                string hitSfx = _captain != null ? "hit_armor" : Def.Id switch
+                {
+                    "shieldman" => "hit_shield",
+                    "spearman" => "hit_armor",
+                    _ => "hit_flesh",
+                };
+                Sfx.PlayAt(hitSfx, GlobalPosition + new Vector3(0f, 1.25f, 0f), -1f, 1f);
                 double applied = ApplyIncomingDamage(res.Damage, false, source, fromPlayer);
                 res.Damage = applied;
                 if (_state == EnemyState.Dead || _retreating) break;
@@ -835,12 +842,14 @@ public partial class Enemy : CharacterBody3D
                 break;
             }
             case MeleeOutcome.Blocked:
+                Sfx.PlayAt("enemy_block", GlobalPosition + new Vector3(0f, 1.25f, 0f), 0f, 1f);
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 _staminaIdleTimer = 0f;
                 if (Stamina <= 0.001)
                 {
                     Stamina = 40;
                     ApplyStaggerHit(Balance.EnemyGuardBreakStagger, "guardbreak");
+                    Sfx.PlayAt("guard_break", GlobalPosition + new Vector3(0f, 0.8f, 0f), 0f, 1f);
                     _game.Hud.PushMessage("Защита сломана!", Palette.Hex("#ffb347"), 0.8f);
                 }
                 else if (_state == EnemyState.Blocking)
@@ -850,6 +859,8 @@ public partial class Enemy : CharacterBody3D
                 break;
             case MeleeOutcome.GuardBroken:
             {
+                Sfx.PlayAt("guard_break", GlobalPosition + new Vector3(0f, 0.8f, 0f), 0f, 1f);
+                Sfx.PlayAt("hit_armor", GlobalPosition + new Vector3(0f, 1.25f, 0f), -2f, 0.95f);
                 double applied = ApplyIncomingDamage(res.Damage, false, source, fromPlayer);
                 res.Damage = applied;
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
@@ -870,6 +881,7 @@ public partial class Enemy : CharacterBody3D
                 break;
             }
             case MeleeOutcome.Parried:
+                Sfx.PlayAt("parry", GlobalPosition + new Vector3(0f, 1.3f, 0f), -3f, 1.06f);
                 break;
         }
         return res;
@@ -901,6 +913,7 @@ public partial class Enemy : CharacterBody3D
             ApplySlow(0.45f, 2.2f);
             if (raw <= 0) return;
         }
+        Sfx.PlayAt(magic ? "magic_hit_player" : "hit_flesh", GlobalPosition + new Vector3(0f, 1.2f, 0f), -6f, 1.05f);
         ApplyIncomingDamage(raw, magic, string.IsNullOrEmpty(kind) ? "enemy_magic" : kind, false);
     }
 
@@ -956,6 +969,8 @@ public partial class Enemy : CharacterBody3D
         _spacingTimer = 0f;
         _incomingAttackerEnemy = null;
         Velocity = Vector3.Zero;
+        string deathSfx = _captain != null ? (_captain.IsWarlord ? "warlord_death" : "captain_death") : "enemy_death";
+        Sfx.PlayAt(deathSfx, GlobalPosition + new Vector3(0f, 0.8f, 0f), 0f, 1f);
         if (_collider != null) _collider.SetDeferred(CollisionShape3D.PropertyName.Disabled, true);
         _game.OnEnemyKilled(this);
     }

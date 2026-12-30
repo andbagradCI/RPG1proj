@@ -165,6 +165,7 @@ public partial class TreeScreen : Control
             {
                 if (mb.Pressed)
                 {
+                    Sfx.Play2D("ui_click", -4f);
                     _lmbDown = true;
                     _dragging = false;
                     _pressPos = pos;

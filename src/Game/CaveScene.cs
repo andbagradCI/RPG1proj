@@ -276,6 +276,7 @@ public partial class CaveScene : Node3D
         _flickers.Add((keyLight, 1.9f, 2.0f, 2.1f));
         var fireGlow = GlowQuad(this, fire + V(0f, 0.9f, 0f), 5.2f, Palette.Hex("#ff9a3c"), 0.42f);
         _glows.Add((fireGlow, Palette.Hex("#ff9a3c"), 0.0f, 0.08f));
+        Sfx.AttachLoop3D(this, "campfire_loop", fire + V(0f, 0.4f, 0f), 0.5f, 0.95f);
 
         // Искры над костром.
         var embers = new CpuParticles3D

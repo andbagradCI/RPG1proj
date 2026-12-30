@@ -1265,6 +1265,7 @@ public static class CampProps
         Palette.Cylinder(0f, 0.17f, 0.56f, s.FireOuter, V(-0.26f, 0.57f, 0.08f), 5, true, node).Rotation = V(0.05f, 0f, 0.38f);
         Palette.Cylinder(0f, 0.15f, 0.48f, s.FireInner, V(0.24f, 0.55f, -0.1f), 5, true, node).Rotation = V(-0.1f, 0f, -0.36f);
         AddGlow(node, V(0f, 0.85f, 0f), 3.4f, s.FireLight, 0.4f);
+        Sfx.AttachLoop3D(node, "campfire_loop", new Vector3(0f, 0.4f, 0f), 0f, 1f);
 
         if (withTripod)
         {
@@ -1331,6 +1332,7 @@ public static class CampProps
         Palette.Cylinder(0f, 0.17f, 0.6f, s.FireOuter, V(-0.28f, 1.62f, 0.06f), 5, true, node).Rotation = V(0.05f, 0f, 0.36f);
         Palette.Cylinder(0f, 0.16f, 0.56f, s.FireInner, V(0.27f, 1.6f, -0.06f), 5, true, node).Rotation = V(-0.08f, 0f, -0.34f);
         AddGlow(node, V(0f, 1.9f, 0f), 3.8f, s.FireLight, 0.4f);
+        Sfx.AttachLoop3D(node, "campfire_loop", new Vector3(0f, 1.35f, 0f), -5f, 0.82f);
         node.AddChild(new OmniLight3D
         {
             Position = V(0f, 2.15f, 0f),

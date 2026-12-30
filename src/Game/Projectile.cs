@@ -110,6 +110,17 @@ public partial class Projectile : Node3D
                 Palette.Sphere(0.11f, Palette.Hex("#ffffff"), Vector3.Zero, true, this);
                 break;
         }
+        if (!_spec.FromPlayer)
+        {
+            string sfx = _spec.Kind switch
+            {
+                "arrow" => "arrow_shot",
+                "net" => "net_throw",
+                "holy_bolt" => "holy_cast",
+                _ => "enemy_magic_cast",
+            };
+            Sfx.PlayAt(sfx, _spec.Position + new Vector3(0f, 1.25f, 0f), 0f, 1f);
+        }
     }
 
     public override void _PhysicsProcess(double delta)
@@ -198,12 +209,14 @@ public partial class Projectile : Node3D
         {
             _game.DealSpellDamage(e, _spec.Damage, true, 0.3f, "fire_bolt");
             FxRing.Spawn(_game.WorldRoot, e.GlobalPosition, 1.3f, Palette.Hex("#ff8a3d"), 0.25f);
+            Sfx.PlayAt("fire_bolt_impact", e.GlobalPosition + new Vector3(0f, 1.1f, 0f), 0f, 1f);
         }
         else if (_spec.Kind == "spirit_bolt")
         {
             _game.DealSpellDamage(e, _spec.Damage, true, 0.15f, "spirit_bolt");
             e.ApplySlow(0.75f, 2.0f);
             FxRing.Spawn(_game.WorldRoot, e.GlobalPosition, 1.2f, Palette.Hex("#6fe3d0"), 0.25f);
+            Sfx.PlayAt("spirit_bolt_impact", e.GlobalPosition + new Vector3(0f, 1.1f, 0f), 0f, 1f);
         }
         QueueFree();
     }
@@ -212,6 +225,7 @@ public partial class Projectile : Node3D
     {
         FxRing.Spawn(_game.WorldRoot, _spec.TargetPoint, _spec.ExplosionRadius, Palette.Hex("#ff7a2f"), 0.5f);
         FxRing.Spawn(_game.WorldRoot, _spec.TargetPoint, _spec.ExplosionRadius * 0.6f, Palette.Hex("#ffe08a"), 0.35f);
+        Sfx.PlayAt(_spec.Kind == "fire_rune" ? "fire_rune_burst" : "shockwave", _spec.TargetPoint + new Vector3(0f, 0.5f, 0f), 0f, 1f);
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;

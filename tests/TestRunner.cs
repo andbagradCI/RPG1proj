@@ -151,6 +151,9 @@ public partial class TestRunner : Node
         Run("Story.LayoutsAndScenes", Story_LayoutsAndScenes);
         Run("Cutscenes.DefsAndState", Cutscenes_DefsAndState);
 
+        // 13. Звук (M7.8)
+        Run("Audio.Catalog", Audio_Catalog);
+
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
     }
@@ -5912,5 +5915,73 @@ public partial class TestRunner : Node
         AssertTrue(stBack != null && stBack.FinaleSeen && stBack.FinaleCutsceneSeen, "StoryState: флаг финальной катсцены сохраняется");
         StoryState legacyStory = System.Text.Json.JsonSerializer.Deserialize<StoryState>("{\"Stage\":3}");
         AssertFalse(legacyStory != null && legacyStory.FinaleCutsceneSeen, "старый StoryState без поля — катсцена не отмечена");
+    }
+    private static void Audio_Catalog()
+    {
+        AssertEqual(SoundDefs.All.Count, 60, "звуков в каталоге");
+        var ids = new HashSet<string>();
+        var categories = new HashSet<SoundCategory>();
+        int variants = 0, loops = 0, stereo = 0, twoD = 0, ambient = 0;
+        foreach (SoundDef d in SoundDefs.All)
+        {
+            AssertFalse(string.IsNullOrWhiteSpace(d.Id), "id звука");
+            AssertTrue(ids.Add(d.Id), "id звука уникален: " + d.Id);
+            AssertFalse(string.IsNullOrWhiteSpace(d.Description), d.Id + ": описание");
+            AssertTrue(d.Variants >= 1 && d.Variants <= 4, d.Id + ": число вариантов 1..4");
+            AssertTrue(d.VolumeDb >= -40f && d.VolumeDb <= 6f, d.Id + ": громкость в разумных пределах");
+            AssertTrue(d.MaxDistance > 0f && d.UnitSize > 0f, d.Id + ": дистанция и unit size");
+            AssertTrue(d.PitchJitter >= 0f && d.PitchJitter <= 0.25f, d.Id + ": разброс высоты тона");
+            AssertTrue(d.MinInterval >= 0f, d.Id + ": анти-наслаивание");
+            categories.Add(d.Category);
+            variants += d.Variants;
+            if (d.Looped)
+            {
+                loops++;
+                AssertEqual(d.MinInterval, 0f, d.Id + ": у цикла нет анти-наслаивания");
+                AssertEqual(d.PitchJitter, 0f, d.Id + ": у цикла нет разброса высоты");
+            }
+            if (d.Stereo)
+            {
+                stereo++;
+                AssertTrue(d.Category == SoundCategory.Ambient && d.Looped && d.TwoD, d.Id + ": стерео только у фоновой атмосферы");
+            }
+            if (d.TwoD) twoD++;
+            if (d.Category == SoundCategory.Ambient) ambient++;
+        }
+        AssertEqual(categories.Count, 7, "все 7 категорий звука задействованы");
+        AssertEqual(variants, 122, "суммарно вариантов");
+        AssertEqual(loops, 7, "циклы: 5 атмосфер + костёр + гул шва");
+        AssertEqual(stereo, 5, "стерео-потоков: 5 атмосфер");
+        AssertEqual(ambient, 5, "фоновых атмосфер");
+        AssertEqual(twoD, 12, "2D-звуков: 6 UI + печать + 5 атмосфер");
+
+        AssertNull(SoundDefs.Get(null), "Get(null)");
+        AssertNull(SoundDefs.Get(""), "Get(\"\")");
+        AssertNull(SoundDefs.Get("нет_такого"), "неизвестный звук");
+        AssertFalse(SoundDefs.Exists("нет_такого"), "Exists для неизвестного");
+        AssertEqual(SoundDefs.Get("parry")?.Category, SoundCategory.Combat, "parry — бой");
+        AssertEqual(SoundDefs.Get("hit_flesh")?.Variants, 4, "hit_flesh — 4 варианта");
+        AssertTrue(SoundDefs.Exists("step_soft") && SoundDefs.Exists("step_hard"), "шаги игрока");
+        AssertTrue(SoundDefs.Exists("player_death") && SoundDefs.Exists("player_hurt"), "урон/смерть игрока");
+        AssertTrue(SoundDefs.Exists("enemy_death") && SoundDefs.Exists("captain_death") && SoundDefs.Exists("warlord_death"), "смерти врагов");
+        AssertTrue(SoundDefs.Exists("fire_bolt_cast") && SoundDefs.Exists("spirit_bolt_cast") && SoundDefs.Exists("fire_rune_cast") && SoundDefs.Exists("spirit_summon"), "способности игрока");
+        AssertTrue(SoundDefs.Exists("war_horn") && SoundDefs.Exists("ward_shimmer") && SoundDefs.Exists("ground_slam") && SoundDefs.Exists("boss_enrage"), "способности полководцев");
+        AssertTrue(SoundDefs.Get("campfire_loop")?.Looped == true && SoundDefs.Get("seam_hum")?.Looped == true, "пространственные циклы");
+        AssertTrue(SoundDefs.Get("campfire_loop")?.TwoD == false, "костёр — 3D-цикл");
+        AssertTrue(SoundDefs.Get("seal_break")?.TwoD == true && SoundDefs.Get("seal_break")?.Looped == false, "слом печати — 2D-стингер");
+        foreach (string region in new[] { "cave", "forest", "swamp", "highlands", "underground" })
+        {
+            SoundDef amb = SoundDefs.Get("amb_" + region);
+            AssertNotNull(amb, "атмосфера " + region);
+            AssertTrue(amb != null && amb.Category == SoundCategory.Ambient && amb.Looped && amb.Stereo && amb.TwoD, "атмосфера " + region + ": стерео-цикл 2D");
+        }
+        foreach (string ui in new[] { "ui_click", "ui_confirm", "ui_deny", "ui_open", "ui_close", "ui_craft" })
+        {
+            SoundDef d = SoundDefs.Get(ui);
+            AssertTrue(d != null && d.Category == SoundCategory.Ui && d.TwoD && !d.Looped, "UI-звук " + ui);
+        }
+        // Вариативность боевых/фоновых звуков (без чистых «аркадных» одиночных пиков).
+        AssertTrue(SoundDefs.Get("hit_armor").Variants >= 3 && SoundDefs.Get("hit_shield").Variants >= 3 && SoundDefs.Get("parry").Variants >= 3, "варианты попаданий");
+        AssertTrue(SoundDefs.Get("swing_light").Variants >= 4 && SoundDefs.Get("step_soft").Variants >= 4 && SoundDefs.Get("enemy_death").Variants >= 4, "варианты движения/смерти");
     }
 }

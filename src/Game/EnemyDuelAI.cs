@@ -994,6 +994,7 @@ public partial class Enemy
             FxRing.Spawn(_game.WorldRoot, from, radius, color, 0.25f);
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, radius, color, 0.25f);
         }
+        Sfx.PlayAt("blink_whoosh", from + new Vector3(0f, 1.0f, 0f), 0f, 1f);
         return true;
     }
 
@@ -1410,6 +1411,8 @@ public partial class Enemy
             float yaw = Mathf.Atan2(-f.X, -f.Z);
             Color slashCol = Def.Id == "fanatic" ? Palette.Hex("#ffd36a") : Palette.Hex("#ffb27a");
             FxSlash.Spawn(_game.WorldRoot, GlobalPosition, yaw, _pendingDir, slashCol, Def.Id == "spearman" ? 3.0f : 2.2f, 0.2f);
+            bool heavy = Def.Id == "fanatic" || Def.Id == "woodcutter" || Def.Id == "spearman";
+            Sfx.PlayAt(heavy ? "swing_heavy" : "swing_enemy", GlobalPosition + new Vector3(0f, 1.25f, 0f), heavy ? -3f : -2f, Def.Id == "spearman" ? 1.07f : 1f);
         }
 
         CombatTarget t = ResolveWindupTarget();

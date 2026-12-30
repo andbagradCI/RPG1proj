@@ -73,3 +73,6 @@ jobs:
 
       - name: Cutscene smoke (region intros, citadel assaults, prologue, finale, skip/restore, new game)
         run: '"$GODOT_BIN" --headless --path . -- --smoke-cutscenes'
+
+      - name: Audio smoke (procedural SFX catalog, valid streams, pools, loops, ambience switching, cutscene ducking)
+        run: '"$GODOT_BIN" --headless --path . -- --smoke-audio'

@@ -47,6 +47,7 @@ public partial class CaveMenu : Control
         else if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
         {
             _mouse = mb.Position;
+            Sfx.Play2D("ui_click", -2f);
             if (_forestRect.HasPoint(mb.Position))
             {
                 _confirmNew = false;

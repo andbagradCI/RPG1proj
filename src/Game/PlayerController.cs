@@ -554,6 +554,7 @@ public partial class PlayerController : CharacterBody3D
         if (_rootTimer > 0f) speedMult = 0f;
         if (_slowTimer > 0f) speedMult *= _slowMoveMult;
         ApplyGravityAndMove(dt, speedMult);
+        UpdateFootsteps(dt);
 
         if (_state == PlayerState.Idle && Velocity.LengthSquared() > 0.2f)
         {
@@ -562,6 +563,33 @@ public partial class PlayerController : CharacterBody3D
 
         UpdateCamera();
         UpdateModelPose();
+    }
+
+    private float _stepAccum;
+    private bool _stepHardNext;
+
+    /// <summary>Шаги тяжёлого тролля: по земле/траве — мягкий удар, по помосту и камню тоннелей — жёсткий.</summary>
+    private void UpdateFootsteps(float dt)
+    {
+        if (_state == PlayerState.Dead || _state == PlayerState.Leap || _state == PlayerState.Dodge || !IsOnFloor())
+        {
+            return;
+        }
+        float speed = new Vector2(Velocity.X, Velocity.Z).Length();
+        if (speed < 1.2f)
+        {
+            _stepAccum = Mathf.Min(_stepAccum, 1.6f);
+            return;
+        }
+        _stepAccum += speed * dt;
+        float stride = 2.15f + Mathf.Clamp((speed - 6f) * 0.08f, 0f, 0.5f);
+        if (_stepAccum < stride) return;
+        _stepAccum = 0f;
+        string region = RegionLayouts.Current.RegionId;
+        bool hard = GlobalPosition.Y > 2.2f || region == "underground" || (region == "highlands" && _stepHardNext);
+        _stepHardNext = !_stepHardNext;
+        string id = hard ? "step_hard" : "step_soft";
+        Sfx.PlayAt(id, GlobalPosition + new Vector3(0f, 0.12f, 0f), 0f, 1f);
     }
 
     private void TickTimers(float dt)
@@ -773,6 +801,7 @@ public partial class PlayerController : CharacterBody3D
         _lungeDir = AttackForward();
         _lungeTimer = 0.22f;
         AddCameraShake(0.1f);
+        Sfx.PlayAt(_attackDir == AttackDirection.Overhead ? "swing_heavy" : "swing_light", GlobalPosition + new Vector3(0f, 1.2f, 0f), -1f, 1f);
     }
 
     private void FaceCameraOrTarget()
@@ -979,6 +1008,7 @@ public partial class PlayerController : CharacterBody3D
         _state = PlayerState.Dodge;
         FxRing.Spawn(_game.WorldRoot, GlobalPosition, 0.95f, new Color(0.78f, 0.78f, 0.72f, 0.42f), 0.18f);
         AddCameraShake(0.1f);
+        Sfx.PlayAt("dodge_whoosh", GlobalPosition + new Vector3(0f, 0.6f, 0f), 0f, 1f);
     }
 
     private void TickDodge(float dt)
@@ -1204,6 +1234,7 @@ public partial class PlayerController : CharacterBody3D
             case "spirit_guardian":
                 _game.SpawnSpiritWolf(this, 0);
                 if (Derived.Mods.SpiritGuardianUpgrade) _game.SpawnSpiritWolf(this, 1);
+                Sfx.PlayAt("spirit_summon", GlobalPosition + new Vector3(0f, 1.0f, 0f), 0f, 1f);
                 _game.Hud.PushMessage("Дух-хранитель призван!", Palette.Hex("#8fe0c8"), 1.0f);
                 break;
         }
@@ -1261,6 +1292,7 @@ public partial class PlayerController : CharacterBody3D
         double dmg = ComputeSpellDamage(def.BaseDamage);
         string kind = id == "fire_bolt" ? "fire_bolt" : "spirit_bolt";
         _game.SpawnProjectile(ProjectileSpec.Player(kind, origin, velocity, dmg, AttackDirection.Thrust));
+        Sfx.PlayAt(kind == "fire_bolt" ? "fire_bolt_cast" : "spirit_bolt_cast", origin, 0f, 1f);
         _game.Hud.PushMessage(def.Name + "!", Palette.Hex(def.ColorHex), 0.8f);
     }
 
@@ -1288,6 +1320,7 @@ public partial class PlayerController : CharacterBody3D
     {
         Enemy target = FindDevourTarget();
         if (target == null) return;
+        Sfx.PlayAt("devour_bite", target.GlobalPosition + new Vector3(0f, 1.1f, 0f), 0f, 1f);
         bool upg = Derived.Mods.DevourUpgrade;
         bool blockedByThroat = target.IsCaptain && CaptainRules.BlocksDevour(target.Captain);
         bool execute = (target.IsStaggered || target.Health / target.MaxHealth < (upg ? 0.50 : 0.30)) && !blockedByThroat;
@@ -1317,6 +1350,7 @@ public partial class PlayerController : CharacterBody3D
         float radius = upg ? 6.0f : 4.5f;
         double stagger = (upg ? 1.8 : 1.5) * Derived.Mods.StaggerPowerMult;
         FxRing.Spawn(_game.WorldRoot, center, radius, Palette.Hex("#ffb347"), 0.45f);
+        Sfx.PlayAt("shockwave", center + new Vector3(0f, 0.4f, 0f), 0f, 1f);
         foreach (Enemy e in _game.Enemies)
         {
             if (e == null || !e.IsAlive) continue;
@@ -1353,6 +1387,7 @@ public partial class PlayerController : CharacterBody3D
         _leapTimer = 0f;
         _state = PlayerState.Leap;
         _invulnTimer = 0.2f;
+        Sfx.PlayAt("leap_takeoff", GlobalPosition + new Vector3(0f, 0.6f, 0f), 0f, 1f);
         _game.Hud.PushMessage(upg ? "Полёт хищника!" : "Звериный прыжок!", Palette.Hex("#7fb844"), 1.0f);
     }
 
@@ -1389,6 +1424,7 @@ public partial class PlayerController : CharacterBody3D
             float leapRadius = leapUpg ? 4.0f : 3.0f;
             FxRing.Spawn(_game.WorldRoot, _leapTarget, leapRadius, Palette.Hex("#7fb844"), 0.4f);
             FxBurst.Spawn(_game.WorldRoot, _leapTarget, Vector3.Up, Palette.Hex("#c8d88a"), 14, 6.5f);
+            Sfx.PlayAt("leap_land", _leapTarget + new Vector3(0f, 0.2f, 0f), 0f, 1f);
             AddCameraShake(0.62f);
             _game.RequestHitStop(0.05f);
             bool gotKill = false;
@@ -1439,6 +1475,7 @@ public partial class PlayerController : CharacterBody3D
                 }
             }
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, radius, new Color(1f, 1f, 1f, 0.25f), 0.16f);
+            Sfx.PlayAt("swing_light", GlobalPosition + new Vector3(0f, 1.2f, 0f), -4f, 1.08f);
         }
         if (_flurryTimer >= duration)
         {
@@ -1467,6 +1504,7 @@ public partial class PlayerController : CharacterBody3D
         spec.ExplosionRadius = upg ? 6.0f : 4.5f;
         spec.BurnDps = upg ? 10.0 : 5.0;
         _game.SpawnProjectile(spec);
+        Sfx.PlayAt("fire_rune_cast", origin, 0f, 1f);
         _game.Hud.PushMessage(upg ? "Пекло!" : "Огненная руна!", Palette.Hex("#ff7a2f"), 1.0f);
     }
 
@@ -1500,6 +1538,7 @@ public partial class PlayerController : CharacterBody3D
                 AddCameraShake(0.58f);
                 _game.RequestHitStop(0.05f);
                 FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), Vector3.Up, Palette.Hex("#ff7a5c"), 9, 4.6f);
+                Sfx.PlayAt("player_hurt", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
                 if (_state != PlayerState.Dead)
                 {
                     _state = PlayerState.Stagger;
@@ -1515,6 +1554,7 @@ public partial class PlayerController : CharacterBody3D
                 AddCameraShake(0.26f);
                 _game.RequestHitStop(0.03f);
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.2f, 0f), 0.85f, Palette.Hex("#b9c4cf"), 0.16f);
+                Sfx.PlayAt("block_player", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
                 break;
             case MeleeOutcome.Parried:
                 AddCameraShake(0.34f);
@@ -1528,6 +1568,7 @@ public partial class PlayerController : CharacterBody3D
                 if (Derived.Mods.SetKnight2) _blockCounterTimer = 3f; // «Ответный удар»
                 if (Derived.Mods.SetDuelist4) _riposteTimer = 3f;     // «Рипост»
                 FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.6f, Palette.Hex("#6fe3d0"), 0.3f);
+                Sfx.PlayAt("parry", GlobalPosition + new Vector3(0f, 1.35f, 0f), 0f, 1f);
                 _game.Hud.PushMessage("ПАРИРОВАНО!", Palette.Hex("#6fe3d0"), 1.0f);
                 break;
             case MeleeOutcome.GuardBroken:
@@ -1535,6 +1576,8 @@ public partial class PlayerController : CharacterBody3D
                 AddCameraShake(0.68f);
                 _game.RequestHitStop(0.065f);
                 FxBurst.Spawn(_game.WorldRoot, GlobalPosition + new Vector3(0f, 1.35f, 0f), Vector3.Up, Palette.Hex("#ffb347"), 12, 5.6f);
+                Sfx.PlayAt("guard_break", GlobalPosition + new Vector3(0f, 0.6f, 0f), 0f, 1f);
+                Sfx.PlayAt("player_hurt", GlobalPosition + new Vector3(0f, 1.2f, 0f), -1f, 0.95f);
                 Stamina = Math.Max(0, Stamina + res.DefenderStaminaDelta);
                 _staminaIdle = 0f;
                 if (_state != PlayerState.Dead)
@@ -1574,12 +1617,16 @@ public partial class PlayerController : CharacterBody3D
             FxRing.Spawn(_game.WorldRoot, GlobalPosition, 1.4f, Palette.Hex("#6fe3d0"), 0.25f);
             AddCameraShake(0.24f);
             _game.RequestHitStop(0.025f);
+            Sfx.PlayAt("block_projectile", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
             return ProjectileHitResult.Blocked;
         }
 
         double dmg = res.Damage;
         bool magic = kind == "enemy_magic" || kind == "holy_bolt";
         if (magic) dmg *= Math.Max(0.1, 1.0 - Derived.MagicResist);
+        if (magic) Sfx.PlayAt("magic_hit_player", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
+        else if (kind == "net") Sfx.PlayAt("net_entangle", GlobalPosition + new Vector3(0f, 1.0f, 0f), 0f, 1f);
+        else Sfx.PlayAt("player_hurt", GlobalPosition + new Vector3(0f, 1.2f, 0f), -1f, 1.08f);
         ApplyDamage(dmg);
         AddCameraShake(magic ? 0.4f : 0.46f);
         _game.RequestHitStop(0.035f);
@@ -1613,6 +1660,7 @@ public partial class PlayerController : CharacterBody3D
         if (GameRoot.ScreenshotInvulnerable) return;
         if (_cheatDeathInvuln > 0f) return;
         if ((_state == PlayerState.Dodge || _state == PlayerState.Leap) && _invulnTimer > 0f) return;
+        Sfx.PlayAt("magic_hit_player", GlobalPosition + new Vector3(0f, 1.2f, 0f), 0f, 1f);
         double dmg = raw * Math.Max(0.1, 1.0 - Derived.MagicResist);
         ApplyDamage(dmg);
         AddCameraShake(0.36f);
@@ -1702,6 +1750,7 @@ public partial class PlayerController : CharacterBody3D
             _state = PlayerState.Dead;
             Velocity = Vector3.Zero;
             LockTarget = null;
+            Sfx.PlayAt("player_death", GlobalPosition + new Vector3(0f, 0.8f, 0f), 0f, 1f);
             _game.Hud.PushMessage("Тролль пал...", Palette.Hex("#ff5b4a"), 2.0f);
             _game.OnPlayerDied();
             return;
