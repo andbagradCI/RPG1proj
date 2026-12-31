@@ -154,6 +154,9 @@ public partial class TestRunner : Node
         // 13. Звук (M7.8)
         Run("Audio.Catalog", Audio_Catalog);
 
+        // 14. Персонажи и текстуры (M7.9)
+        Run("Characters.TexturePipeline", Characters_TexturePipeline);
+
         GD.Print($"ИТОГО: passed={_passed}, failed={_failed}");
         GetTree().Quit(_failed > 0 ? 1 : 0);
     }
@@ -5983,5 +5986,40 @@ public partial class TestRunner : Node
         // Вариативность боевых/фоновых звуков (без чистых «аркадных» одиночных пиков).
         AssertTrue(SoundDefs.Get("hit_armor").Variants >= 3 && SoundDefs.Get("hit_shield").Variants >= 3 && SoundDefs.Get("parry").Variants >= 3, "варианты попаданий");
         AssertTrue(SoundDefs.Get("swing_light").Variants >= 4 && SoundDefs.Get("step_soft").Variants >= 4 && SoundDefs.Get("enemy_death").Variants >= 4, "варианты движения/смерти");
+    }
+    private static void Characters_TexturePipeline()
+    {
+        Type ct = typeof(Rpg1.Game.CharacterTextures);
+        AssertEqual(Rpg1.Game.CharacterTextures.KindCount, 9, "9 типов поверхности персонажей");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.722f, 0.694f, 0.518f)), Rpg1.Game.CharTexKind.SkinHuman, "HumanSkin → кожа человека");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.776f, 0.604f, 0.447f)), Rpg1.Game.CharTexKind.SkinHuman, "загорелая кожа → кожа человека");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.361f, 0.247f, 0.169f)), Rpg1.Game.CharTexKind.Leather, "тёмно-коричневый → кожа");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.243f, 0.447f, 0.286f)), Rpg1.Game.CharTexKind.Cloth, "зелёная ткань → ткань");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.208f, 0.376f, 0.659f)), Rpg1.Game.CharTexKind.Cloth, "синяя ткань → ткань");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.937f, 0.714f, 0.290f)), Rpg1.Game.CharTexKind.Metal, "золото → металл");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.10f, 0.10f, 0.12f)), Rpg1.Game.CharTexKind.Hair, "тёмно-серый → волосы");
+        AssertEqual(Rpg1.Game.CharacterTextures.Classify(new Color(0.435f, 0.569f, 0.376f)), Rpg1.Game.CharTexKind.Cloth, "зелёный по умолчанию → ткань (кожа тролля задаётся явно)");
+        AssertEqual(Rpg1.Game.CharacterTextures.Resolve(new Color(0.72f, 0.69f, 0.52f), true, Rpg1.Game.CharTexKind.Auto), Rpg1.Game.CharTexKind.Metal, "металл важнее автокласса");
+        AssertEqual(Rpg1.Game.CharacterTextures.Resolve(new Color(0.72f, 0.69f, 0.52f), true, Rpg1.Game.CharTexKind.Bone), Rpg1.Game.CharTexKind.Bone, "явный тип важнее металла");
+        AssertEqual(Rpg1.Game.CharacterTextures.Resolve(new Color(0.43f, 0.57f, 0.38f), false, Rpg1.Game.CharTexKind.SkinTroll), Rpg1.Game.CharTexKind.SkinTroll, "явный тип кожи тролля");
+        AssertEqual(Rpg1.Game.CharacterTextures.Resolve(new Color(0.36f, 0.25f, 0.17f), false, Rpg1.Game.CharTexKind.Auto), Rpg1.Game.CharTexKind.Leather, "авто-тип кожи");
+        for (int k = 0; k < Rpg1.Game.CharacterTextures.KindCount; k++)
+        {
+            ImageTexture tex = Rpg1.Game.CharacterTextures.Get((Rpg1.Game.CharTexKind)k);
+            AssertTrue(tex != null, "текстура типа " + k);
+            AssertTrue(tex.GetWidth() >= 64 && tex.GetHeight() >= 64, "размер текстуры типа " + k);
+        }
+        AssertTrue(Rpg1.Game.CharacterTextures.Shader != null && Rpg1.Game.CharacterTextures.Shader.Code.Contains("tri_scale") && Rpg1.Game.CharacterTextures.Shader.Code.Contains("tex8"), "шейдер персонажей с трипланарной выборкой 9 текстур");
+        ShaderMaterial normal = Rpg1.Game.CharacterTextures.BakedMaterial(false);
+        ShaderMaterial metal = Rpg1.Game.CharacterTextures.BakedMaterial(true);
+        AssertTrue(normal != null && metal != null && !ReferenceEquals(normal, metal), "материалы обычный и металлический");
+        AssertTrue(ReferenceEquals(normal, Rpg1.Game.CharacterTextures.BakedMaterial(false)), "материал кэшируется");
+        AssertTrue((float)normal.GetShaderParameter("metal_amount") < 0.01f && (float)metal.GetShaderParameter("metal_amount") > 0.5f, "металличность материалов");
+        // Проверка, что все 9 слотов текстур привязаны к материалу.
+        for (int k = 0; k < Rpg1.Game.CharacterTextures.KindCount; k++)
+        {
+            AssertTrue(normal.GetShaderParameter("tex" + k).VariantType == Variant.Type.Object, "текстура tex" + k + " привязана");
+        }
+        AssertTrue(ct.GetMethod("BakedMaterial", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static) != null, "BakedMaterial доступен");
     }
 }

@@ -102,6 +102,19 @@ public static partial class FacetedCharacters
         Box(rig.Head, new Vector3(-.05f, .13f, -.152f), new Vector3(.02f, .095f, .02f), FacetedPalette.C("#7a2626"), rot: new Vector3(0, 0, -.45f));
         Box(rig.Head, new Vector3(.075f, .21f, -.11f), new Vector3(.035f, .07f, .025f), leatherDark, rot: new Vector3(0, 0, .35f));
 
+        // Густая борода, усы, бронзовая серьга, ремень через плечо и заклёпки.
+        Crystal(rig.Head, new Vector3(0, -.03f, -.10f), .075f, .10f, FacetedPalette.C("#5d4530"), 0f, new Vector3(.15f, 0, 0), CharTexKind.Hair);
+        Crystal(rig.Head, new Vector3(.07f, -.01f, -.10f), .05f, .075f, FacetedPalette.C("#6b4f35"), 0f, new Vector3(.12f, 0, .22f), CharTexKind.Hair);
+        Crystal(rig.Head, new Vector3(-.07f, -.01f, -.10f), .05f, .075f, FacetedPalette.C("#6b4f35"), 0f, new Vector3(.12f, 0, -.22f), CharTexKind.Hair);
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Box(rig.Head, new Vector3(sx * .05f, .045f, -.152f), new Vector3(.075f, .022f, .028f), FacetedPalette.C("#5d4530"), rot: new Vector3(0, 0, sx * -.22f), kind: CharTexKind.Hair);
+            Crystal(rig.Head, new Vector3(sx * .10f, -.055f, -.085f), .022f, .07f, FacetedPalette.C("#5d4530"), 0f, new Vector3(.1f, 0, -sx * .15f), CharTexKind.Hair);
+        }
+        Cyl(rig.Head, new Vector3(.142f, .02f, -.01f), .026f, .013f, FacetedPalette.Gold, 8, 1f, true, 0f, new Vector3(Mathf.Pi * .5f, 0, 0));
+        Box(rig.Chest, new Vector3(-.02f, .12f, -.185f) * bulk, new Vector3(.07f, .46f, .03f), leatherDark, rot: new Vector3(0, 0, .62f));
+        Ico(rig.Chest, new Vector3(.10f, .27f, -.19f) * bulk, new Vector3(.045f, .045f, .028f), FacetedPalette.Gold, 1, true);
+
         // Топор: длинная рукоять, большое полотно, обух, обмотка.
         Cyl(rig.WeaponR, new Vector3(0, .30f, 0), .04f, 1.15f, wood, 6, .92f);
         for (int i = 0; i < 4; i++) Cyl(rig.WeaponR, new Vector3(0, -.16f + i * .065f, 0), .045f, .032f, i % 2 == 0 ? leather : leatherDark, 6, 1f);
@@ -196,6 +209,20 @@ public static partial class FacetedCharacters
             Box(rig.Head, new Vector3(sx * .05f, .048f, -.152f), new Vector3(.065f, .022f, .03f), FacetedPalette.LeatherDark, rot: new Vector3(0, 0, sx * -.35f));
         }
         Ico(rig.Head, new Vector3(0, .022f, -.13f), new Vector3(.06f, .042f, .04f), FacetedPalette.LeatherDark, 0);
+
+        // Кольчужная юбка из полос под табардом, кольчужный ворот и перья на шляпе.
+        for (int i = 0; i < 6; i++)
+        {
+            float sx = i % 2 == 0 ? 1f : -1f;
+            int row = i / 2;
+            Box(rig.Pelvis, new Vector3(sx * (.08f + row * .065f), -.30f, .07f + row * .03f), new Vector3(.075f, .17f, .045f), steelDark, true, rot: new Vector3(.05f, sx * -.25f, sx * .10f));
+        }
+        Cyl(rig.Neck, new Vector3(0, .015f, 0), .128f, .05f, steelDark, 8, 1f, true);
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Crystal(rig.Head, new Vector3(sx * .17f, .30f, .08f), .036f, .13f, sx < 0 ? cloth : FacetedPalette.Bone, 0f, new Vector3(-.55f, 0, -sx * .45f), sx < 0 ? CharTexKind.Cloth : CharTexKind.Bone);
+        }
+        Ico(rig.Head, new Vector3(0, .30f, -.09f), new Vector3(.05f, .045f, .035f), gold, 1, true);
 
         // Круглый щит с умбоном, ободом, спицами и кожаным ремнём.
         AddShield(rig, steelDark, cloth, gold, true);
@@ -292,6 +319,16 @@ public static partial class FacetedCharacters
             rig.EyeMeshes.Add(eye);
         }
         Box(rig.Head, new Vector3(-.07f, .13f, -.15f), new Vector3(.018f, .085f, .02f), FacetedPalette.C("#7a2626"), rot: new Vector3(0, 0, .4f));
+
+        // Кольчужный ворот, щёчные пластины, плюмаж и второй вымпел на поясе.
+        Cyl(rig.Neck, new Vector3(0, -.01f, 0), .105f, .05f, steelDark, 8, 1f, true);
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Ico(rig.Head, new Vector3(sx * .13f, .065f, -.085f), new Vector3(.05f, .085f, .065f), FacetedPalette.Leather, 0, kind: CharTexKind.Leather);
+            Ico(rig.ArmR, new Vector3(sx * .05f, .13f, .02f), new Vector3(.03f, .03f, .03f), gold, 0, true);
+        }
+        Crystal(rig.Head, new Vector3(0, .36f, .07f), .045f, .12f, cloth, 0f, new Vector3(-.45f, 0, 0), CharTexKind.Cloth);
+        Box(rig.Pelvis, new Vector3(-.16f, -.26f, -.155f), new Vector3(.07f, .16f, .03f), cloth, rot: new Vector3(.04f, 0, -.12f), kind: CharTexKind.Cloth);
 
         // Длинное копьё с вымпелом.
         AddSpear(rig.WeaponR, FacetedPalette.Wood, steel, cloth);
@@ -392,6 +429,16 @@ public static partial class FacetedCharacters
             Box(fore, new Vector3(0, -.155f, -.08f), new Vector3(.04f, .15f, .026f), leatherDark, rot: new Vector3(0, 0, sx * .1f));
             Ico(fore, new Vector3(sx * .06f, -.11f, -.03f), new Vector3(.025f, .028f, .028f), gold, 0, true);
         }
+        // Завязки капюшона, кожаный подсумок-колчан на бедре и заклёпки-обереги.
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Box(rig.Head, new Vector3(sx * .105f, .26f, -.02f), new Vector3(.03f, .12f, .03f), leather, rot: new Vector3(0, 0, sx * .18f), kind: CharTexKind.Leather);
+            Ico(rig.Head, new Vector3(sx * .155f, .09f, -.075f), new Vector3(.024f, .024f, .02f), gold, 0, true);
+            Box(rig.Chest, new Vector3(sx * .18f, .10f, .12f), new Vector3(.05f, .24f, .035f), hoodDark, rot: new Vector3(0, sx * -.25f, 0), kind: CharTexKind.Cloth);
+        }
+        Box(rig.Pelvis, new Vector3(.16f, -.15f, -.155f), new Vector3(.08f, .26f, .045f), leather, rot: new Vector3(.05f, 0, -.12f), kind: CharTexKind.Leather);
+        Ico(rig.Pelvis, new Vector3(.18f, -.02f, -.17f), new Vector3(.045f, .045f, .03f), gold, 1, true);
+
         // Лук в левой руке.
         Cyl(rig.WeaponL, Vector3.Zero, .045f, .17f, leatherDark, 6, 1f);
         Box(rig.WeaponL, new Vector3(0, .255f, .025f), new Vector3(.052f, .40f, .058f), wood, rot: new Vector3(.26f, 0, 0));
@@ -513,6 +560,18 @@ public static partial class FacetedCharacters
             Box(rig.WeaponL, new Vector3(Mathf.Cos(a) * .045f, -.17f, Mathf.Sin(a) * .045f), new Vector3(.018f, .28f, .018f), rope, rot: new Vector3(Mathf.Sin(a) * .18f, 0, Mathf.Cos(a) * .18f));
             Ico(rig.WeaponL, new Vector3(Mathf.Cos(a) * .075f, -.31f, Mathf.Sin(a) * .075f), new Vector3(.032f, .032f, .032f), steelDark, 1, true);
         }
+        // Верёвочная бухта через плечо, костяные крючки на поясе и узел шарфа.
+        for (int i = 0; i < 3; i++)
+        {
+            RingBlade(rig.Chest, new Vector3(-.16f, .14f, .16f), .105f + i * .012f, .03f, rope, false, 8, new Vector3(.4f, .25f, .8f), CharTexKind.Cloth);
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            float ox = -.12f + i * .12f;
+            Crystal(rig.Pelvis, new Vector3(ox, -.10f, -.19f), .026f, .085f, FacetedPalette.Bone, 0f, new Vector3(.1f, 0, (i - 1) * .35f), CharTexKind.Bone);
+        }
+        Ico(rig.Head, new Vector3(0, .02f, -.12f), new Vector3(.10f, .07f, .06f), clothDark, 0, kind: CharTexKind.Cloth);
+
         // Трезубец-гарпун в правой руке.
         Cyl(rig.WeaponR, new Vector3(0, .42f, 0), .034f, 2.18f, leatherDark, 6, .92f);
         for (int i = 0; i < 4; i++) Cyl(rig.WeaponR, new Vector3(0, -.25f + i * .09f, 0), .04f, .03f, i % 2 == 0 ? rope : leather, 6, 1f);
@@ -621,6 +680,16 @@ public static partial class FacetedCharacters
         // Полумесяц на лбу капюшона.
         RingBlade(rig.Head, new Vector3(0, .255f, -.158f), .052f, .024f, gold, true, 8, new Vector3(Mathf.Pi * .5f, 0, .4f));
         Ico(rig.Head, new Vector3(0, .255f, -.178f), new Vector3(.024f, .024f, .018f), violet, 0, false, 2.2f);
+
+        // Парящие свечи-огни у плеч и печать-полумесяц на посохе.
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Cyl(rig.Chest, new Vector3(sx * .32f, .22f, -.12f), .022f, .09f, FacetedPalette.Priest, 6, 1f, kind: CharTexKind.Cloth);
+            Ico(rig.Chest, new Vector3(sx * .32f, .275f, -.12f), new Vector3(.032f, .045f, .032f), violet, 0, false, 2.2f);
+            Crystal(rig.Chest, new Vector3(sx * .32f, .165f, -.12f), .014f, .04f, FacetedPalette.PriestDark, 0f, new Vector3(Mathf.Pi, 0, 0), CharTexKind.Bone);
+        }
+        Box(rig.Chest, new Vector3(0, .13f, -.21f), new Vector3(.032f, .30f, .026f), trim, rot: new Vector3(0, 0, .78f), kind: CharTexKind.Cloth);
+        Box(rig.Chest, new Vector3(0, .13f, -.21f), new Vector3(.032f, .30f, .026f), gold, true, rot: new Vector3(0, 0, -.78f));
 
         // Посох с черепом и осколками кристалла.
         Cyl(rig.WeaponR, new Vector3(0, .48f, 0), .042f, 1.95f, wood, 6, .9f);
@@ -778,6 +847,17 @@ public static partial class FacetedCharacters
             Crystal(rig.Neck, new Vector3(Mathf.Cos(a) * .09f, -.005f, Mathf.Sin(a) * .09f), .02f, .045f, steel, 0f, new Vector3(Mathf.Sin(a) * 1.5f, 0, -Mathf.Cos(a) * 1.5f));
         }
         for (int i = 0; i < 4; i++) Ico(rig.Neck, new Vector3(.085f + i * .02f, -.04f - i * .035f, -.04f - (i % 2) * .02f), new Vector3(.024f, .026f, .024f), i % 2 == 0 ? steel : steelDark, 0, true);
+
+        // Костяные шипы на плечах, клеймо на лбу и обрывок цепи на поясе.
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Ico(rig.Chest, new Vector3(sx * .24f, .38f, -.02f), new Vector3(.085f, .06f, .085f), bone, 0, kind: CharTexKind.Bone);
+            Crystal(rig.Chest, new Vector3(sx * .26f, .44f, -.02f), .032f, .09f, bone, 0f, new Vector3(0, 0, -sx * .55f), CharTexKind.Bone);
+            Crystal(rig.Chest, new Vector3(sx * .21f, .42f, .02f), .026f, .07f, bone, 0f, new Vector3(0, 0, -sx * .25f), CharTexKind.Bone);
+            Ico(rig.ArmL, new Vector3(sx * .11f, .05f, .06f), new Vector3(.03f, .035f, .025f), steel, 0, true);
+        }
+        Crystal(rig.Head, new Vector3(0, .155f, -.158f), .028f, .045f, FacetedPalette.GlowAmber, 2.4f, new Vector3(0, 0, .78f));
+        Box(rig.Pelvis, new Vector3(.185f, -.25f, -.16f), new Vector3(.028f, .16f, .022f), steelDark, rot: new Vector3(0, 0, -.2f), kind: CharTexKind.Metal);
 
         // Молот-молотило с шипами (двуручный, в правой руке).
         Cyl(rig.WeaponR, new Vector3(0, .36f, 0), .042f, 1.72f, FacetedPalette.WoodDark, 6, .92f);

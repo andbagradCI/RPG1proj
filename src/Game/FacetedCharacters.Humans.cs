@@ -10,22 +10,38 @@ public static partial class FacetedCharacters
 
     private static void AddTorsoBase(CharacterRig rig, Color cloth, Color clothDark, Color armor, bool plate, float bulk = 1f)
     {
-        Ico(rig.Pelvis, new Vector3(0, 0f, 0), new Vector3(.20f, .15f, .145f) * bulk, clothDark);
-        Ico(rig.Spine, new Vector3(0, .08f, 0), new Vector3(.175f, .20f, .13f) * bulk, cloth);
-        Ico(rig.Chest, new Vector3(0, .10f, 0), new Vector3(.245f, .21f, .155f) * bulk, cloth);
-        Ico(rig.Chest, new Vector3(0, .29f, 0), new Vector3(.19f, .09f, .12f) * bulk, clothDark);
+        Ico(rig.Pelvis, new Vector3(0, 0f, 0), new Vector3(.20f, .15f, .145f) * bulk, clothDark, 1, kind: CharTexKind.Cloth);
+        Ico(rig.Spine, new Vector3(0, .08f, 0), new Vector3(.175f, .20f, .13f) * bulk, cloth, 1, kind: CharTexKind.Cloth);
+        Ico(rig.Chest, new Vector3(0, .10f, 0), new Vector3(.245f, .21f, .155f) * bulk, cloth, 1, kind: CharTexKind.Cloth);
+        Ico(rig.Chest, new Vector3(0, .29f, 0), new Vector3(.19f, .09f, .12f) * bulk, clothDark, 1, kind: CharTexKind.Cloth);
+        // Складки/оборка на талии и воротниковый валик.
+        Box(rig.Spine, new Vector3(0, .005f, -.115f) * bulk, new Vector3(.26f, .045f, .035f) * bulk, clothDark, kind: CharTexKind.Cloth);
+        Box(rig.Chest, new Vector3(0, .235f, .125f) * bulk, new Vector3(.24f, .05f, .035f) * bulk, clothDark, kind: CharTexKind.Cloth);
         if (plate)
         {
             Ico(rig.Chest, new Vector3(0, .10f, -.035f), new Vector3(.258f, .205f, .17f) * bulk, armor, 1, true);
             Ico(rig.Chest, new Vector3(0, .22f, -.13f), new Vector3(.155f, .10f, .065f) * bulk, armor, 1, true);
             Box(rig.Chest, new Vector3(0, .13f, -.202f) * bulk, new Vector3(.038f, .25f, .03f) * bulk, armor, true);
+            // Кромка нагрудника и заклёпки по краю.
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                Box(rig.Chest, new Vector3(sx * .115f, .17f, -.175f) * bulk, new Vector3(.026f, .17f, .024f) * bulk, armor, true, rot: new Vector3(0, sx * .18f, sx * .28f));
+                Ico(rig.Chest, new Vector3(sx * .155f, .10f, -.145f) * bulk, new Vector3(.028f, .028f, .022f) * bulk, armor, 1, true);
+            }
+            // Задняя пластина кирасы.
+            Box(rig.Chest, new Vector3(0, .12f, .118f) * bulk, new Vector3(.26f, .22f, .035f) * bulk, armor, true);
+        }
+        else
+        {
+            // Мягкие складки-заломы на груди.
+            Box(rig.Chest, new Vector3(0, .17f, -.125f) * bulk, new Vector3(.13f, .025f, .025f) * bulk, clothDark, rot: new Vector3(0, 0, .12f), kind: CharTexKind.Cloth);
         }
     }
 
     private static void AddNeck(CharacterRig rig, Color skin, Color collar, Color accent, bool gorget = false)
     {
-        Cyl(rig.Neck, new Vector3(0, .04f, 0), .064f, .15f, skin, 8, .92f);
-        Ico(rig.Neck, new Vector3(0, .04f, 0), new Vector3(.07f, .075f, .065f), skin);
+        Cyl(rig.Neck, new Vector3(0, .04f, 0), .064f, .15f, skin, 8, .92f, kind: CharTexKind.SkinHuman);
+        Ico(rig.Neck, new Vector3(0, .04f, 0), new Vector3(.07f, .075f, .065f), skin, 1, kind: CharTexKind.SkinHuman);
         if (gorget)
         {
             Cyl(rig.Chest, new Vector3(0, .365f, 0), .102f, .06f, collar, 8, 1f, true);
@@ -35,53 +51,70 @@ public static partial class FacetedCharacters
         }
         else
         {
-            Cyl(rig.Chest, new Vector3(0, .36f, 0), .098f, .055f, collar, 8, 1f);
-            Cyl(rig.Chest, new Vector3(0, .395f, 0), .086f, .035f, accent, 8, 1f);
+            Cyl(rig.Chest, new Vector3(0, .36f, 0), .098f, .055f, collar, 8, 1f, kind: CharTexKind.Cloth);
+            Cyl(rig.Chest, new Vector3(0, .395f, 0), .086f, .035f, accent, 8, 1f, kind: CharTexKind.Cloth);
+            // Шарф/оборка узлом спереди.
+            Ico(rig.Chest, new Vector3(.04f, .35f, -.10f), new Vector3(.045f, .04f, .03f), accent, 0, kind: CharTexKind.Cloth);
+            Box(rig.Chest, new Vector3(.05f, .30f, -.11f), new Vector3(.045f, .11f, .025f), accent, rot: new Vector3(0, 0, -.25f), kind: CharTexKind.Cloth);
         }
     }
 
     private static void AddHumanHead(CharacterRig rig, Color skin, Color eyeColor, Color hair, bool addEyes = true)
     {
         Color dark = FacetedPalette.LeatherDark;
-        Ico(rig.Head, new Vector3(0, .10f, -.005f), new Vector3(.135f, .16f, .15f), skin);
-        Ico(rig.Head, new Vector3(0, .015f, -.04f), new Vector3(.098f, .075f, .095f), skin);
-        Ico(rig.Head, new Vector3(0, .095f, -.158f), new Vector3(.036f, .042f, .045f), skin, 0);
-        Ico(rig.Head, new Vector3(0, .072f, -.175f), new Vector3(.041f, .033f, .032f), skin, 0);
+        // Череп, скулы, челюсть, подбородок.
+        Ico(rig.Head, new Vector3(0, .10f, -.005f), new Vector3(.135f, .16f, .15f), skin, 1, kind: CharTexKind.SkinHuman);
+        Ico(rig.Head, new Vector3(0, .015f, -.04f), new Vector3(.098f, .075f, .095f), skin, 1, kind: CharTexKind.SkinHuman);
+        Ico(rig.Head, new Vector3(0, -.018f, -.088f), new Vector3(.072f, .045f, .062f), skin, 0, kind: CharTexKind.SkinHuman);
+        // Надбровная дуга, переносица, нос, скулы, углы челюсти.
+        Box(rig.Head, new Vector3(0, .148f, -.128f), new Vector3(.20f, .026f, .05f), skin, rot: new Vector3(-.18f, 0, 0), kind: CharTexKind.SkinHuman);
+        Box(rig.Head, new Vector3(0, .118f, -.152f), new Vector3(.032f, .062f, .034f), skin, kind: CharTexKind.SkinHuman);
+        Ico(rig.Head, new Vector3(0, .095f, -.158f), new Vector3(.036f, .042f, .045f), skin, 0, kind: CharTexKind.SkinHuman);
+        Ico(rig.Head, new Vector3(0, .072f, -.175f), new Vector3(.041f, .033f, .032f), skin, 0, kind: CharTexKind.SkinHuman);
         for (int sx = -1; sx <= 1; sx += 2)
         {
-            Ico(rig.Head, new Vector3(sx * .137f, .095f, 0f), new Vector3(.025f, .046f, .036f), skin, 0);
-            Ico(rig.Head, new Vector3(sx * .052f, .115f, -.138f), new Vector3(.043f, .032f, .03f), dark, 0);
+            Ico(rig.Head, new Vector3(sx * .137f, .095f, 0f), new Vector3(.025f, .046f, .036f), skin, 0, kind: CharTexKind.SkinHuman);
+            Ico(rig.Head, new Vector3(sx * .052f, .115f, -.138f), new Vector3(.043f, .032f, .03f), dark, 0, kind: CharTexKind.Leather);
             if (addEyes)
             {
                 MeshInstance3D eye = Ico(rig.Head, new Vector3(sx * .052f, .116f, -.149f), new Vector3(.024f, .02f, .018f), eyeColor, 0, false, 2.4f);
                 rig.EyeMeshes.Add(eye);
-                Ico(rig.Head, new Vector3(sx * .052f, .116f, -.163f), new Vector3(.009f, .011f, .008f), dark, 0);
+                Ico(rig.Head, new Vector3(sx * .052f, .116f, -.164f), new Vector3(.009f, .011f, .008f), dark, 0, kind: CharTexKind.Hair);
             }
-            Box(rig.Head, new Vector3(sx * .052f, .158f, -.146f), new Vector3(.066f, .017f, .024f), hair, rot: new Vector3(0, 0, sx * .14f));
-            Ico(rig.Head, new Vector3(sx * .078f, .068f, -.112f), new Vector3(.045f, .04f, .038f), skin, 0);
+            Box(rig.Head, new Vector3(sx * .052f, .158f, -.148f), new Vector3(.066f, .017f, .024f), hair, rot: new Vector3(0, 0, sx * .14f), kind: CharTexKind.Hair);
+            Ico(rig.Head, new Vector3(sx * .078f, .068f, -.112f), new Vector3(.045f, .04f, .038f), skin, 0, kind: CharTexKind.SkinHuman);
+            Ico(rig.Head, new Vector3(sx * .088f, .022f, -.062f), new Vector3(.03f, .042f, .042f), skin, 0, kind: CharTexKind.SkinHuman);
         }
-        Box(rig.Head, new Vector3(0, .028f, -.146f), new Vector3(.062f, .013f, .022f), dark);
-        Ico(rig.Head, new Vector3(0, .008f, -.108f), new Vector3(.045f, .03f, .035f), skin, 0);
+        // Рот, губы, складка подбородка.
+        Box(rig.Head, new Vector3(0, .03f, -.147f), new Vector3(.058f, .011f, .02f), dark, kind: CharTexKind.Leather);
+        Box(rig.Head, new Vector3(0, .04f, -.158f), new Vector3(.046f, .01f, .016f), skin.Lightened(.06f), kind: CharTexKind.SkinHuman);
+        Ico(rig.Head, new Vector3(0, .008f, -.108f), new Vector3(.045f, .03f, .035f), skin, 0, kind: CharTexKind.SkinHuman);
     }
 
     private static void AddHumanHands(CharacterRig rig, Color palm, Color fingers, float bulk = 1f)
     {
+        CharTexKind palmKind = CharacterTextures.Resolve(palm, false, CharTexKind.Auto);
+        CharTexKind fingerKind = CharacterTextures.Resolve(fingers, false, CharTexKind.Auto);
         for (int sx = -1; sx <= 1; sx += 2)
         {
             bool left = sx < 0;
             Node3D hand = left ? rig.HandL : rig.HandR;
-            Ico(hand, new Vector3(0, -.065f, -.008f), new Vector3(.06f, .078f, .055f) * bulk, palm);
-            Ico(hand, new Vector3(0, -.105f, -.02f), new Vector3(.06f, .03f, .04f) * bulk, fingers, 0);
+            Ico(hand, new Vector3(0, -.065f, -.008f), new Vector3(.06f, .078f, .055f) * bulk, palm, 1, kind: palmKind);
+            Ico(hand, new Vector3(0, -.105f, -.02f), new Vector3(.06f, .03f, .04f) * bulk, fingers, 0, kind: fingerKind);
+            // Костяшки и фаланги.
             for (int f = 0; f < 4; f++)
             {
                 float ox = (f - 1.5f) * .032f * bulk;
-                Box(hand, new Vector3(ox, -.145f, -.025f), new Vector3(.023f, .075f, .034f) * bulk, fingers, rot: new Vector3(.18f, 0, 0));
-                Ico(hand, new Vector3(ox, -.184f, -.038f), new Vector3(.014f, .018f, .018f) * bulk, fingers, 0);
+                Box(hand, new Vector3(ox, -.145f, -.025f), new Vector3(.023f, .075f, .034f) * bulk, fingers, rot: new Vector3(.18f, 0, 0), kind: fingerKind);
+                Ico(hand, new Vector3(ox, -.125f, -.043f * bulk), new Vector3(.016f, .014f, .014f) * bulk, fingers, 0, kind: fingerKind);
+                Ico(hand, new Vector3(ox, -.184f, -.038f), new Vector3(.014f, .018f, .018f) * bulk, fingers, 0, kind: fingerKind);
             }
             // Большой палец — с внутренней стороны кисти (к телу).
             int inner = left ? 1 : -1;
-            Box(hand, new Vector3(inner * .056f * bulk, -.07f, -.035f), new Vector3(.034f, .07f, .036f) * bulk, fingers, rot: new Vector3(.15f, 0, -inner * .55f));
-            Ico(hand, new Vector3(inner * .075f * bulk, -.108f, -.055f), new Vector3(.02f, .025f, .022f) * bulk, fingers, 0);
+            Box(hand, new Vector3(inner * .056f * bulk, -.07f, -.035f), new Vector3(.034f, .07f, .036f) * bulk, fingers, rot: new Vector3(.15f, 0, -inner * .55f), kind: fingerKind);
+            Ico(hand, new Vector3(inner * .075f * bulk, -.108f, -.055f), new Vector3(.02f, .025f, .022f) * bulk, fingers, 0, kind: fingerKind);
+            // Тыльная пластина кисти.
+            Box(hand, new Vector3(0, -.055f, .028f * bulk), new Vector3(.086f, .07f, .02f) * bulk, palm, kind: palmKind);
         }
     }
 
@@ -128,6 +161,20 @@ public static partial class FacetedCharacters
             Box(footJ, new Vector3(0, -.062f, -.07f), new Vector3(.16f, .032f, .33f) * bulk, FacetedPalette.LeatherDark);
             Ico(footJ, new Vector3(0, -.018f, -.205f), new Vector3(.077f, .058f, .078f) * bulk, plate ? armor : FacetedPalette.Leather, 1, plate);
             Box(footJ, new Vector3(0, -.022f, -.118f), new Vector3(.13f, .04f, .06f) * bulk, trim, metal: true);
+            // Каблук и носочно-пяточные накладки.
+            Box(footJ, new Vector3(0, -.072f, .035f), new Vector3(.115f, .04f, .075f) * bulk, FacetedPalette.LeatherDark, kind: CharTexKind.Leather);
+            Box(footJ, new Vector3(0, -.048f, -.225f), new Vector3(.14f, .03f, .05f) * bulk, plate ? armor : FacetedPalette.Leather, metal: plate);
+            // Наколенник (у не-латных — кожаный со вставкой).
+            if (!plate)
+            {
+                Ico(shinJ, new Vector3(0, -.015f, -.078f) * bulk, new Vector3(.072f, .078f, .052f) * bulk, trim, 0);
+                Ico(shinJ, new Vector3(0, -.02f, -.108f) * bulk, new Vector3(.034f, .036f, .024f) * bulk, FacetedPalette.LeatherDark, 0);
+            }
+            else
+            {
+                // Гребень на голени.
+                Box(shinJ, new Vector3(0, -.2f, -.085f * bulk), new Vector3(.03f, .3f, .026f) * bulk, armor, true);
+            }
         }
     }
 
@@ -178,27 +225,54 @@ public static partial class FacetedCharacters
     {
         Node3D fore = rig.ForeL;
         RingBlade(fore, new Vector3(-.115f, -.015f, -.15f), .275f, .055f, baseCol, true, round ? 8 : 10, new Vector3(Mathf.Pi * .5f, 0, 0));
-        RingBlade(fore, new Vector3(-.115f, -.015f, -.185f), .225f, .035f, face, false, round ? 8 : 10, new Vector3(Mathf.Pi * .5f, 0, 0));
+        RingBlade(fore, new Vector3(-.115f, -.015f, -.185f), .225f, .035f, face, false, round ? 8 : 10, new Vector3(Mathf.Pi * .5f, 0, 0), kind: CharTexKind.Cloth);
         RingBlade(fore, new Vector3(-.115f, -.015f, -.175f), .252f, .03f, accent, true, 10, new Vector3(Mathf.Pi * .5f, 0, 0));
+        // Доски/сектора на лице щита.
+        for (int i = 0; i < 4; i++)
+        {
+            float a = i * Mathf.Pi * .25f;
+            Box(fore, new Vector3(-.115f, -.015f, -.206f), new Vector3(.30f, .018f, .016f), face.Darkened(.22f), rot: new Vector3(0, 0, a), kind: CharTexKind.Wood);
+        }
         Ico(fore, new Vector3(-.115f, -.015f, -.225f), new Vector3(.078f, .078f, .05f), accent, 1, true);
         Box(fore, new Vector3(-.175f, -.015f, -.215f), new Vector3(.042f, .26f, .028f), accent, true, rot: new Vector3(0, 0, -.45f));
         Box(fore, new Vector3(-.055f, -.015f, -.215f), new Vector3(.042f, .26f, .028f), accent, true, rot: new Vector3(0, 0, .45f));
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 8; i++)
         {
-            float a = i * Mathf.Pi * .5f + Mathf.Pi * .25f;
+            float a = i * Mathf.Pi * .25f + Mathf.Pi * .125f;
             Ico(fore, new Vector3(-.115f + Mathf.Cos(a) * .185f, -.015f + Mathf.Sin(a) * .185f, -.212f), new Vector3(.024f, .024f, .02f), accent, 0, true);
         }
+        // Кромка умбона и кожаный ремень хвата.
+        RingBlade(fore, new Vector3(-.115f, -.015f, -.213f), .092f, .022f, baseCol, true, 8, new Vector3(Mathf.Pi * .5f, 0, 0));
+        Box(fore, new Vector3(-.115f, -.015f, -.12f), new Vector3(.05f, .3f, .03f), FacetedPalette.LeatherDark, kind: CharTexKind.Leather);
     }
 
     private static void AddCape(CharacterRig rig, Color main, Color trim, float topY, float bottomY, float width, float z = .19f)
     {
         float centerY = (topY + bottomY) * .5f;
         float height = Mathf.Abs(topY - bottomY);
-        Box(rig.Chest, new Vector3(0, centerY, z), new Vector3(width, height, .05f), main, rot: new Vector3(-.07f, 0, 0));
-        Box(rig.Chest, new Vector3(0, centerY, z + .028f), new Vector3(width * .38f, height * .94f, .04f), trim, rot: new Vector3(-.07f, 0, 0));
-        Box(rig.Chest, new Vector3(-width * .27f, centerY, z - .02f), new Vector3(width * .20f, height * .96f, .045f), main.Darkened(.18f), rot: new Vector3(-.07f, 0, .05f));
-        Box(rig.Chest, new Vector3(width * .27f, centerY, z - .02f), new Vector3(width * .20f, height * .96f, .045f), main.Darkened(.12f), rot: new Vector3(-.07f, 0, -.05f));
-        Box(rig.Chest, new Vector3(0, bottomY + .03f, z + .004f), new Vector3(width * 1.02f, .055f, .06f), trim, rot: new Vector3(-.07f, 0, 0));
+        Color mainDark = main.Darkened(.18f);
+        Color mainLight = main.Lightened(.06f);
+        // Верхняя пелерина на плечах.
+        Box(rig.Chest, new Vector3(0, topY - .025f, z - .015f), new Vector3(width * 1.12f, .10f, .06f), mainDark, rot: new Vector3(-.12f, 0, 0), kind: CharTexKind.Cloth);
+        // Центральное полотнище и две боковые складки, расходящиеся книзу.
+        Box(rig.Chest, new Vector3(0, centerY, z + .01f), new Vector3(width * .56f, height, .05f), main, rot: new Vector3(-.07f, 0, 0), kind: CharTexKind.Cloth);
+        Box(rig.Chest, new Vector3(-width * .27f, centerY - .01f, z - .005f), new Vector3(width * .24f, height * .98f, .05f), mainDark, rot: new Vector3(-.07f, .18f, .035f), kind: CharTexKind.Cloth);
+        Box(rig.Chest, new Vector3(width * .27f, centerY - .01f, z - .005f), new Vector3(width * .24f, height * .98f, .05f), mainDark, rot: new Vector3(-.07f, -.18f, -.035f), kind: CharTexKind.Cloth);
+        // Вертикальные складки и кант.
+        for (int i = -1; i <= 1; i++)
+        {
+            Box(rig.Chest, new Vector3(i * width * .17f, centerY - .01f, z + .036f), new Vector3(width * .055f, height * .92f, .03f), i == 0 ? mainLight : mainDark, rot: new Vector3(-.07f, 0, i * .02f), kind: CharTexKind.Cloth);
+        }
+        Box(rig.Chest, new Vector3(0, centerY + .02f, z + .052f), new Vector3(width * .15f, height * .88f, .028f), trim, rot: new Vector3(-.07f, 0, 0), kind: CharTexKind.Cloth);
+        // Рваный зубчатый подол.
+        for (int i = 0; i < 5; i++)
+        {
+            float ox = (i - 2) * width * .20f;
+            float extra = (i % 2 == 0) ? .07f : .015f;
+            Box(rig.Chest, new Vector3(ox, bottomY - extra * .5f + .015f, z + .004f), new Vector3(width * .19f, extra + .04f, .045f), i % 2 == 0 ? main : mainDark, rot: new Vector3(-.07f, 0, ox * .08f), kind: CharTexKind.Cloth);
+        }
+        // Застёжка-пластрон под воротом.
+        Box(rig.Chest, new Vector3(0, topY - .055f, z + .038f), new Vector3(width * .58f, .045f, .04f), trim, rot: new Vector3(-.12f, 0, 0), kind: CharTexKind.Cloth);
     }
 
     // ===== РЫЦАРЬ =====
@@ -247,7 +321,15 @@ public static partial class FacetedCharacters
         {
             float t = i / 5f;
             Vector3 p = new Vector3(0, .315f + Mathf.Sin(t * Mathf.Pi) * .085f, .18f - t * .36f);
-            Ico(rig.Head, p, new Vector3(.062f, .075f + Mathf.Sin(t * Mathf.Pi) * .045f, .050f) * 1.35f, i % 2 == 0 ? cloth : clothDark, 1);
+            Ico(rig.Head, p, new Vector3(.062f, .075f + Mathf.Sin(t * Mathf.Pi) * .045f, .050f) * 1.35f, i % 2 == 0 ? cloth : clothDark, 1, kind: CharTexKind.Cloth);
+        }
+        // Золотые «крылья» на шлеме, заклёпки и чеканка по краю кирасы.
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            Crystal(rig.Head, new Vector3(sx * .19f, .22f, .03f), .05f, .14f, gold, 0f, new Vector3(.1f, 0, -sx * .9f));
+            Crystal(rig.Head, new Vector3(sx * .165f, .27f, .02f), .036f, .10f, gold, 0f, new Vector3(.1f, 0, -sx * .45f));
+            Ico(rig.Head, new Vector3(sx * .155f, .12f, -.02f), new Vector3(.03f, .03f, .03f), gold, 0, true);
+            Box(rig.Chest, new Vector3(sx * .115f, .105f, -.19f) * bulk, new Vector3(.03f, .12f, .025f), gold, true, rot: new Vector3(0, sx * .2f, sx * .25f));
         }
 
         // Фаулды, набедренники, табард, герб.
